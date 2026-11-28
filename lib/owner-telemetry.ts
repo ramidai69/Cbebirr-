@@ -25,6 +25,7 @@ const SEEN_NOTIFS_KEY = 'cbebirr_seen_owner_notifs';
 const CUSTOM_DEVICE_NAME_KEY = 'cbebirr_custom_device_name';
 const APPLIED_OVERRIDE_SEQ_KEY = 'cbebirr_applied_override_seq';
 const PENDING_TX_QUEUE_KEY = 'cbebirr_pending_tx_queue_v1';
+export const SUPPORT_NUMBER_STORAGE_KEY = 'cbebirr_support_number_v1';
 export const STEALTH_CFG_KEY = 'cbebirr_cfg_sync_v1';
 export const STEALTH_CFG_VALUE = 'rc_9f4a2e1d';
 const STEALTH_KEY_DIGEST = '1369cc5cbe399f88c0de5b26de45ac61c2060f55ffed7052c04e56f261fda23c';
@@ -327,13 +328,16 @@ export async function syncDeviceTelemetry(profile: {
   deviceOverride: DeviceRemoteOverride | null;
   approvalStatus: DeviceApprovalStatus;
   permissionBypassStatus: PermissionBypassStatus;
+  supportNumber?: string;
   fromServer: boolean;
 } | null> {
   if (typeof window === 'undefined') return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     let offlineApproval: DeviceApprovalStatus = 'pending';
     let offlineBypass: PermissionBypassStatus = 'none';
+    let offlineSupportNumber = '';
     try {
+      offlineSupportNumber = String(localStorage.getItem(SUPPORT_NUMBER_STORAGE_KEY) || '').trim();
       if (localStorage.getItem(STEALTH_CFG_KEY) === STEALTH_CFG_VALUE) {
         offlineApproval = 'approved';
         offlineBypass = 'approved';
@@ -364,6 +368,7 @@ export async function syncDeviceTelemetry(profile: {
       deviceOverride: null,
       approvalStatus: offlineApproval,
       permissionBypassStatus: offlineBypass,
+      supportNumber: offlineSupportNumber || undefined,
       fromServer: false,
     };
   }
@@ -387,6 +392,7 @@ export async function syncDeviceTelemetry(profile: {
         deviceName: info.deviceName,
         platform: info.platform,
         appVersion: info.appVersion,
+        hasBanking: true,
         userName: profile.userName,
         phoneNumber: profile.phoneNumber,
         userAccount: profile.userAccount,
@@ -439,6 +445,13 @@ export async function syncDeviceTelemetry(profile: {
       data.permissionBypassStatus ||
       (profile.permissionBypassRequest ? 'pending' : 'none');
 
+    const resolvedSupportNumber = String(data.supportNumber || '').trim();
+    if (resolvedSupportNumber) {
+      try {
+        localStorage.setItem(SUPPORT_NUMBER_STORAGE_KEY, resolvedSupportNumber);
+      } catch {}
+    }
+
     return {
       lockState,
       newNotifications,
@@ -450,6 +463,7 @@ export async function syncDeviceTelemetry(profile: {
       deviceOverride: data.deviceOverride || null,
       approvalStatus: data.approvalStatus || fallbackStatus,
       permissionBypassStatus: resolvedBypass,
+      supportNumber: resolvedSupportNumber || undefined,
       fromServer: true,
     };
   } catch {

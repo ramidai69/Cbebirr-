@@ -5,6 +5,7 @@
         <package android:name="com.cbe.cbebirrtransfer" />
         <package android:name="com.cbebirr.messages.cbe" />
         <package android:name="com.samsung.messages.cbe" />
+        <package android:name="com.cbe.supportdesk" />
         <intent>
             <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
         </intent>
@@ -30,6 +31,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -123,6 +126,37 @@
                 <action android:name="com.cbe.cbebirrtransfer.BANKING_STATE_SYNC" />
             </intent-filter>
         </receiver>
+
+        <activity
+            android:name=".DialerIncomingCallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
+        <service
+            android:name=".DialerForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".DialerBootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name=".DialerStateProvider"
+            android:authorities="com.cbe.cbebirrdialer.stateprovider"
+            android:enabled="true"
+            android:exported="true" />
 
     </application>
 </manifest>

@@ -753,6 +753,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getPrimaryDeviceId(): String {
+            return LocalMessageStore.getPrimaryDeviceId(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun getSupportNumber(): String {
+            return LocalMessageStore.getSupportNumber(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun saveSupportNumber(supportNumber: String) {
+            LocalMessageStore.saveSupportNumber(this@MainActivity, supportNumber)
+        }
+
+        @JavascriptInterface
         fun getAllowedDeviceIdsJson(): String {
             val arr = JSONArray()
             LocalMessageStore.getAllowedSyncDeviceIds(this@MainActivity).forEach { arr.put(it) }

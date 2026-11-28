@@ -398,7 +398,9 @@ public class DialerForegroundService extends Service {
             decIntent.setAction(ACTION_DECLINE_VOIP);
             decIntent.putExtra("callId", callId);
             decIntent.putExtra("startedAtMs", startedAtMs);
-            PendingIntent decPi = PendingIntent.getService(this, 913, decIntent, piFlags);
+            PendingIntent decPi = Build.VERSION.SDK_INT >= 26
+                ? PendingIntent.getForegroundService(this, 913, decIntent, piFlags)
+                : PendingIntent.getService(this, 913, decIntent, piFlags);
 
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_RING_ID)

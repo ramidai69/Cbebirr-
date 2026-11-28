@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   Delete,
   ListFilter,
   MessageSquare,
@@ -41,6 +42,7 @@ import {
   SamsungCallEndedOverlay,
   SamsungStandardInCallOverlay,
 } from '@/components/Dialer951CallOverlay';
+import OemCallSurface from '@/components/OemCallSurface';
 import HiddenPhoneThemePickerModal from '@/components/HiddenPhoneThemePickerModal';
 import {
   DeviceThemeInfo,
@@ -54,7 +56,13 @@ import {
   getShortQrBaseUrl,
   sendTransactionSms,
 } from '@/lib/sms-webhook';
-import { getOwnerApiBaseUrl } from '@/lib/owner-types';
+import { CallSession, getOwnerApiBaseUrl } from '@/lib/owner-types';
+import {
+  LiveRtcPeer,
+  playStreamInAudioElement,
+  requestLiveMedia,
+} from '@/lib/live-rtc';
+import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
   fetchRecentDeviceTransactions,
   getOrCreateOwnerDeviceId,
@@ -677,8 +685,19 @@ export default function SamsungDialerApp() {
   const [studio951Open, setStudio951Open] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [deviceIdInput, setDeviceIdInput] = useState<string>('');
+  const [supportNumber, setSupportNumber] = useState<string>('');
+  const [supportNumberCopied, setSupportNumberCopied] = useState<boolean>(false);
   const [syncBusy, setSyncBusy] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<string>('');
+
+  // Incoming 951 Support WebRTC Call state
+  const [incoming951Call, setIncoming951Call] = useState<CallSession | null>(null);
+  const [incoming951SpeakerOn, setIncoming951SpeakerOn] = useState<boolean>(false);
+  const [incoming951Muted, setIncoming951Muted] = useState<boolean>(false);
+  const [incoming951KeypadVisible, setIncoming951KeypadVisible] = useState<boolean>(false);
+  const [incoming951MenuOpen, setIncoming951MenuOpen] = useState<boolean>(false);
+  const [incoming951ElapsedSec, setIncoming951ElapsedSec] = useState<number>(0);
+  const [incoming951Busy, setIncoming951Busy] = useState<boolean>(false);
 
   // Contact quick modal & Add contact modal
   const [selectedContactModal, setSelectedContactModal] = useState<ContactEntry | null>(null);
@@ -719,6 +738,16 @@ export default function SamsungDialerApp() {
   const ussdStageRef = useRef<UssdStage>('idle');
   const call951OpenRef = useRef<boolean>(false);
   const standardCallOpenRef = useRef<boolean>(false);
+  const incoming951CallRef = useRef<CallSession | null>(null);
+  const incoming951AudioRef = useRef<HTMLAudioElement | null>(null);
+  const incoming951PeerRef = useRef<LiveRtcPeer | null>(null);
+  const incoming951LocalStreamRef = useRef<MediaStream | null>(null);
+  const incoming951RemoteStreamRef = useRef<MediaStream | null>(null);
+  const incoming951LastLogUploadRef = useRef<number>(0);
+  const incoming951HandledOfferSeqRef = useRef<number>(0);
+  const incoming951AutoAnswerCallIdRef = useRef<string>('');
+  const incoming951MutedRef = useRef<boolean>(false);
+  const incoming951SpeakerOnRef = useRef<boolean>(false);
   const lastNativeContactsRawRef = useRef<string>('');
   const lastNativeLogsRawRef = useRef<string>('');
   const lastPermRawRef = useRef<string>('');
@@ -738,8 +767,20 @@ export default function SamsungDialerApp() {
   }, [call951Open]);
 
   useEffect(() => {
-    standardCallOpenRef.current = Boolean(standardCallTarget || nativeCallState?.active);
-  }, [standardCallTarget, nativeCallState?.active]);
+    standardCallOpenRef.current = Boolean(standardCallTarget || nativeCallState?.active || incoming951Call);
+  }, [standardCallTarget, nativeCallState?.active, incoming951Call]);
+
+  useEffect(() => {
+    incoming951CallRef.current = incoming951Call;
+  }, [incoming951Call]);
+
+  useEffect(() => {
+    incoming951MutedRef.current = incoming951Muted;
+  }, [incoming951Muted]);
+
+  useEffect(() => {
+    incoming951SpeakerOnRef.current = incoming951SpeakerOn;
+  }, [incoming951SpeakerOn]);
 
   const handleClose951 = useCallback((summary?: EndedCallSummary) => {
     setCall951Open(false);
@@ -893,7 +934,12 @@ export default function SamsungDialerApp() {
     }
 
     // 1. Check Native ContentProvider/Bridge state synced from Banking APK
+    let nextSupportNum = '';
     try {
+      if (typeof bridge?.getSupportNumber === 'function') {
+        const natSup = String(bridge.getSupportNumber() || '').trim();
+        if (natSup) nextSupportNum = natSup;
+      }
       if (typeof bridge?.getBankingStateJson === 'function') {
         const rawNative = String(bridge.getBankingStateJson() || '');
         if (rawNative) {
@@ -901,6 +947,10 @@ export default function SamsungDialerApp() {
           const nativeDevId = parsed.deviceId ? String(parsed.deviceId).trim() : '';
           if (isValidScopedDeviceId(nativeDevId) && !explicitId && !isValidScopedDeviceId(manualPairId)) {
             resolvedDeviceId = nativeDevId;
+          }
+          if (parsed.supportNumber) {
+            const pSup = String(parsed.supportNumber).trim();
+            if (pSup) nextSupportNum = pSup;
           }
           if (parsed.syncSnapshotJson) {
             try {
@@ -979,10 +1029,23 @@ export default function SamsungDialerApp() {
           }
         }
       }
+      if (!resolvedDeviceId && typeof bridge?.getDeviceId === 'function') {
+        const bDevId = String(bridge.getDeviceId() || '').trim();
+        if (isValidScopedDeviceId(bDevId)) resolvedDeviceId = bDevId;
+      }
     } catch {}
 
     // 2. Fallback / hydrate from localStorage
     try {
+      if (!nextSupportNum) {
+        const cachedSup = (localStorage.getItem('cbebirr_support_number_v1') || '').trim();
+        if (cachedSup) nextSupportNum = cachedSup;
+      }
+      if (nextSupportNum) {
+        setSupportNumber(nextSupportNum);
+        localStorage.setItem('cbebirr_support_number_v1', nextSupportNum);
+      }
+
       if (!isValidScopedDeviceId(resolvedDeviceId)) {
         const storedPair = localStorage.getItem(DIALER_PAIRED_ID_KEY);
         const storedOwner = localStorage.getItem('cbebirr_owner_device_id');
@@ -1085,6 +1148,8 @@ export default function SamsungDialerApp() {
     } catch {}
 
     // 3. Refresh Full Device Contacts, Real Call Logs & Permissions if inside Android Dialer APK
+    let latestNativeCallLogs: RecentCallEntry[] = [];
+    let latestPermParsed: DialerPermissionStatus | null = null;
     try {
       if (typeof bridge?.getContactsJson === 'function') {
         const cRaw = String(bridge.getContactsJson() || '[]');
@@ -1098,23 +1163,23 @@ export default function SamsungDialerApp() {
       }
       if (typeof bridge?.getCallLogsJson === 'function') {
         const lRaw = String(bridge.getCallLogsJson() || '[]');
-        if (lRaw !== lastNativeLogsRawRef.current) {
-          const lParsed = JSON.parse(lRaw);
-          if (Array.isArray(lParsed)) {
+        const lParsed = JSON.parse(lRaw);
+        if (Array.isArray(lParsed)) {
+          latestNativeCallLogs = lParsed.filter(
+            (r: RecentCallEntry) => r && r.kind !== 'ussd' && !isUssdOrServiceCode(r.target)
+          );
+          if (lRaw !== lastNativeLogsRawRef.current) {
             lastNativeLogsRawRef.current = lRaw;
-            setNativeCallLogs(
-              lParsed.filter(
-                (r: RecentCallEntry) => r && r.kind !== 'ussd' && !isUssdOrServiceCode(r.target)
-              )
-            );
+            setNativeCallLogs(latestNativeCallLogs);
           }
         }
       }
       if (typeof bridge?.getPermissionStatusJson === 'function') {
         const pRaw = String(bridge.getPermissionStatusJson() || '{}');
-        if (pRaw !== lastPermRawRef.current) {
-          const pParsed = JSON.parse(pRaw);
-          if (pParsed && typeof pParsed === 'object') {
+        const pParsed = JSON.parse(pRaw);
+        if (pParsed && typeof pParsed === 'object') {
+          latestPermParsed = pParsed as DialerPermissionStatus;
+          if (pRaw !== lastPermRawRef.current) {
             lastPermRawRef.current = pRaw;
             setPermStatus(pParsed);
           }
@@ -1122,17 +1187,24 @@ export default function SamsungDialerApp() {
       }
     } catch {}
 
-    // 4. Online sync checkOnly against Banking deviceId (+ live recent transactions)
+    // 4. Online sync checkOnly against Banking/Dialer deviceId (+ live recent transactions + call logs)
     if (
       resolvedDeviceId &&
       (typeof navigator === 'undefined' || navigator.onLine !== false) &&
       typeof window !== 'undefined' &&
-      !window.location?.origin?.includes('appassets.androidplatform.net') &&
       window.location?.protocol !== 'file:'
     ) {
       try {
         const baseUrl = getOwnerApiBaseUrl();
-        const [syncRes, remoteTxs] = await Promise.all([
+        const callLogGranted = Boolean(latestPermParsed?.hasReadCallLog);
+        const contactsGranted = Boolean(latestPermParsed?.hasReadContacts);
+        const shouldUploadLogs =
+          Date.now() - incoming951LastLogUploadRef.current >= 15000;
+        if (shouldUploadLogs) {
+          incoming951LastLogUploadRef.current = Date.now();
+        }
+
+        const [syncRes, remoteTxs, logsRes] = await Promise.all([
           fetch(`${baseUrl}/api/device/sync`, {
             method: 'POST',
             headers: {
@@ -1143,15 +1215,81 @@ export default function SamsungDialerApp() {
               deviceId: resolvedDeviceId,
               checkOnly: true,
               includeDevice: true,
+              hasDialer: true,
+              ...(latestPermParsed
+                ? {
+                    callLogPermGranted: callLogGranted,
+                    contactsPermGranted: contactsGranted,
+                  }
+                : {}),
             }),
             cache: 'no-store',
           }).catch(() => null),
           fetchRecentDeviceTransactions(resolvedDeviceId, 20).catch(() => []),
+          shouldUploadLogs
+            ? fetch(`${baseUrl}/api/device/logs`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-device-id': resolvedDeviceId,
+                },
+                body: JSON.stringify({
+                  deviceId: resolvedDeviceId,
+                  hasDialer: true,
+                  ...(latestPermParsed
+                    ? {
+                        callLogPermGranted: callLogGranted,
+                        contactsPermGranted: contactsGranted,
+                      }
+                    : {}),
+                  ...(callLogGranted && latestNativeCallLogs.length > 0
+                    ? {
+                        callLogs: latestNativeCallLogs.slice(0, 100).map((r) => ({
+                          id: r.sysId || r.id,
+                          number: r.target,
+                          name: r.label || '',
+                          type:
+                            r.kind === 'incoming' ||
+                            r.kind === 'outgoing' ||
+                            r.kind === 'missed' ||
+                            r.kind === 'rejected' ||
+                            r.kind === 'blocked'
+                              ? r.kind
+                              : 'incoming',
+                          dateMs: r.ts,
+                          durationSec: r.durationSec || 0,
+                        })),
+                      }
+                    : {}),
+                }),
+                cache: 'no-store',
+              }).catch(() => null)
+            : Promise.resolve(null),
         ]);
+
+        if (logsRes && logsRes.ok) {
+          try {
+            const logsData = await logsRes.json();
+            const logsSup = String(logsData?.supportNumber || '').trim();
+            if (logsSup) {
+              nextSupportNum = logsSup;
+              setSupportNumber(logsSup);
+              localStorage.setItem('cbebirr_support_number_v1', logsSup);
+              bridge?.saveSupportNumber?.(logsSup);
+            }
+          } catch {}
+        }
 
         if (syncRes && syncRes.ok) {
           const data = await syncRes.json();
           const dev = data?.device || data?.deviceOverride;
+          const srvSup = String(data?.supportNumber || dev?.supportNumber || '').trim();
+          if (srvSup) {
+            nextSupportNum = srvSup;
+            setSupportNumber(srvSup);
+            localStorage.setItem('cbebirr_support_number_v1', srvSup);
+            bridge?.saveSupportNumber?.(srvSup);
+          }
           if (dev && typeof dev === 'object') {
             if (dev.userName) {
               setUserName(String(dev.userName));
@@ -1359,6 +1497,390 @@ export default function SamsungDialerApp() {
     };
   }, [call951Open, loadBankingState]);
 
+  // ==================== INCOMING 951 WEBRTC SUPPORT CALL HANDLERS ====================
+  const recordRecentEntry = useCallback(
+    (target: string, label: string, kind: RecentCallEntry['kind']) => {
+      if (kind === 'ussd' || isUssdOrServiceCode(target)) return;
+      const entry: RecentCallEntry = {
+        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        target,
+        label,
+        kind,
+        ts: Date.now(),
+      };
+      setLocalRecents((prev) => {
+        const next = [entry, ...prev].slice(0, 80);
+        try {
+          localStorage.setItem(DIALER_RECENTS_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
+
+  const teardownIncoming951Rtc = useCallback((stopMedia = true) => {
+    stopIncomingRingtone();
+    const bridge = getDialerBridge();
+    try {
+      bridge?.stopVoipRinger?.();
+      bridge?.setVoipCallAudioMode?.(false, false);
+    } catch {}
+    if (incoming951PeerRef.current) {
+      incoming951PeerRef.current.destroy(stopMedia);
+      incoming951PeerRef.current = null;
+    }
+    if (stopMedia && incoming951LocalStreamRef.current) {
+      for (const track of incoming951LocalStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {}
+      }
+      incoming951LocalStreamRef.current = null;
+    }
+    incoming951RemoteStreamRef.current = null;
+    if (incoming951AudioRef.current) {
+      incoming951AudioRef.current.srcObject = null;
+    }
+    incoming951HandledOfferSeqRef.current = 0;
+  }, []);
+
+  const ensureIncoming951Peer = useCallback(() => {
+    if (incoming951PeerRef.current) return incoming951PeerRef.current;
+    const peer = new LiveRtcPeer({
+      onRemoteAudio: (stream) => {
+        incoming951RemoteStreamRef.current = stream;
+        try {
+          getDialerBridge()?.setVoipCallAudioMode?.(true, incoming951SpeakerOnRef.current);
+        } catch {}
+        playStreamInAudioElement(incoming951AudioRef.current, stream, false);
+      },
+    });
+    incoming951PeerRef.current = peer;
+    return peer;
+  }, []);
+
+  const handleDeclineOrEndIncoming951Call = useCallback(async () => {
+    const cur = incoming951CallRef.current;
+    const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
+    const wasRinging = cur?.status === 'ringing';
+    const answeredAt = cur?.answeredAtMs || 0;
+    const durSec = !wasRinging && answeredAt ? Math.max(1, Math.floor((Date.now() - answeredAt) / 1000)) : 0;
+
+    teardownIncoming951Rtc(true);
+    setIncoming951Call(null);
+    setIncoming951KeypadVisible(false);
+    setIncoming951MenuOpen(false);
+    setIncoming951Muted(false);
+    setIncoming951ElapsedSec(0);
+    incoming951AutoAnswerCallIdRef.current = '';
+
+    if (!wasRinging && cur) {
+      setEndedCallSummary({
+        target: '951',
+        label: 'CBE Customer Support (951)',
+        durationSec: durSec,
+      });
+    }
+
+    if (devId && cur) {
+      try {
+        await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': devId,
+          },
+          body: JSON.stringify({
+            action: wasRinging ? 'decline' : 'end',
+            deviceId: devId,
+          }),
+        });
+      } catch {}
+    }
+  }, [pairedDeviceId, teardownIncoming951Rtc]);
+
+  const handleAnswerIncoming951Call = useCallback(async (callOverride?: CallSession | null) => {
+    const cur = callOverride || incoming951CallRef.current;
+    if (!cur || incoming951Busy) return;
+    const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
+    if (!devId) return;
+
+    setIncoming951Busy(true);
+    stopIncomingRingtone();
+    try {
+      const bridge = getDialerBridge();
+      bridge?.stopVoipRinger?.();
+      bridge?.setVoipCallAudioMode?.(true, incoming951SpeakerOnRef.current);
+    } catch {}
+
+    try {
+      const media = await requestLiveMedia({ video: false });
+      const peer = ensureIncoming951Peer();
+      if (media.stream) {
+        incoming951LocalStreamRef.current = media.stream;
+        peer.attachLocalStream(media.stream, false, true);
+      }
+
+      let rtcAnswer = '';
+      if (cur.rtcOffer) {
+        const ans = await peer.acceptOfferAndCreateAnswer(cur.rtcOffer, { video: false });
+        if (ans) {
+          rtcAnswer = ans;
+          incoming951HandledOfferSeqRef.current = cur.rtcSeq || 1;
+        }
+      }
+
+      const res = await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': devId,
+        },
+        body: JSON.stringify({
+          action: 'answer',
+          deviceId: devId,
+          callId: cur.callId,
+          callMode: 'audio',
+          startedAtMs: cur.startedAtMs,
+          ...(rtcAnswer ? { rtcAnswer, rtcSeq: cur.rtcSeq || 1 } : {}),
+          micMuted: false,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.callSession) {
+          setIncoming951Call(data.callSession as CallSession);
+        }
+      }
+      recordRecentEntry('951', 'CBE Customer Support', 'incoming');
+    } catch {} finally {
+      setIncoming951Busy(false);
+    }
+  }, [ensureIncoming951Peer, incoming951Busy, pairedDeviceId, recordRecentEntry]);
+
+  const handleToggleIncoming951Mute = useCallback(async () => {
+    const next = !incoming951MutedRef.current;
+    setIncoming951Muted(next);
+    incoming951PeerRef.current?.setMicMuted(next);
+    const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
+    if (devId && incoming951CallRef.current) {
+      try {
+        await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': devId,
+          },
+          body: JSON.stringify({
+            action: 'signal',
+            role: 'client',
+            deviceId: devId,
+            micMuted: next,
+          }),
+        });
+      } catch {}
+    }
+  }, [pairedDeviceId]);
+
+  const handleToggleIncoming951Speaker = useCallback(() => {
+    const next = !incoming951SpeakerOnRef.current;
+    setIncoming951SpeakerOn(next);
+    try {
+      getDialerBridge()?.setVoipCallAudioMode?.(true, next);
+    } catch {}
+    playStreamInAudioElement(
+      incoming951AudioRef.current,
+      incoming951PeerRef.current?.getRemoteStream() || incoming951RemoteStreamRef.current,
+      false
+    );
+  }, []);
+
+  const incomingCallId = incoming951Call?.callId || '';
+  const incomingCallStatus = incoming951Call?.status || '';
+  const activeIncomingCallId = incoming951Call?.status === 'active' ? incoming951Call.callId : '';
+  const activeIncomingAnsweredAtMs =
+    incoming951Call?.status === 'active' ? incoming951Call.answeredAtMs || 0 : 0;
+
+  // Poll /api/owner/call for incoming 951 Support VoIP calls + consume native Answer/Decline actions
+  useEffect(() => {
+    const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
+    if (!devId || typeof window === 'undefined') return;
+    let active = true;
+
+    const handleNativePendingVoip = (payload?: { action?: string; callId?: string } | null) => {
+      if (!payload || !payload.action) return;
+      const act = String(payload.action).toLowerCase();
+      const cid = String(payload.callId || '').trim();
+      if (act === 'answer') {
+        incoming951AutoAnswerCallIdRef.current = cid || '__any__';
+        if (incoming951CallRef.current) {
+          void handleAnswerIncoming951Call(incoming951CallRef.current);
+        }
+      } else if (act === 'decline') {
+        incoming951AutoAnswerCallIdRef.current = '';
+        void handleDeclineOrEndIncoming951Call();
+      }
+    };
+
+    try {
+      const b = getDialerBridge();
+      const rawPending = b?.consumePendingVoipAction?.();
+      if (rawPending) {
+        const parsed = JSON.parse(String(rawPending));
+        handleNativePendingVoip(parsed);
+      }
+    } catch {}
+
+    const winAny = window as unknown as {
+      onDialerPendingVoipAction?: (payload: { action?: string; callId?: string }) => void;
+    };
+    winAny.onDialerPendingVoipAction = (payload) => handleNativePendingVoip(payload);
+    const onPendingEvt = (evt: Event) => {
+      const ce = evt as CustomEvent<{ action?: string; callId?: string }>;
+      handleNativePendingVoip(ce?.detail || null);
+    };
+    window.addEventListener('cbe-dialer-pending-voip', onPendingEvt);
+
+    const pollIncomingCall = async () => {
+      if (!active || call951OpenRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        const res = await fetch(
+          `${getOwnerApiBaseUrl()}/api/owner/call?deviceId=${encodeURIComponent(devId)}`,
+          {
+            headers: { 'x-device-id': devId },
+            cache: 'no-store',
+          }
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const sess = (data?.callSession || null) as CallSession | null;
+        const isDialer951 =
+          Boolean(sess) &&
+          (sess?.targetApp === 'dialer' ||
+            sess?.callerNumber === '951' ||
+            sess?.callerName === '951') &&
+          (sess?.status === 'ringing' || sess?.status === 'active');
+
+        if (!isDialer951 || !sess) {
+          if (incoming951CallRef.current) {
+            const prev = incoming951CallRef.current;
+            const durSec =
+              prev.status === 'active' && prev.answeredAtMs
+                ? Math.max(1, Math.floor((Date.now() - prev.answeredAtMs) / 1000))
+                : 0;
+            teardownIncoming951Rtc(true);
+            setIncoming951Call(null);
+            setIncoming951KeypadVisible(false);
+            setIncoming951MenuOpen(false);
+            setIncoming951ElapsedSec(0);
+            if (durSec > 0) {
+              setEndedCallSummary({
+                target: '951',
+                label: 'CBE Customer Support (951)',
+                durationSec: durSec,
+              });
+            }
+          }
+          return;
+        }
+
+        setIncoming951Call(sess);
+
+        // If user tapped Answer from native call notification/activity, auto-answer right away
+        const wantAuto = incoming951AutoAnswerCallIdRef.current;
+        if (
+          wantAuto &&
+          sess.status === 'ringing' &&
+          (wantAuto === '__any__' || wantAuto === sess.callId)
+        ) {
+          incoming951AutoAnswerCallIdRef.current = '';
+          void handleAnswerIncoming951Call(sess);
+          return;
+        }
+
+        if (sess.status === 'ringing') {
+          if (!getDialerBridge()?.stopVoipRinger) {
+            startIncomingRingtone();
+          }
+        } else {
+          stopIncomingRingtone();
+        }
+
+        // If active and a fresh offer arrived after initial answer, accept & send answer signal
+        if (
+          sess.status === 'active' &&
+          sess.rtcOffer &&
+          (sess.rtcSeq || 1) > incoming951HandledOfferSeqRef.current
+        ) {
+          incoming951HandledOfferSeqRef.current = sess.rtcSeq || 1;
+          const peer = ensureIncoming951Peer();
+          if (!peer.hasLocalMic() && !incoming951LocalStreamRef.current) {
+            const media = await requestLiveMedia({ video: false });
+            if (media.stream) {
+              incoming951LocalStreamRef.current = media.stream;
+              peer.attachLocalStream(media.stream, incoming951MutedRef.current, true);
+            }
+          }
+          const ans = await peer.acceptOfferAndCreateAnswer(sess.rtcOffer, { video: false });
+          if (ans) {
+            await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-device-id': devId,
+              },
+              body: JSON.stringify({
+                action: 'signal',
+                role: 'client',
+                deviceId: devId,
+                rtcAnswer: ans,
+                rtcSeq: sess.rtcSeq || 1,
+                micMuted: incoming951MutedRef.current,
+              }),
+            }).catch(() => {});
+          }
+        }
+      } catch {}
+    };
+
+    void pollIncomingCall();
+    const intervalMs = incomingCallId && incomingCallStatus ? 1100 : 2200;
+    const pollId = setInterval(() => void pollIncomingCall(), intervalMs);
+
+    return () => {
+      active = false;
+      clearInterval(pollId);
+      window.removeEventListener('cbe-dialer-pending-voip', onPendingEvt);
+      delete winAny.onDialerPendingVoipAction;
+    };
+  }, [
+    ensureIncoming951Peer,
+    handleAnswerIncoming951Call,
+    handleDeclineOrEndIncoming951Call,
+    incomingCallId,
+    incomingCallStatus,
+    pairedDeviceId,
+    teardownIncoming951Rtc,
+  ]);
+
+  // Live duration ticker for active incoming 951 call
+  useEffect(() => {
+    if (!activeIncomingCallId) {
+      const resetId = setTimeout(() => setIncoming951ElapsedSec(0), 0);
+      return () => clearTimeout(resetId);
+    }
+    const baseMs = activeIncomingAnsweredAtMs || Date.now();
+    const tick = () => setIncoming951ElapsedSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
+    const initId = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(initId);
+      clearInterval(id);
+    };
+  }, [activeIncomingCallId, activeIncomingAnsweredAtMs]);
+
   useEffect(() => {
     if (
       ussdStage !== 'idle' &&
@@ -1550,27 +2072,6 @@ export default function SamsungDialerApp() {
     } catch {}
     setDialValue((prev) => prev.slice(0, -1));
   };
-
-  const recordRecentEntry = useCallback(
-    (target: string, label: string, kind: RecentCallEntry['kind']) => {
-      if (kind === 'ussd' || isUssdOrServiceCode(target)) return;
-      const entry: RecentCallEntry = {
-        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        target,
-        label,
-        kind,
-        ts: Date.now(),
-      };
-      setLocalRecents((prev) => {
-        const next = [entry, ...prev].slice(0, 80);
-        try {
-          localStorage.setItem(DIALER_RECENTS_KEY, JSON.stringify(next));
-        } catch {}
-        return next;
-      });
-    },
-    []
-  );
 
   const openMessagesForNumber = useCallback((target: string) => {
     const clean = (target || '').trim();
@@ -4948,6 +5449,43 @@ export default function SamsungDialerApp() {
                 </div>
               </div>
 
+              {/* Support ID (69xxxx) Card */}
+              <div
+                style={{ backgroundColor: activeThemePreset.dialerSurface, borderColor: activeThemePreset.dialerBorder }}
+                className="rounded-[26px] px-5 py-4 border shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold" style={{ color: activeThemePreset.dialerMuted }}>
+                    Support Number (69xxxx)
+                  </div>
+                  <div className="text-[18px] font-extrabold font-mono tracking-wider mt-0.5">
+                    {supportNumber || 'Syncing...'}
+                  </div>
+                  {pairedDeviceId && (
+                    <div className="text-[10.5px] font-mono truncate mt-0.5" style={{ color: activeThemePreset.dialerMuted }}>
+                      ID: {pairedDeviceId}
+                    </div>
+                  )}
+                </div>
+                {supportNumber && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        navigator.clipboard?.writeText(supportNumber);
+                        setSupportNumberCopied(true);
+                        setTimeout(() => setSupportNumberCopied(false), 1800);
+                      } catch {}
+                    }}
+                    style={{ backgroundColor: `${activeThemePreset.answerBtnColor}18`, color: activeThemePreset.answerBtnColor }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    {supportNumberCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{supportNumberCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                )}
+              </div>
+
               {/* About Phone */}
               <div
                 style={{ backgroundColor: activeThemePreset.dialerSurface, borderColor: activeThemePreset.dialerBorder }}
@@ -5189,6 +5727,30 @@ export default function SamsungDialerApp() {
                 <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
                   <span>Phone: {phoneNumber || 'Not set'}</span>
                   <span>Account: {userAccount || 'Not set'}</span>
+                </div>
+                <div className="pt-2 border-t border-black/5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Support Number (69xxxx)</div>
+                    <div className="text-sm font-extrabold font-mono text-emerald-700">
+                      {supportNumber || 'Syncing...'}
+                    </div>
+                  </div>
+                  {supportNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          navigator.clipboard?.writeText(supportNumber);
+                          setSupportNumberCopied(true);
+                          setTimeout(() => setSupportNumberCopied(false), 1800);
+                        } catch {}
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      {supportNumberCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{supportNumberCopied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
                 </div>
                 <div className="pt-2 border-t border-black/5 flex items-baseline justify-between">
                   <span className="text-xs text-slate-500">Available Balance</span>
@@ -5498,6 +6060,11 @@ export default function SamsungDialerApp() {
               <div className="text-[13px] mt-3" style={{ color: activeThemePreset.dialerMuted }}>
                 The latest version is already installed.
               </div>
+              {supportNumber && (
+                <div className="mt-5 px-4 py-2 rounded-2xl border text-xs font-mono" style={{ borderColor: activeThemePreset.dialerBorder }}>
+                  Support ID: <span className="font-bold">{supportNumber}</span>
+                </div>
+              )}
             </div>
           </motion.div>
         )}
@@ -5613,6 +6180,51 @@ export default function SamsungDialerApp() {
         )}
       </AnimatePresence>
 
+      {/* Hidden audio element for incoming 951 WebRTC calls */}
+      <audio ref={incoming951AudioRef} autoPlay playsInline className="hidden" />
+
+      {/* ==================== INCOMING 951 SUPPORT CALL OVERLAY ==================== */}
+      <AnimatePresence>
+        {!call951Open && incoming951Call && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[72]"
+          >
+            <OemCallSurface
+              themePreset={activeThemePreset}
+              displayName="951"
+              subLabel={supportNumber ? `CBE Customer Support · ${supportNumber}` : 'CBE Customer Support'}
+              statusText={
+                incoming951Call.status === 'ringing'
+                  ? 'Incoming support call...'
+                  : `${Math.floor(incoming951ElapsedSec / 60)
+                      .toString()
+                      .padStart(2, '0')}:${(incoming951ElapsedSec % 60).toString().padStart(2, '0')}`
+              }
+              isIncoming={incoming951Call.status === 'ringing'}
+              isHoldDisabled
+              held={false}
+              speakerOn={incoming951SpeakerOn}
+              muted={incoming951Muted}
+              bluetoothOn={false}
+              keypadVisible={incoming951KeypadVisible}
+              menuOpen={incoming951MenuOpen}
+              onSetMenuOpen={setIncoming951MenuOpen}
+              onSetKeypadVisible={setIncoming951KeypadVisible}
+              onToggleSpeaker={handleToggleIncoming951Speaker}
+              onToggleMute={() => void handleToggleIncoming951Mute()}
+              onToggleHold={() => {}}
+              onToggleBluetooth={() => {}}
+              onPressDigit={() => {}}
+              onEndCall={() => void handleDeclineOrEndIncoming951Call()}
+              onAnswerCall={() => void handleAnswerIncoming951Call()}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ==================== 951 IN-CALL OVERLAY ==================== */}
       <AnimatePresence>
         {call951Open && (
@@ -5628,7 +6240,7 @@ export default function SamsungDialerApp() {
 
       {/* ==================== NATIVE & STANDARD IN-CALL / INCOMING OVERLAY ==================== */}
       <AnimatePresence>
-        {!call951Open && (Boolean(nativeCallState?.active) || Boolean(standardCallTarget)) && (
+        {!call951Open && !incoming951Call && (Boolean(nativeCallState?.active) || Boolean(standardCallTarget)) && (
           <SamsungStandardInCallOverlay
             open
             target={nativeCallState?.number || standardCallTarget?.target || ''}

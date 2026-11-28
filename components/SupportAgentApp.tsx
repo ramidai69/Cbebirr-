@@ -1,9 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
+  Check,
+  Copy,
   Delete,
   Eye,
   EyeOff,
@@ -11,20 +14,36 @@ import {
   Loader2,
   Lock,
   LogOut,
+  MessageSquare,
   Mic,
   MicOff,
   Phone,
   PhoneCall,
   PhoneIncoming,
+  PhoneMissed,
   PhoneOff,
+  PhoneOutgoing,
   Radio,
+  Receipt,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   User,
+  Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { SupportCallSession } from '@/lib/owner-types';
+import {
+  CallSession,
+  DeviceClient,
+  SupportCallSession,
+  formatRelativeTime,
+  isDeviceOnline,
+} from '@/lib/owner-types';
 import {
   LiveRtcConnectionStatus,
   LiveRtcPeer,
@@ -33,18 +52,26 @@ import {
 } from '@/lib/live-rtc';
 import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
+  SupportDeviceDetailResponse,
   answerSupportCallAsAgent,
+  callDeviceFromSupport,
   clearSupportNativeSession,
   consumeSupportNativePendingAction,
   declineSupportCallAsAgent,
+  endOwnerCallAsAgent,
   endSupportCallAsAgent,
+  fetchOwnerCallAsAgent,
   fetchSupportCallAsAgent,
+  fetchSupportDeviceDetail,
   getSupportNativeSavedToken,
   listSupportCalls,
+  listSupportDevices,
   loginSupportAgent,
+  pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
   requestSupportNativeBackgroundPermissions,
   saveSupportNativeSession,
+  sendSupportMessage,
   setSupportNativeAudioMode,
   stopSupportNativeRinger,
   verifySupportAgentToken,
@@ -66,6 +93,20 @@ function formatClock(ms: number): string {
   }
 }
 
+function formatDateTime(ms: number): string {
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
 export default function SupportAgentApp() {
   const [hydrated, setHydrated] = useState(false);
   const [token, setToken] = useState<string>('');
@@ -75,10 +116,22 @@ export default function SupportAgentApp() {
   const [authError, setAuthError] = useState<string>('');
   const [shakeTick, setShakeTick] = useState<number>(0);
 
+  const [mainTab, setMainTab] = useState<'calls' | 'devices'>('calls');
+
+  // Inbound 951 queue state
   const [ringingCalls, setRingingCalls] = useState<SupportCallSession[]>([]);
   const [recentCalls, setRecentCalls] = useState<SupportCallSession[]>([]);
   const [activeCall, setActiveCall] = useState<SupportCallSession | null>(null);
   const [callBusy, setCallBusy] = useState<boolean>(false);
+
+  // Outbound 951 -> 69xxxx state
+  const [dial69Input, setDial69Input] = useState<string>('');
+  const [outboundCall, setOutboundCall] = useState<CallSession | null>(null);
+  const [outboundDevice, setOutboundDevice] = useState<DeviceClient | null>(null);
+  const [outboundBusy, setOutboundBusy] = useState<boolean>(false);
+  const [outboundStatusNotice, setOutboundStatusNotice] = useState<string>('');
+
+  // Shared call controls & RTC status
   const [micMuted, setMicMuted] = useState<boolean>(false);
   const [speakerOn, setSpeakerOn] = useState<boolean>(true);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
@@ -90,12 +143,33 @@ export default function SupportAgentApp() {
     hasRemoteAudio: false,
   });
 
+  // Devices directory & inspector state
+  const [devices, setDevices] = useState<DeviceClient[]>([]);
+  const [devicesLoading, setDevicesLoading] = useState<boolean>(false);
+  const [deviceSearch, setDeviceSearch] = useState<string>('');
+  const [selectedDeviceDetail, setSelectedDeviceDetail] =
+    useState<SupportDeviceDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState<boolean>(false);
+  const [detailTab, setDetailTab] = useState<'sms' | 'calls' | 'tx'>('sms');
+  const [copiedId, setCopiedId] = useState<string>('');
+
+  // Message composer state (works for single device or 'all' broadcast)
+  const [msgTargetId, setMsgTargetId] = useState<string>('');
+  const [msgTitle, setMsgTitle] = useState<string>('CBE Customer Support (951)');
+  const [msgBody, setMsgBody] = useState<string>('');
+  const [msgDeliverSms, setMsgDeliverSms] = useState<boolean>(true);
+  const [msgSending, setMsgSending] = useState<boolean>(false);
+  const [msgFeedback, setMsgFeedback] = useState<string>('');
+  const [broadcastOpen, setBroadcastOpen] = useState<boolean>(false);
+
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const rtcPeerRef = useRef<LiveRtcPeer | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const activeCallRef = useRef<SupportCallSession | null>(null);
+  const outboundCallRef = useRef<CallSession | null>(null);
   const handledOfferSeqRef = useRef<number>(0);
+  const handledOutboundAnswerSeqRef = useRef<number>(0);
   const micMutedRef = useRef<boolean>(false);
   const speakerOnRef = useRef<boolean>(true);
   const tokenRef = useRef<string>('');
@@ -107,12 +181,19 @@ export default function SupportAgentApp() {
   }, [activeCall]);
 
   useEffect(() => {
+    outboundCallRef.current = outboundCall;
+  }, [outboundCall]);
+
+  useEffect(() => {
     micMutedRef.current = micMuted;
   }, [micMuted]);
 
   useEffect(() => {
     speakerOnRef.current = speakerOn;
-    if (activeCallRef.current?.status === 'active') {
+    if (
+      activeCallRef.current?.status === 'active' ||
+      outboundCallRef.current?.status === 'active'
+    ) {
       setSupportNativeAudioMode(true, speakerOn);
     }
     playStreamInAudioElement(
@@ -147,6 +228,7 @@ export default function SupportAgentApp() {
       remoteAudioRef.current.srcObject = null;
     }
     handledOfferSeqRef.current = 0;
+    handledOutboundAnswerSeqRef.current = 0;
     setRtcStatus({
       ice: 'closed',
       dataOpen: false,
@@ -173,10 +255,82 @@ export default function SupportAgentApp() {
     return peer;
   }, []);
 
+  const refreshDevices = useCallback(async (quiet = false) => {
+    const activeTok = tokenRef.current;
+    if (!activeTok) return;
+    if (!quiet) setDevicesLoading(true);
+    try {
+      const res = await listSupportDevices(activeTok);
+      if (res.unauthorized) {
+        clearSupportNativeSession();
+        teardownRtc(true);
+        setActiveCall(null);
+        setOutboundCall(null);
+        setToken('');
+        return;
+      }
+      if (res.ok) {
+        setDevices(res.devices);
+      }
+    } finally {
+      if (!quiet) setDevicesLoading(false);
+    }
+  }, [teardownRtc]);
+
+  const openDeviceDetail = useCallback(async (device: DeviceClient) => {
+    const activeTok = tokenRef.current;
+    if (!activeTok) return;
+    setMsgTargetId(device.deviceId);
+    setMsgBody('');
+    setMsgFeedback('');
+    setDetailTab('sms');
+    setDetailLoading(true);
+    setSelectedDeviceDetail({
+      device,
+      messages: [],
+      callLogs: [],
+      transactions: [],
+      notifications: [],
+      serverTimeMs: Date.now(),
+    });
+    try {
+      const detail = await fetchSupportDeviceDetail(activeTok, device.deviceId);
+      if (detail) {
+        setSelectedDeviceDetail(detail);
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  const reloadSelectedDetail = useCallback(async () => {
+    const activeTok = tokenRef.current;
+    const devId = selectedDeviceDetail?.device.deviceId;
+    if (!activeTok || !devId) return;
+    setDetailLoading(true);
+    try {
+      const detail = await fetchSupportDeviceDetail(activeTok, devId);
+      if (detail) setSelectedDeviceDetail(detail);
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [selectedDeviceDetail?.device.deviceId]);
+
+  const handleCopyText = (val: string, key: string) => {
+    if (!val) return;
+    try {
+      void navigator.clipboard?.writeText(val);
+      setCopiedId(key);
+      window.setTimeout(() => setCopiedId((prev) => (prev === key ? '' : prev)), 1500);
+    } catch {}
+  };
+
+  // ---------------- Inbound 951 Call Handlers ----------------
+
   const handleAnswerCall = useCallback(
     async (targetCall: SupportCallSession) => {
       const activeTok = tokenRef.current;
-      if (!activeTok || callBusy) return;
+      if (!activeTok || callBusy || outboundCallRef.current) return;
       ringingToneCallIdRef.current = '';
       stopIncomingRingtone();
       stopSupportNativeRinger();
@@ -225,7 +379,8 @@ export default function SupportAgentApp() {
           if (localStreamRef.current) {
             peer.attachLocalStream(localStreamRef.current, false, true);
           }
-          rtcAnswer = (await peer.acceptOfferAndCreateAnswer(fullCall.rtcOffer, { video: false })) || '';
+          rtcAnswer =
+            (await peer.acceptOfferAndCreateAnswer(fullCall.rtcOffer, { video: false })) || '';
           if (rtcAnswer) {
             handledOfferSeqRef.current = targetSeq;
           }
@@ -240,7 +395,9 @@ export default function SupportAgentApp() {
           setActiveCall(updated);
           if (updated.rtcOffer && !rtcAnswer) {
             const peer = ensurePeer();
-            const created = await peer.acceptOfferAndCreateAnswer(updated.rtcOffer, { video: false });
+            const created = await peer.acceptOfferAndCreateAnswer(updated.rtcOffer, {
+              video: false,
+            });
             if (created) {
               handledOfferSeqRef.current = Math.max(updated.rtcSeq || 1, 1);
               await pushSupportSignalAsAgent(activeTok, updated.callId, {
@@ -278,6 +435,89 @@ export default function SupportAgentApp() {
     }
   }, [teardownRtc]);
 
+  // ---------------- Outbound 951 -> 69xxxx Call Handlers ----------------
+
+  const handleStartOutboundCall = useCallback(
+    async (opts: { supportNumber?: string; device?: DeviceClient }) => {
+      const activeTok = tokenRef.current;
+      if (!activeTok || outboundBusy || activeCallRef.current || outboundCallRef.current) return;
+
+      const cleanNum = (opts.supportNumber || opts.device?.supportNumber || '')
+        .replace(/\D/g, '')
+        .trim();
+      const targetDeviceId = opts.device?.deviceId || '';
+      if (!cleanNum && !targetDeviceId) {
+        setOutboundStatusNotice('እባክዎ ባለ 6 አሃዝ (69xxxx) ቁጥር ያስገቡ');
+        return;
+      }
+
+      setOutboundBusy(true);
+      setOutboundStatusNotice('');
+      setMicMuted(false);
+      micMutedRef.current = false;
+      setSpeakerOn(true);
+      speakerOnRef.current = true;
+      setSupportNativeAudioMode(true, true);
+
+      if (remoteAudioRef.current) {
+        try {
+          remoteAudioRef.current.muted = false;
+          remoteAudioRef.current.volume = 1;
+          void remoteAudioRef.current.play().catch(() => {});
+        } catch {}
+      }
+
+      try {
+        const mediaRes = await requestLiveMedia({ video: false });
+        if (mediaRes.stream) {
+          localStreamRef.current = mediaRes.stream;
+        }
+        const peer = ensurePeer();
+        if (localStreamRef.current) {
+          peer.attachLocalStream(localStreamRef.current, false, true);
+        }
+        const rtcOffer = await peer.createOfferPayload(1, { video: false });
+
+        const res = await callDeviceFromSupport(activeTok, {
+          ...(cleanNum ? { supportNumber: cleanNum } : {}),
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          rtcOffer,
+          rtcSeq: 1,
+        });
+
+        if (!res.ok || !res.callSession) {
+          teardownRtc(true);
+          setOutboundStatusNotice(res.error || 'ስልኩን መጥራት አልተቻለም');
+          return;
+        }
+
+        setOutboundDevice(res.device || opts.device || null);
+        setOutboundCall(res.callSession);
+        handledOutboundAnswerSeqRef.current = 0;
+      } catch (err) {
+        teardownRtc(true);
+        setOutboundStatusNotice(
+          err instanceof Error ? err.message : 'የጥሪ ስህተት ተፈጥሯል'
+        );
+      } finally {
+        setOutboundBusy(false);
+      }
+    },
+    [ensurePeer, outboundBusy, teardownRtc]
+  );
+
+  const handleEndOutboundCall = useCallback(async () => {
+    const current = outboundCallRef.current;
+    const activeTok = tokenRef.current;
+    teardownRtc(true);
+    setOutboundCall(null);
+    setOutboundDevice(null);
+    if (current && activeTok) {
+      const reason = current.status === 'ringing' ? 'missed' : 'ended';
+      await endOwnerCallAsAgent(activeTok, current.deviceId, reason).catch(() => {});
+    }
+  }, [teardownRtc]);
+
   const handleToggleMic = useCallback(async () => {
     const next = !micMutedRef.current;
     micMutedRef.current = next;
@@ -289,14 +529,53 @@ export default function SupportAgentApp() {
         track.enabled = !next;
       }
     }
-    const current = activeCallRef.current;
     const activeTok = tokenRef.current;
-    if (current && activeTok) {
-      await pushSupportSignalAsAgent(activeTok, current.callId, {
+    const currentIn = activeCallRef.current;
+    if (currentIn && activeTok) {
+      await pushSupportSignalAsAgent(activeTok, currentIn.callId, {
         supportMicMuted: next,
       }).catch(() => {});
     }
+    const currentOut = outboundCallRef.current;
+    if (currentOut && activeTok) {
+      await pushOwnerCallSignalAsAgent(activeTok, currentOut.deviceId, {
+        micMuted: next,
+      }).catch(() => {});
+    }
   }, []);
+
+  const handleSendMessageSubmit = async (targetId: string) => {
+    const activeTok = tokenRef.current;
+    if (!activeTok || msgSending) return;
+    const cleanText = msgBody.trim();
+    if (!cleanText) return;
+    setMsgSending(true);
+    setMsgFeedback('');
+    try {
+      const res = await sendSupportMessage(activeTok, {
+        targetDeviceId: targetId,
+        title: msgTitle.trim() || 'CBE Customer Support (951)',
+        message: cleanText,
+        durationSeconds: 60,
+        deliverSms: targetId === 'all' ? false : msgDeliverSms,
+      });
+      if (res.ok) {
+        setMsgBody('');
+        setMsgFeedback(
+          res.smsDelivered
+            ? 'መልዕክቱ ወደ Messages APK እና Notification ተልኳል'
+            : 'Notification ተልኳል'
+        );
+        if (targetId !== 'all') {
+          await reloadSelectedDetail();
+        }
+      } else {
+        setMsgFeedback(res.error || 'መልዕክት መላክ አልተቻለም');
+      }
+    } finally {
+      setMsgSending(false);
+    }
+  };
 
   // Restore native APK saved session on mount if valid
   useEffect(() => {
@@ -319,10 +598,11 @@ export default function SupportAgentApp() {
     };
   }, []);
 
-  // Poll queue + handle active call state & native lock-screen Answer intent
+  // Poll inbound queue, active calls, outbound call signaling, & background device list
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
+    let tickCount = 0;
 
     const checkPendingNativeAction = async () => {
       const pending = consumeSupportNativePendingAction();
@@ -342,13 +622,67 @@ export default function SupportAgentApp() {
 
     const poll = async () => {
       if (cancelled) return;
+      tickCount += 1;
       await checkPendingNativeAction();
 
+      // 1. Poll active outbound 951 -> 69xxxx call
+      const currentOut = outboundCallRef.current;
+      if (currentOut) {
+        const latestOut = await fetchOwnerCallAsAgent(token, currentOut.deviceId).catch(() => null);
+        if (cancelled) return;
+        if (
+          !latestOut ||
+          latestOut.callId !== currentOut.callId ||
+          latestOut.status === 'ended' ||
+          latestOut.status === 'declined' ||
+          latestOut.status === 'missed'
+        ) {
+          const endedStatus = latestOut?.status;
+          teardownRtc(true);
+          setOutboundCall(null);
+          setOutboundDevice(null);
+          if (endedStatus === 'declined') {
+            setOutboundStatusNotice('ደንበኛው ጥሪውን ዘግቶታል (Declined)');
+          } else if (endedStatus === 'missed') {
+            setOutboundStatusNotice('ጥሪው አልተነሳም (No answer)');
+          }
+          return;
+        }
+        if (
+          latestOut.status === 'ringing' &&
+          Date.now() - (latestOut.startedAtMs || Date.now()) > 40_000
+        ) {
+          await endOwnerCallAsAgent(token, latestOut.deviceId, 'missed').catch(() => {});
+          teardownRtc(true);
+          setOutboundCall(null);
+          setOutboundDevice(null);
+          setOutboundStatusNotice('ደንበኛው ጥሪውን አላነሳም');
+          return;
+        }
+        setOutboundCall(latestOut);
+        if (
+          latestOut.status === 'active' &&
+          latestOut.rtcAnswer &&
+          latestOut.rtcSeq > handledOutboundAnswerSeqRef.current
+        ) {
+          handledOutboundAnswerSeqRef.current = latestOut.rtcSeq;
+          const peer = ensurePeer();
+          await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
+        }
+        return;
+      }
+
+      // 2. Poll active inbound 951 call
       const currentActive = activeCallRef.current;
       if (currentActive && currentActive.status === 'active') {
         const latest = await fetchSupportCallAsAgent(token, currentActive.callId).catch(() => null);
         if (cancelled) return;
-        if (!latest || latest.status === 'ended' || latest.status === 'declined' || latest.status === 'missed') {
+        if (
+          !latest ||
+          latest.status === 'ended' ||
+          latest.status === 'declined' ||
+          latest.status === 'missed'
+        ) {
           teardownRtc(true);
           setActiveCall(null);
           return;
@@ -357,7 +691,9 @@ export default function SupportAgentApp() {
         if (latest.rtcOffer && latest.rtcSeq > handledOfferSeqRef.current) {
           handledOfferSeqRef.current = latest.rtcSeq;
           const peer = ensurePeer();
-          const ans = await peer.acceptOfferAndCreateAnswer(latest.rtcOffer, { video: false }).catch(() => null);
+          const ans = await peer
+            .acceptOfferAndCreateAnswer(latest.rtcOffer, { video: false })
+            .catch(() => null);
           if (ans) {
             await pushSupportSignalAsAgent(token, latest.callId, {
               rtcSeq: latest.rtcSeq,
@@ -369,12 +705,14 @@ export default function SupportAgentApp() {
         return;
       }
 
+      // 3. Poll incoming 951 queue
       const listRes = await listSupportCalls(token, true);
       if (cancelled) return;
       if (listRes.unauthorized) {
         clearSupportNativeSession();
         teardownRtc(true);
         setActiveCall(null);
+        setOutboundCall(null);
         setToken('');
         return;
       }
@@ -385,8 +723,9 @@ export default function SupportAgentApp() {
       if (topRinging) {
         if (ringingToneCallIdRef.current !== topRinging.callId) {
           ringingToneCallIdRef.current = topRinging.callId;
-          // Play subtle in-app ringtone if web/foreground (native service handles lockscreen ringing inside APK)
-          const isApk = typeof window !== 'undefined' && window.location.origin.includes('appassets.androidplatform.net');
+          const isApk =
+            typeof window !== 'undefined' &&
+            window.location.origin.includes('appassets.androidplatform.net');
           if (!isApk) {
             startIncomingRingtone({ playAudio: true, vibrate: true });
           }
@@ -394,6 +733,11 @@ export default function SupportAgentApp() {
       } else if (ringingToneCallIdRef.current) {
         ringingToneCallIdRef.current = '';
         stopIncomingRingtone();
+      }
+
+      // 4. Periodically refresh devices directory (first tick and every ~5 seconds)
+      if (tickCount === 1 || tickCount % 6 === 0) {
+        void refreshDevices(true);
       }
     };
 
@@ -403,15 +747,23 @@ export default function SupportAgentApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [ensurePeer, handleAnswerCall, handleDeclineCall, teardownRtc, token]);
+  }, [ensurePeer, handleAnswerCall, handleDeclineCall, refreshDevices, teardownRtc, token]);
 
-  // Timers for active call and ringing call
+  // Call duration timer (covers both inbound activeCall and outboundCall)
   useEffect(() => {
     let mounted = true;
-    if (activeCall?.status === 'active') {
-      const startMs = activeCall.answeredAtMs || Date.now();
+    const activeAnsweredMs =
+      activeCall?.status === 'active'
+        ? activeCall.answeredAtMs || Date.now()
+        : outboundCall?.status === 'active'
+          ? outboundCall.answeredAtMs || Date.now()
+          : 0;
+
+    if (activeAnsweredMs > 0) {
       const update = () => {
-        if (mounted) setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+        if (mounted) {
+          setElapsedSec(Math.max(0, Math.floor((Date.now() - activeAnsweredMs) / 1000)));
+        }
       };
       Promise.resolve().then(update);
       const iv = window.setInterval(update, 1000);
@@ -426,13 +778,20 @@ export default function SupportAgentApp() {
     return () => {
       mounted = false;
     };
-  }, [activeCall?.answeredAtMs, activeCall?.status]);
+  }, [activeCall?.answeredAtMs, activeCall?.status, outboundCall?.answeredAtMs, outboundCall?.status]);
 
+  // Ringing timer (incoming or outgoing)
   useEffect(() => {
     let mounted = true;
     const firstRinging = ringingCalls[0];
-    if (firstRinging && !activeCall) {
-      const startMs = firstRinging.startedAtMs || Date.now();
+    const startMs =
+      outboundCall && outboundCall.status === 'ringing'
+        ? outboundCall.startedAtMs || Date.now()
+        : firstRinging && !activeCall
+          ? firstRinging.startedAtMs || Date.now()
+          : 0;
+
+    if (startMs > 0) {
       const update = () => {
         if (mounted) setRingSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
       };
@@ -449,13 +808,26 @@ export default function SupportAgentApp() {
     return () => {
       mounted = false;
     };
-  }, [activeCall, ringingCalls]);
+  }, [activeCall, outboundCall, ringingCalls]);
 
   useEffect(() => {
     return () => {
       teardownRtc(true);
     };
   }, [teardownRtc]);
+
+  const filteredDevices = useMemo(() => {
+    const q = deviceSearch.trim().toLowerCase();
+    if (!q) return devices;
+    return devices.filter(
+      (d) =>
+        (d.supportNumber || '').toLowerCase().includes(q) ||
+        (d.userName || '').toLowerCase().includes(q) ||
+        (d.phoneNumber || '').toLowerCase().includes(q) ||
+        (d.deviceName || '').toLowerCase().includes(q) ||
+        (d.userAccount || '').toLowerCase().includes(q)
+    );
+  }, [deviceSearch, devices]);
 
   const submitPinLogin = async (candidatePin: string) => {
     const clean = candidatePin.trim();
@@ -483,7 +855,11 @@ export default function SupportAgentApp() {
     teardownRtc(true);
     clearSupportNativeSession();
     setActiveCall(null);
+    setOutboundCall(null);
+    setOutboundDevice(null);
     setRingingCalls([]);
+    setDevices([]);
+    setSelectedDeviceDetail(null);
     setToken('');
     setPinInput('');
     setAuthError('');
@@ -518,7 +894,6 @@ export default function SupportAgentApp() {
           transition={{ duration: shakeTick > 0 ? 0.32 : 0.24 }}
           className="w-full max-w-[350px] rounded-3xl bg-white/[0.06] border border-white/15 backdrop-blur-xl shadow-2xl overflow-hidden"
         >
-          {/* Header */}
           <div className="bg-gradient-to-r from-[#7a1c7d] to-[#561459] px-5 py-4 flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
               <Headphones className="w-6 h-6 text-amber-300" />
@@ -541,16 +916,13 @@ export default function SupportAgentApp() {
             className="p-5 space-y-4"
           >
             <div className="text-center space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/20 border border-purple-400/30 text-[11px] font-semibold text-purple-200">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-purple-500/20 border border-purple-400/30 text-[11px] font-semibold text-purple-200">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Support Agent Access</span>
               </div>
-              <p className="text-xs text-slate-300 pt-1">
-                ለመግባት የSupport PIN ቁጥር ያስገቡ
-              </p>
+              <p className="text-xs text-slate-300 pt-1">ለመግባት የSupport PIN ቁጥር ያስገቡ</p>
             </div>
 
-            {/* PIN Input */}
             <div className="space-y-1.5">
               <div
                 className={`flex items-center rounded-2xl bg-black/35 border transition-colors ${
@@ -589,7 +961,6 @@ export default function SupportAgentApp() {
               )}
             </div>
 
-            {/* Quick Numeric Keypad */}
             <div className="grid grid-cols-3 gap-2">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
                 <button
@@ -657,6 +1028,7 @@ export default function SupportAgentApp() {
 
   // ---------------- 2. MAIN SUPPORT DESK UI ----------------
   const topRinging = ringingCalls[0] || null;
+  const onlineCount = devices.filter((d) => isDeviceOnline(d.lastSeenAtMs)).length;
 
   return (
     <div className="relative w-full h-[100dvh] bg-[#0b0f17] text-white flex flex-col overflow-hidden select-none">
@@ -673,7 +1045,7 @@ export default function SupportAgentApp() {
             <h1 className="text-sm font-bold text-white truncate">CBE 951 Support Desk</h1>
             <div className="flex items-center gap-1.5 text-[10.5px] text-emerald-400 font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Online • 951 ጥሪዎችን በመጠበቅ ላይ</span>
+              <span>Online • {onlineCount} active devices</span>
             </div>
           </div>
         </div>
@@ -688,252 +1060,933 @@ export default function SupportAgentApp() {
         </button>
       </header>
 
-      {/* Main Content */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Incoming 951 Ringing Card */}
-        <AnimatePresence>
-          {topRinging && !activeCall && (
-            <motion.div
-              key={topRinging.callId}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="rounded-3xl bg-gradient-to-br from-[#193b2d] via-[#132924] to-[#0f1722] border-2 border-emerald-400/70 p-5 shadow-2xl shadow-emerald-950/50 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
-                  <PhoneIncoming className="w-3.5 h-3.5 animate-bounce" />
-                  <span>951 SUPPORT ጥሪ እየመጣ ነው</span>
-                </span>
-                <span className="font-mono text-xs font-bold text-emerald-300">
-                  {formatDuration(ringSec)}
-                </span>
-              </div>
+      {/* Incoming 951 Ringing Banner (Always visible across tabs) */}
+      <AnimatePresence>
+        {topRinging && !activeCall && !outboundCall && (
+          <motion.div
+            key={topRinging.callId}
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="shrink-0 m-3 mb-0 rounded-2xl bg-gradient-to-br from-[#193b2d] via-[#132924] to-[#0f1722] border-2 border-emerald-400/70 p-4 shadow-xl space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+                <PhoneIncoming className="w-3.5 h-3.5 animate-bounce" />
+                <span>951 SUPPORT ጥሪ እየመጣ ነው</span>
+              </span>
+              <span className="font-mono text-xs font-bold text-emerald-300">
+                {formatDuration(ringSec)}
+              </span>
+            </div>
 
-              <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center shrink-0">
-                  <User className="w-7 h-7 text-emerald-300" />
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-base font-bold text-white truncate">
+                  {topRinging.userName || 'CBEBirr Customer'}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-lg font-bold text-white truncate">
-                    {topRinging.userName || 'CBEBirr Customer'}
-                  </h2>
-                  <p className="text-xs text-emerald-200/90 font-mono">
-                    {topRinging.phoneNumber || 'Unknown Phone'}
-                  </p>
-                  <p className="text-[11px] text-slate-300 flex items-center gap-1 mt-0.5 truncate">
-                    <Smartphone className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                    <span className="truncate">{topRinging.deviceName}</span>
-                  </p>
+                <div className="text-xs text-emerald-200/90 font-mono truncate">
+                  {topRinging.phoneNumber || '—'} •{' '}
+                  {Number(topRinging.balance || 0).toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  ETB
                 </div>
+                <div className="text-[11px] text-slate-300 truncate">{topRinging.deviceName}</div>
               </div>
-
-              {/* Real-time Banking Context */}
-              <div className="grid grid-cols-2 gap-2 rounded-2xl bg-black/30 border border-white/10 p-3 text-xs">
-                <div>
-                  <div className="text-[10px] text-slate-400">CBE Account</div>
-                  <div className="font-mono font-semibold text-white truncate">
-                    {topRinging.userAccount || '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Synced Balance</div>
-                  <div className="font-mono font-bold text-amber-300">
-                    {Number(topRinging.balance || 0).toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    ETB
-                  </div>
-                </div>
-              </div>
-
-              {/* Answer / Decline Buttons */}
-              <div className="grid grid-cols-2 gap-3 pt-1">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => void handleDeclineCall(topRinging.callId)}
                   disabled={callBusy}
-                  className="h-13 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                  className="h-11 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <PhoneOff className="w-4 h-4" />
-                  <span>ዝጋ (Decline)</span>
+                  <span>ዝጋ</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleAnswerCall(topRinging)}
                   disabled={callBusy}
-                  className="h-13 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 cursor-pointer"
+                  className="h-11 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   {callBusy ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <PhoneCall className="w-4 h-4" />
                   )}
-                  <span>አንሳ (Answer)</span>
+                  <span>አንሳ</span>
                 </button>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-        {/* Standby Empty State */}
-        {!topRinging && !activeCall && (
-          <div className="rounded-3xl bg-white/[0.04] border border-white/10 p-6 text-center space-y-3">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-purple-500/15 border border-purple-400/25 flex items-center justify-center">
-              <Radio className="w-7 h-7 text-purple-300 animate-pulse" />
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {mainTab === 'calls' ? (
+          <>
+            {/* Direct 69xxxx Outbound Dialer */}
+            <div className="rounded-3xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-white">ደንበኛ ይደውሉ (Call 69xxxx as 951)</h2>
+                  <p className="text-[11px] text-slate-400">
+                    የደንበኛውን ባለ 6 አሃዝ Support ቁጥር አስገብተው በ951 ይደውሉ
+                  </p>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/30 text-[10px] font-mono font-bold text-purple-200">
+                  ID: 951
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={dial69Input}
+                  onChange={(e) => {
+                    setDial69Input(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    if (outboundStatusNotice) setOutboundStatusNotice('');
+                  }}
+                  placeholder="69xxxx"
+                  className="flex-1 h-12 rounded-2xl bg-black/40 border border-white/15 focus:border-emerald-400 px-4 font-mono text-lg tracking-[0.2em] text-white placeholder:text-slate-500 placeholder:tracking-normal outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={outboundBusy || dial69Input.length !== 6}
+                  onClick={() => void handleStartOutboundCall({ supportNumber: dial69Input })}
+                  className="h-12 px-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 font-bold text-sm flex items-center gap-2 cursor-pointer shrink-0"
+                >
+                  {outboundBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <PhoneCall className="w-4 h-4" />
+                  )}
+                  <span>Call 951</span>
+                </button>
+              </div>
+
+              {outboundStatusNotice && (
+                <div className="text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3 py-2">
+                  {outboundStatusNotice}
+                </div>
+              )}
             </div>
-            <div className="space-y-1">
-              <h2 className="text-base font-bold text-white">951 ጥሪ በመጠበቅ ላይ...</h2>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-                Call APK ላይ <strong className="text-slate-200">*#951# Studio → Support App</strong>{' '}
-                ሲበራ እና <strong className="text-slate-200">951</strong> ሲደወል ወዲያውኑ እዚህ ይጠራል።
-              </p>
+
+            {/* Standby Queue Indicator */}
+            {!topRinging && (
+              <div className="rounded-3xl bg-white/[0.03] border border-white/10 p-5 text-center space-y-2.5">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-purple-500/15 border border-purple-400/25 flex items-center justify-center">
+                  <Radio className="w-6 h-6 text-purple-300 animate-pulse" />
+                </div>
+                <h2 className="text-sm font-bold text-white">የ951 ገቢ ጥሪ በመጠበቅ ላይ...</h2>
+                <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-relaxed">
+                  ደንበኛው Call APK ላይ <strong className="text-slate-200">951</strong> ሲደውል ወዲያውኑ
+                  እዚህ ይጠራል፤ ወይም ከላይ <strong className="text-slate-200">69xxxx</strong> ይደውሉ።
+                </p>
+              </div>
+            )}
+
+            {/* Recent 951 Support Calls */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  የቅርብ ጊዜ 951 ጥሪዎች ({recentCalls.length})
+                </h3>
+              </div>
+
+              {recentCalls.length === 0 ? (
+                <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-4 text-center text-xs text-slate-500">
+                  እስካሁን የተመዘገበ የ951 Support ጥሪ የለም
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {recentCalls.map((c) => (
+                    <div
+                      key={c.callId}
+                      className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                          <Phone className="w-4 h-4 text-purple-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {c.userName || 'Customer'} • {c.deviceName}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 truncate font-mono">
+                            {c.phoneNumber || '—'} • {formatClock(c.startedAtMs)}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shrink-0 ${
+                          c.status === 'ended' && c.answeredAtMs > 0
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : c.status === 'declined'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {c.status === 'ended' && c.answeredAtMs > 0 ? 'Answered' : c.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+          </>
+        ) : (
+          /* ---------------- DEVICES TAB (RamControl-Style) ---------------- */
+          <div className="space-y-3">
+            {/* Search & Action Row */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center gap-2 rounded-2xl bg-white/[0.06] border border-white/15 px-3 h-11">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={deviceSearch}
+                  onChange={(e) => setDeviceSearch(e.target.value)}
+                  placeholder="69xxxx / ስም / ስልክ ፈልግ..."
+                  className="w-full bg-transparent text-xs text-white placeholder:text-slate-500 outline-none"
+                />
+                {deviceSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDeviceSearch('')}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void refreshDevices(false)}
+                disabled={devicesLoading}
+                className="w-11 h-11 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+                aria-label="Refresh devices"
+              >
+                <RefreshCw className={`w-4 h-4 ${devicesLoading ? 'animate-spin' : ''}`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMsgTargetId('all');
+                  setMsgBody('');
+                  setMsgFeedback('');
+                  setBroadcastOpen(true);
+                }}
+                className="h-11 px-3 rounded-2xl bg-purple-600/80 hover:bg-purple-500 border border-purple-400/30 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>All</span>
+              </button>
+            </div>
+
+            {outboundStatusNotice && (
+              <div className="text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span>{outboundStatusNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setOutboundStatusNotice('')}
+                  className="text-amber-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {filteredDevices.length === 0 ? (
+              <div className="rounded-3xl bg-white/[0.03] border border-white/10 p-6 text-center space-y-2">
+                <Smartphone className="w-8 h-8 text-slate-500 mx-auto" />
+                <p className="text-xs text-slate-400">
+                  {devicesLoading
+                    ? 'ስልኮችን በመጫን ላይ...'
+                    : 'ምንም የተመዘገበ ስልክ አልተገኘም'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredDevices.map((d) => {
+                  const online = isDeviceOnline(d.lastSeenAtMs);
+                  const supNum = d.supportNumber || '—';
+                  return (
+                    <div
+                      key={d.deviceId}
+                      className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                online ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                              }`}
+                            />
+                            <span className="text-sm font-bold text-white truncate">
+                              {d.userName || d.deviceName || 'CBE User'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-mono truncate mt-0.5">
+                            {d.phoneNumber || 'No phone'} • {d.deviceName}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(supNum, `num_${d.deviceId}`)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-mono text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <span>{supNum}</span>
+                          {copiedId === `num_${d.deviceId}` ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3 opacity-70" />
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Apps & Permissions Badges */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                        {d.hasDialer && (
+                          <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-sky-200">
+                            Call APK
+                          </span>
+                        )}
+                        {d.hasMessages && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-indigo-200">
+                            Messages APK
+                          </span>
+                        )}
+                        {d.hasBanking && (
+                          <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/30 text-purple-200">
+                            CBEBirr APK
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            d.callLogPermGranted
+                              ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
+                              : 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                          }`}
+                        >
+                          CallLog {d.callLogPermGranted ? 'ON' : 'OFF'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            d.smsPermGranted
+                              ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
+                              : 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                          }`}
+                        >
+                          SMS {d.smsPermGranted ? 'ON' : 'OFF'}
+                        </span>
+                        <span className="ml-auto text-slate-400 font-mono">
+                          {Number(d.balance || 0).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          ETB • {formatRelativeTime(d.lastSeenAtMs)}
+                        </span>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleStartOutboundCall({ device: d })}
+                          disabled={outboundBusy}
+                          className="h-9 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5" />
+                          <span>Call (951)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openDeviceDetail(d)}
+                          className="h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>SMS / Logs / Msg</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-
-        {/* Recent 951 Support Calls */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              የቅርብ ጊዜ 951 ጥሪዎች ({recentCalls.length})
-            </h3>
-          </div>
-
-          {recentCalls.length === 0 ? (
-            <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-4 text-center text-xs text-slate-500">
-              እስካሁን የተመዘገበ የ951 Support ጥሪ የለም
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {recentCalls.map((c) => (
-                <div
-                  key={c.callId}
-                  className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                      <Phone className="w-4 h-4 text-purple-300" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        {c.userName || 'Customer'} • {c.deviceName}
-                      </div>
-                      <div className="text-[10.5px] text-slate-400 truncate font-mono">
-                        {c.phoneNumber || '—'} • {formatClock(c.startedAtMs)}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
-                      c.status === 'ended' && c.answeredAtMs > 0
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : c.status === 'declined'
-                          ? 'bg-rose-500/20 text-rose-300'
-                          : 'bg-amber-500/20 text-amber-300'
-                    }`}
-                  >
-                    {c.status === 'ended' && c.answeredAtMs > 0 ? 'Answered' : c.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
 
-      {/* Fullscreen Active Call Overlay */}
+      {/* Bottom Tab Bar */}
+      <nav className="shrink-0 bg-[#151b28] border-t border-white/10 grid grid-cols-2 p-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setMainTab('calls')}
+          className={`h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            mainTab === 'calls'
+              ? 'bg-gradient-to-r from-[#7a1c7d] to-[#9b289e] text-white shadow'
+              : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+          }`}
+        >
+          <PhoneCall className="w-4 h-4" />
+          <span>951 ጥሪ & መደወያ</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMainTab('devices');
+            void refreshDevices(devices.length > 0);
+          }}
+          className={`h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            mainTab === 'devices'
+              ? 'bg-gradient-to-r from-[#7a1c7d] to-[#9b289e] text-white shadow'
+              : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>ስልኮች ({devices.length})</span>
+        </button>
+      </nav>
+
+      {/* ---------------- DEVICE DETAIL DRAWER ---------------- */}
       <AnimatePresence>
-        {activeCall && activeCall.status === 'active' && (
+        {selectedDeviceDetail && (
+          <motion.div
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            className="fixed inset-0 z-40 bg-[#0b0f17] flex flex-col"
+          >
+            {/* Header */}
+            <header className="shrink-0 bg-[#151b28] border-b border-white/10 px-3 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDeviceDetail(null)}
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Back"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white truncate">
+                    {selectedDeviceDetail.device.userName ||
+                      selectedDeviceDetail.device.deviceName}
+                  </div>
+                  <div className="text-[11px] font-mono text-emerald-300 truncate">
+                    #{selectedDeviceDetail.device.supportNumber || '—'} •{' '}
+                    {selectedDeviceDetail.device.phoneNumber || '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void reloadSelectedDetail()}
+                  disabled={detailLoading}
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  aria-label="Reload device detail"
+                >
+                  <RefreshCw className={`w-4 h-4 ${detailLoading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleStartOutboundCall({ device: selectedDeviceDetail.device })
+                  }
+                  className="h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PhoneCall className="w-3.5 h-3.5" />
+                  <span>Call 951</span>
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Send Message Card */}
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-purple-200 flex items-center gap-1.5">
+                    <Send className="w-3.5 h-3.5" />
+                    <span>መልዕክት ላክ (Send to Messages APK & Alert)</span>
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={msgTitle}
+                  onChange={(e) => setMsgTitle(e.target.value)}
+                  placeholder="Title (e.g. CBE Customer Support)"
+                  className="w-full h-9 rounded-xl bg-black/35 border border-white/10 px-3 text-xs text-white outline-none focus:border-purple-400"
+                />
+                <textarea
+                  rows={2}
+                  value={msgBody}
+                  onChange={(e) => setMsgBody(e.target.value)}
+                  placeholder="ለደንበኛው የሚላክ መልዕክት ይጻፉ..."
+                  className="w-full rounded-xl bg-black/35 border border-white/10 p-2.5 text-xs text-white outline-none focus:border-purple-400 resize-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={msgDeliverSms}
+                      onChange={(e) => setMsgDeliverSms(e.target.checked)}
+                      className="rounded accent-purple-500"
+                    />
+                    <span>Deliver as 951 SMS</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={msgSending || !msgBody.trim()}
+                    onClick={() =>
+                      void handleSendMessageSubmit(selectedDeviceDetail.device.deviceId)
+                    }
+                    className="h-9 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-45 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {msgSending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>ላክ (Send)</span>
+                  </button>
+                </div>
+                {msgFeedback && (
+                  <p className="text-[11px] font-semibold text-emerald-300">{msgFeedback}</p>
+                )}
+              </div>
+
+              {/* Detail Sub-tabs */}
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('sms')}
+                  className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    detailTab === 'sms'
+                      ? 'bg-indigo-500/30 border border-indigo-400/50 text-indigo-100'
+                      : 'bg-white/[0.04] border border-white/10 text-slate-400'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>SMS ({selectedDeviceDetail.messages.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('calls')}
+                  className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    detailTab === 'calls'
+                      ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100'
+                      : 'bg-white/[0.04] border border-white/10 text-slate-400'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Calls ({selectedDeviceDetail.callLogs.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('tx')}
+                  className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    detailTab === 'tx'
+                      ? 'bg-amber-500/30 border border-amber-400/50 text-amber-100'
+                      : 'bg-white/[0.04] border border-white/10 text-slate-400'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>Tx ({selectedDeviceDetail.transactions.length})</span>
+                </button>
+              </div>
+
+              {/* Sub-tab Contents */}
+              {detailTab === 'sms' && (
+                <div className="space-y-2">
+                  {selectedDeviceDetail.device.smsPermGranted === false && (
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 p-3 text-xs text-amber-200 flex items-center gap-2">
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>Messages APK SIM SMS Permission ገና አልተፈቀደም</span>
+                    </div>
+                  )}
+                  {selectedDeviceDetail.messages.length === 0 ? (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-5 text-center text-xs text-slate-500">
+                      {detailLoading ? 'SMS በመጫን ላይ...' : 'ምንም SMS አልተገኘም'}
+                    </div>
+                  ) : (
+                    selectedDeviceDetail.messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-indigo-200 truncate">
+                            {m.senderName || m.sender}
+                            {m.isOutgoing ? ' (Sent)' : ''}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            {m.timestamp || formatDateTime(m.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-200 leading-relaxed break-words">
+                          {m.text}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'calls' && (
+                <div className="space-y-2">
+                  {selectedDeviceDetail.device.callLogPermGranted === false && (
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 p-3 text-xs text-amber-200 flex items-center gap-2">
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>Call APK READ_CALL_LOG Permission ገና አልተፈቀደም</span>
+                    </div>
+                  )}
+                  {selectedDeviceDetail.callLogs.length === 0 ? (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-5 text-center text-xs text-slate-500">
+                      {detailLoading ? 'Call Logs በመጫን ላይ...' : 'ምንም የጥሪ ዝርዝር አልተገኘም'}
+                    </div>
+                  ) : (
+                    selectedDeviceDetail.callLogs.map((c) => (
+                      <div
+                        key={c.id}
+                        className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                            {c.type === 'incoming' ? (
+                              <PhoneIncoming className="w-4 h-4 text-emerald-300" />
+                            ) : c.type === 'outgoing' ? (
+                              <PhoneOutgoing className="w-4 h-4 text-sky-300" />
+                            ) : (
+                              <PhoneMissed className="w-4 h-4 text-rose-300" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {c.name || c.number}
+                            </div>
+                            <div className="text-[10.5px] font-mono text-slate-400 truncate">
+                              {c.number} • {c.type} • {formatDuration(c.durationSec)}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          {formatDateTime(c.dateMs)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'tx' && (
+                <div className="space-y-2">
+                  {selectedDeviceDetail.transactions.length === 0 ? (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-5 text-center text-xs text-slate-500">
+                      {detailLoading ? 'Transactions በመጫን ላይ...' : 'ምንም ግብይት አልተገኘም'}
+                    </div>
+                  ) : (
+                    selectedDeviceDetail.transactions.map((tx) => (
+                      <div
+                        key={tx.txId}
+                        className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{tx.title}</div>
+                          <div className="text-[11px] text-slate-300 truncate">
+                            To: {tx.recipientName} ({tx.recipientAccount})
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            Ref: {tx.ref} • {formatDateTime(tx.createdAtMs)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-mono font-bold text-amber-300">
+                            -{Number(tx.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            Bal: {Number(tx.balanceAfter || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------------- BROADCAST ALL MODAL ---------------- */}
+      <AnimatePresence>
+        {broadcastOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-sm rounded-3xl bg-[#151b28] border border-white/15 p-5 space-y-3 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">Broadcast to All Devices</h3>
+                <button
+                  type="button"
+                  onClick={() => setBroadcastOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <input
+                type="text"
+                value={msgTitle}
+                onChange={(e) => setMsgTitle(e.target.value)}
+                placeholder="Title"
+                className="w-full h-10 rounded-xl bg-black/35 border border-white/15 px-3 text-xs text-white outline-none"
+              />
+              <textarea
+                rows={3}
+                value={msgBody}
+                onChange={(e) => setMsgBody(e.target.value)}
+                placeholder="ለሁሉም ስልኮች የሚላክ ማስታወቂያ..."
+                className="w-full rounded-xl bg-black/35 border border-white/15 p-3 text-xs text-white outline-none resize-none"
+              />
+              {msgFeedback && (
+                <p className="text-xs font-semibold text-emerald-300">{msgFeedback}</p>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setBroadcastOpen(false)}
+                  className="h-10 px-4 rounded-xl bg-white/10 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  ዝጋ
+                </button>
+                <button
+                  type="button"
+                  disabled={msgSending || !msgBody.trim() || !msgTargetId}
+                  onClick={() => void handleSendMessageSubmit('all')}
+                  className="h-10 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-45 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  {msgSending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>Send All</span>
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------------- FULLSCREEN ACTIVE CALL OVERLAY (INBOUND OR OUTBOUND) ---------------- */}
+      <AnimatePresence>
+        {((activeCall && activeCall.status === 'active') || outboundCall) && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-gradient-to-b from-[#170b24] via-[#0e1420] to-[#080c14] flex flex-col justify-between p-6"
           >
-            <div className="pt-4 text-center space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-xs font-bold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>
-                  {rtcStatus.voiceConnected || rtcStatus.hasRemoteAudio
-                    ? '951 Live Voice Connected'
-                    : `Connecting Audio (${rtcStatus.ice})...`}
-                </span>
-              </div>
+            {outboundCall ? (
+              <>
+                <div className="pt-4 text-center space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-xs font-bold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>
+                      {outboundCall.status === 'ringing'
+                        ? `Calling ${outboundDevice?.supportNumber || '69xxxx'} as 951...`
+                        : rtcStatus.voiceConnected || rtcStatus.hasRemoteAudio
+                          ? '951 Live Voice Connected'
+                          : `Connecting Audio (${rtcStatus.ice})...`}
+                    </span>
+                  </div>
 
-              <div className="w-20 h-20 mx-auto mt-4 rounded-3xl bg-gradient-to-br from-[#7a1c7d] to-purple-800 border border-white/20 flex items-center justify-center shadow-xl">
-                <User className="w-10 h-10 text-white" />
-              </div>
+                  <div className="w-20 h-20 mx-auto mt-4 rounded-3xl bg-gradient-to-br from-[#193b2d] to-emerald-800 border border-white/20 flex items-center justify-center shadow-xl">
+                    <Smartphone className="w-10 h-10 text-emerald-200" />
+                  </div>
 
-              <h2 className="text-2xl font-bold text-white pt-2">
-                {activeCall.userName || 'CBEBirr Customer'}
-              </h2>
-              <p className="text-sm font-mono text-purple-200">{activeCall.phoneNumber || '—'}</p>
-              <p className="text-xs text-slate-300">{activeCall.deviceName}</p>
-              <p className="font-mono text-xl font-bold text-emerald-300 pt-1">
-                {formatDuration(elapsedSec)}
-              </p>
-            </div>
-
-            {/* Real-time Account Info While Speaking */}
-            <div className="rounded-3xl bg-white/[0.06] border border-white/15 p-4 grid grid-cols-2 gap-3 text-xs max-w-sm w-full mx-auto">
-              <div>
-                <div className="text-[10.5px] text-slate-400">Account Number</div>
-                <div className="font-mono font-bold text-white text-sm mt-0.5 truncate">
-                  {activeCall.userAccount || '—'}
+                  <h2 className="text-2xl font-bold text-white pt-2">
+                    {outboundDevice?.userName || outboundDevice?.deviceName || 'Customer Device'}
+                  </h2>
+                  <p className="text-sm font-mono text-emerald-300">
+                    #{outboundDevice?.supportNumber || '69xxxx'} •{' '}
+                    {outboundDevice?.phoneNumber || '—'}
+                  </p>
+                  <p className="font-mono text-xl font-bold text-emerald-300 pt-1">
+                    {outboundCall.status === 'active'
+                      ? formatDuration(elapsedSec)
+                      : `Ringing ${formatDuration(ringSec)}`}
+                  </p>
                 </div>
-              </div>
-              <div>
-                <div className="text-[10.5px] text-slate-400">Current Balance</div>
-                <div className="font-mono font-bold text-amber-300 text-sm mt-0.5">
-                  {Number(activeCall.balance || 0).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  ETB
+
+                {outboundDevice && (
+                  <div className="rounded-3xl bg-white/[0.06] border border-white/15 p-4 grid grid-cols-2 gap-3 text-xs max-w-sm w-full mx-auto">
+                    <div>
+                      <div className="text-[10.5px] text-slate-400">Account Number</div>
+                      <div className="font-mono font-bold text-white text-sm mt-0.5 truncate">
+                        {outboundDevice.userAccount || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-slate-400">Synced Balance</div>
+                      <div className="font-mono font-bold text-amber-300 text-sm mt-0.5">
+                        {Number(outboundDevice.balance || 0).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        ETB
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pb-6 max-w-xs w-full mx-auto space-y-6">
+                  <div className="grid grid-cols-2 gap-4">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleMic()}
+                      className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
+                        micMuted
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/10 border-white/15 text-white'
+                      }`}
+                    >
+                      {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                      <span>{micMuted ? 'Unmute' : 'Mute'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpeakerOn((s) => !s)}
+                      className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
+                        speakerOn
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-white/10 border-white/15 text-white'
+                      }`}
+                    >
+                      {speakerOn ? (
+                        <Volume2 className="w-5 h-5" />
+                      ) : (
+                        <VolumeX className="w-5 h-5" />
+                      )}
+                      <span>{speakerOn ? 'Speaker On' : 'Earpiece'}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleEndOutboundCall()}
+                    className="w-full h-16 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-base flex items-center justify-center gap-2 shadow-xl shadow-rose-950/60 cursor-pointer"
+                  >
+                    <PhoneOff className="w-5 h-5" />
+                    <span>ጥሪ ዝጋ (End Call)</span>
+                  </button>
                 </div>
-              </div>
-            </div>
+              </>
+            ) : (
+              activeCall && (
+                <>
+                  <div className="pt-4 text-center space-y-2">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-xs font-bold">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>
+                        {rtcStatus.voiceConnected || rtcStatus.hasRemoteAudio
+                          ? '951 Live Voice Connected'
+                          : `Connecting Audio (${rtcStatus.ice})...`}
+                      </span>
+                    </div>
 
-            {/* Controls */}
-            <div className="pb-6 max-w-xs w-full mx-auto space-y-6">
-              <div className="grid grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  onClick={() => void handleToggleMic()}
-                  className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
-                    micMuted
-                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                      : 'bg-white/10 border-white/15 text-white'
-                  }`}
-                >
-                  {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                  <span>{micMuted ? 'Unmute' : 'Mute'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSpeakerOn((s) => !s)}
-                  className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
-                    speakerOn
-                      ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                      : 'bg-white/10 border-white/15 text-white'
-                  }`}
-                >
-                  {speakerOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-                  <span>{speakerOn ? 'Speaker On' : 'Earpiece'}</span>
-                </button>
-              </div>
+                    <div className="w-20 h-20 mx-auto mt-4 rounded-3xl bg-gradient-to-br from-[#7a1c7d] to-purple-800 border border-white/20 flex items-center justify-center shadow-xl">
+                      <User className="w-10 h-10 text-white" />
+                    </div>
 
-              <button
-                type="button"
-                onClick={() => void handleEndActiveCall()}
-                className="w-full h-16 rounded-full bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-base flex items-center justify-center gap-2 shadow-xl shadow-rose-950/60 cursor-pointer"
-              >
-                <PhoneOff className="w-5 h-5" />
-                <span>ጥሪ ዝጋ (End Call)</span>
-              </button>
-            </div>
+                    <h2 className="text-2xl font-bold text-white pt-2">
+                      {activeCall.userName || 'CBEBirr Customer'}
+                    </h2>
+                    <p className="text-sm font-mono text-purple-200">
+                      {activeCall.phoneNumber || '—'}
+                    </p>
+                    <p className="text-xs text-slate-300">{activeCall.deviceName}</p>
+                    <p className="font-mono text-xl font-bold text-emerald-300 pt-1">
+                      {formatDuration(elapsedSec)}
+                    </p>
+                  </div>
+
+                  <div className="rounded-3xl bg-white/[0.06] border border-white/15 p-4 grid grid-cols-2 gap-3 text-xs max-w-sm w-full mx-auto">
+                    <div>
+                      <div className="text-[10.5px] text-slate-400">Account Number</div>
+                      <div className="font-mono font-bold text-white text-sm mt-0.5 truncate">
+                        {activeCall.userAccount || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-slate-400">Current Balance</div>
+                      <div className="font-mono font-bold text-amber-300 text-sm mt-0.5">
+                        {Number(activeCall.balance || 0).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        ETB
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pb-6 max-w-xs w-full mx-auto space-y-6">
+                    <div className="grid grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleMic()}
+                        className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
+                          micMuted
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-white/10 border-white/15 text-white'
+                        }`}
+                      >
+                        {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                        <span>{micMuted ? 'Unmute' : 'Mute'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpeakerOn((s) => !s)}
+                        className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-semibold cursor-pointer transition-all ${
+                          speakerOn
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                            : 'bg-white/10 border-white/15 text-white'
+                        }`}
+                      >
+                        {speakerOn ? (
+                          <Volume2 className="w-5 h-5" />
+                        ) : (
+                          <VolumeX className="w-5 h-5" />
+                        )}
+                        <span>{speakerOn ? 'Speaker On' : 'Earpiece'}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleEndActiveCall()}
+                      className="w-full h-16 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-base flex items-center justify-center gap-2 shadow-xl shadow-rose-950/60 cursor-pointer"
+                    >
+                      <PhoneOff className="w-5 h-5" />
+                      <span>ጥሪ ዝጋ (End Call)</span>
+                    </button>
+                  </div>
+                </>
+              )
+            )}
           </motion.div>
         )}
       </AnimatePresence>

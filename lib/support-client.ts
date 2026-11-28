@@ -1,6 +1,37 @@
 'use client';
 
-import { getOwnerApiBaseUrl, SupportCallSession } from './owner-types';
+import {
+  CallSession,
+  DeviceClient,
+  DeviceTransaction,
+  DialerCallLogEntry,
+  OwnerNotification,
+  getOwnerApiBaseUrl,
+  SupportCallSession,
+} from './owner-types';
+
+export interface SupportSmsItem {
+  id: string;
+  conversationId: string;
+  sender: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
+  date: string;
+  isOutgoing: boolean;
+  isBank: boolean;
+  status: string;
+  createdAt: number;
+}
+
+export interface SupportDeviceDetailResponse {
+  device: DeviceClient;
+  messages: SupportSmsItem[];
+  callLogs: DialerCallLogEntry[];
+  transactions: DeviceTransaction[];
+  notifications: OwnerNotification[];
+  serverTimeMs: number;
+}
 
 function resolveSupportApiUrls(path: string): string[] {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -368,3 +399,194 @@ export async function endSupportQueueCallAsCaller(
   });
   return (res.data?.supportCall as SupportCallSession) || null;
 }
+
+// -------- Support Agent Device Directory, Messaging & Outbound 69xxxx Calls --------
+
+export async function listSupportDevices(token: string): Promise<{
+  ok: boolean;
+  unauthorized?: boolean;
+  devices: DeviceClient[];
+}> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (res.status === 401) {
+    return { ok: false, unauthorized: true, devices: [] };
+  }
+  return {
+    ok: res.ok,
+    devices: Array.isArray(res.data?.devices) ? (res.data.devices as DeviceClient[]) : [],
+  };
+}
+
+export async function fetchSupportDeviceDetail(
+  token: string,
+  deviceId: string
+): Promise<SupportDeviceDetailResponse | null> {
+  const res = await fetchSupportApi(
+    `/api/support/devices?detail=1&deviceId=${encodeURIComponent(deviceId)}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+  if (!res.ok || !res.data?.device) return null;
+  return {
+    device: res.data.device as DeviceClient,
+    messages: Array.isArray(res.data.messages) ? (res.data.messages as SupportSmsItem[]) : [],
+    callLogs: Array.isArray(res.data.callLogs) ? (res.data.callLogs as DialerCallLogEntry[]) : [],
+    transactions: Array.isArray(res.data.transactions)
+      ? (res.data.transactions as DeviceTransaction[])
+      : [],
+    notifications: Array.isArray(res.data.notifications)
+      ? (res.data.notifications as OwnerNotification[])
+      : [],
+    serverTimeMs: Number(res.data.serverTimeMs) || Date.now(),
+  };
+}
+
+export async function callDeviceFromSupport(
+  token: string,
+  params: {
+    supportNumber?: string;
+    deviceId?: string;
+    rtcOffer?: string;
+    rtcSeq?: number;
+  }
+): Promise<{
+  ok: boolean;
+  device?: DeviceClient;
+  callSession?: CallSession;
+  error?: string;
+}> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'call_device',
+      ...params,
+    }),
+  });
+  if (res.ok && res.data?.callSession) {
+    return {
+      ok: true,
+      device: res.data.device as DeviceClient | undefined,
+      callSession: res.data.callSession as CallSession,
+    };
+  }
+  return {
+    ok: false,
+    error:
+      typeof res.data?.error === 'string'
+        ? res.data.error
+        : 'ጥሪውን መጀመር አልተቻለም',
+  };
+}
+
+export async function sendSupportMessage(
+  token: string,
+  params: {
+    targetDeviceId?: string;
+    supportNumber?: string;
+    title?: string;
+    message: string;
+    durationSeconds?: number;
+    deliverSms?: boolean;
+  }
+): Promise<{ ok: boolean; smsDelivered?: boolean; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'send_message',
+      ...params,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return {
+      ok: true,
+      smsDelivered: Boolean(res.data.smsDelivered),
+    };
+  }
+  return {
+    ok: false,
+    error:
+      typeof res.data?.error === 'string'
+        ? res.data.error
+        : 'መልዕክት መላክ አልተቻለም',
+  };
+}
+
+export async function fetchOwnerCallAsAgent(
+  token: string,
+  deviceId: string
+): Promise<CallSession | null> {
+  const res = await fetchSupportApi(
+    `/api/owner/call?deviceId=${encodeURIComponent(deviceId)}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+  return (res.data?.callSession as CallSession) || null;
+}
+
+export async function pushOwnerCallSignalAsAgent(
+  token: string,
+  deviceId: string,
+  signal: {
+    rtcSeq?: number;
+    rtcOffer?: string;
+    rtcAnswer?: string;
+    micMuted?: boolean;
+  }
+): Promise<CallSession | null> {
+  const res = await fetchSupportApi('/api/owner/call', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'signal',
+      role: 'operator',
+      deviceId,
+      ...signal,
+    }),
+  });
+  return (res.data?.callSession as CallSession) || null;
+}
+
+export async function endOwnerCallAsAgent(
+  token: string,
+  deviceId: string,
+  reason: 'ended' | 'missed' = 'ended'
+): Promise<CallSession | null> {
+  const res = await fetchSupportApi('/api/owner/call', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: reason === 'missed' ? 'miss' : 'end',
+      reason,
+      deviceId,
+    }),
+  });
+  return (res.data?.callSession as CallSession) || null;
+}
+

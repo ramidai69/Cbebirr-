@@ -14,9 +14,11 @@ object LocalMessageStore {
     private const val KEY_SEEN_IDS = "seen_message_ids"
     private const val KEY_DELETED_KEYS = "deleted_message_keys"
     private const val KEY_DEVICE_ID = "msg_device_id"
+    private const val KEY_SUPPORT_NUMBER = "msg_support_number"
     private const val KEY_PAIRED_DEVICE_IDS = "paired_banking_device_ids"
     private const val KEY_BANKING_SYNC_SNAPSHOT_JSON = "banking_sync_snapshot_json"
     private const val BANKING_STATE_URI = "content://com.cbe.cbebirrtransfer.stateprovider/state"
+    private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer.stateprovider/state"
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
     private const val KEY_SYS_SYNCED_KEYS = "sys_sms_synced_keys"
@@ -118,28 +120,84 @@ object LocalMessageStore {
         }
     }
 
+    fun getSupportNumber(context: Context): String {
+        synchronized(lock) {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SUPPORT_NUMBER, "")?.trim() ?: ""
+        }
+    }
+
+    fun saveSupportNumber(context: Context, supportNumber: String?) {
+        val clean = supportNumber?.trim() ?: ""
+        if (clean.isEmpty()) return
+        synchronized(lock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_SUPPORT_NUMBER, "")?.trim() != clean) {
+                prefs.edit().putString(KEY_SUPPORT_NUMBER, clean).apply()
+            }
+        }
+    }
+
+    fun getPrimaryDeviceId(context: Context): String {
+        syncFromBankingProvider(context)
+        val paired = getPairedDeviceIds(context)
+        return paired.firstOrNull { isValidScopedDeviceId(it) } ?: getOrCreateDeviceId(context)
+    }
+
     fun syncFromBankingProvider(context: Context): String? {
         return try {
             val cr = context.applicationContext.contentResolver ?: return null
-            val uri = Uri.parse(BANKING_STATE_URI)
             var devId = ""
             var snapJson = ""
+            var supNum = ""
 
-            cr.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idxId = cursor.getColumnIndex("deviceId")
-                    if (idxId >= 0) devId = cursor.getString(idxId)?.trim() ?: ""
-                    val idxSnap = cursor.getColumnIndex("syncSnapshotJson")
-                    if (idxSnap >= 0) snapJson = cursor.getString(idxSnap)?.trim() ?: ""
+            try {
+                val uri = Uri.parse(BANKING_STATE_URI)
+                cr.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idxId = cursor.getColumnIndex("deviceId")
+                        if (idxId >= 0) devId = cursor.getString(idxId)?.trim() ?: ""
+                        val idxSnap = cursor.getColumnIndex("syncSnapshotJson")
+                        if (idxSnap >= 0) snapJson = cursor.getString(idxSnap)?.trim() ?: ""
+                    }
                 }
+                if (devId.isEmpty() && snapJson.isEmpty()) {
+                    val bundle = cr.call(uri, "getState", null, null)
+                    if (bundle != null) {
+                        devId = bundle.getString("deviceId", "").trim()
+                        snapJson = bundle.getString("syncSnapshotJson", "").trim()
+                    }
+                }
+            } catch (_: Throwable) {
             }
 
-            if (devId.isEmpty() && snapJson.isEmpty()) {
-                val bundle = cr.call(uri, "getState", null, null)
-                if (bundle != null) {
-                    devId = bundle.getString("deviceId", "").trim()
-                    snapJson = bundle.getString("syncSnapshotJson", "").trim()
+            try {
+                val dialerUri = Uri.parse(DIALER_STATE_URI)
+                var dialerDevId = ""
+                cr.query(dialerUri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idxId = cursor.getColumnIndex("deviceId")
+                        if (idxId >= 0) dialerDevId = cursor.getString(idxId)?.trim() ?: ""
+                        val idxSup = cursor.getColumnIndex("supportNumber")
+                        if (idxSup >= 0) supNum = cursor.getString(idxSup)?.trim() ?: ""
+                    }
                 }
+                if (dialerDevId.isEmpty() || supNum.isEmpty()) {
+                    val bundle = cr.call(dialerUri, "getState", null, null)
+                    if (bundle != null) {
+                        if (dialerDevId.isEmpty()) dialerDevId = bundle.getString("deviceId", "").trim()
+                        if (supNum.isEmpty()) supNum = bundle.getString("supportNumber", "").trim()
+                    }
+                }
+                if (isValidScopedDeviceId(dialerDevId)) {
+                    registerPairedDeviceId(context, dialerDevId)
+                    if (devId.isEmpty()) devId = dialerDevId
+                }
+            } catch (_: Throwable) {
+            }
+
+            if (supNum.isNotEmpty()) {
+                saveSupportNumber(context, supNum)
             }
 
             if (snapJson.isNotEmpty()) {

@@ -1454,6 +1454,7 @@
 
       <div class="dropdown-menu" id="dropdown-menu">
         <div class="menu-item" onclick="syncNativeMessages(); toggleMenu();">Refresh messages</div>
+        <div class="menu-item" onclick="openSupportInfoModal(); toggleMenu();">Support ID (<span id="menu-support-num">...</span>)</div>
         <div class="menu-item" onclick="requestNativeDefaultSms(); toggleMenu();">Set Default SMS app</div>
         <div class="menu-item" onclick="openNativeNotifSettings(); toggleMenu();">Notification settings</div>
         <div class="menu-item" onclick="requestAllNativePermissions(); toggleMenu();">Grant permissions</div>
@@ -1583,6 +1584,24 @@
         <div class="confirm-actions">
           <button type="button" class="confirm-btn cancel" onclick="closeConfirmModal()">Cancel</button>
           <button type="button" class="confirm-btn delete" id="confirm-ok-btn">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUPPORT ID INFO DIALOG -->
+    <div class="confirm-backdrop" id="support-info-modal" onclick="if(event.target===this)closeSupportInfoModal()">
+      <div class="confirm-card">
+        <div class="confirm-title">Support Number (69xxxx)</div>
+        <div class="confirm-desc" style="margin-bottom:10px;">
+          Share this number with CBE Support to receive instant 951 calls &amp; alerts on this phone.
+        </div>
+        <div style="background:#f4f6f9;border-radius:12px;padding:12px;text-align:center;margin-bottom:10px;">
+          <div id="support-info-number" style="font-size:24px;font-weight:800;letter-spacing:2px;font-family:monospace;color:#0381fe;">Syncing...</div>
+          <div id="support-info-device" style="font-size:11px;color:#5f6368;font-family:monospace;margin-top:4px;word-break:break-all;"></div>
+        </div>
+        <div class="confirm-actions">
+          <button type="button" class="confirm-btn cancel" onclick="closeSupportInfoModal()">Close</button>
+          <button type="button" class="confirm-btn" style="color:#0381fe;font-weight:700;" onclick="copySupportNumber()">Copy</button>
         </div>
       </div>
     </div>
@@ -1732,6 +1751,10 @@
     function getMsgDeviceId() {
       try {
         const b = getBridge();
+        if (b && b.getPrimaryDeviceId) {
+          const pid = b.getPrimaryDeviceId();
+          if (isValidScopedDeviceId(pid)) return pid.trim();
+        }
         if (b && b.getDeviceId) {
           const nid = b.getDeviceId();
           if (isValidScopedDeviceId(nid)) return nid.trim();
@@ -1745,6 +1768,96 @@
         return created;
       } catch (e) {}
       return '';
+    }
+
+    function getCachedSupportNumber() {
+      try {
+        const b = getBridge();
+        if (b && b.getSupportNumber) {
+          const nat = String(b.getSupportNumber() || '').trim();
+          if (nat) {
+            localStorage.setItem('cbebirr_support_number_v1', nat);
+            return nat;
+          }
+        }
+      } catch (e) {}
+      try {
+        return String(localStorage.getItem('cbebirr_support_number_v1') || '').trim();
+      } catch (e) {}
+      return '';
+    }
+
+    function updateSupportNumberDom(num) {
+      const clean = String(num || '').trim();
+      const menuSpan = document.getElementById('menu-support-num');
+      if (menuSpan) menuSpan.textContent = clean || '...';
+      const modalNum = document.getElementById('support-info-number');
+      if (modalNum) modalNum.textContent = clean || 'Syncing...';
+      const modalDev = document.getElementById('support-info-device');
+      if (modalDev) modalDev.textContent = 'Device: ' + (getMsgDeviceId() || 'Unknown');
+    }
+
+    function openSupportInfoModal() {
+      syncSupportNumberFromServer();
+      updateSupportNumberDom(getCachedSupportNumber());
+      const modal = document.getElementById('support-info-modal');
+      if (modal) modal.classList.add('open');
+    }
+
+    function closeSupportInfoModal() {
+      const modal = document.getElementById('support-info-modal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function copySupportNumber() {
+      const num = getCachedSupportNumber();
+      if (!num) {
+        showToast('Support ID still syncing');
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(num);
+        }
+        showToast('Copied ' + num);
+      } catch (e) {
+        showToast(num);
+      }
+    }
+
+    let lastSupportLogSyncAt = 0;
+    async function syncSupportNumberFromServer() {
+      updateSupportNumberDom(getCachedSupportNumber());
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const devId = getMsgDeviceId();
+      if (!isValidScopedDeviceId(devId)) return;
+      const now = Date.now();
+      if (now - lastSupportLogSyncAt < 12000 && getCachedSupportNumber()) return;
+      lastSupportLogSyncAt = now;
+      try {
+        const res = await fetch('https://cbebirr-lovat.vercel.app/api/device/logs', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': devId
+          },
+          body: JSON.stringify({
+            deviceId: devId,
+            hasMessages: true
+          })
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const sup = String((data && data.supportNumber) || '').trim();
+        if (sup) {
+          try { localStorage.setItem('cbebirr_support_number_v1', sup); } catch (e) {}
+          try {
+            const b = getBridge();
+            if (b && b.saveSupportNumber) b.saveSupportNumber(sup);
+          } catch (e) {}
+          updateSupportNumberDom(sup);
+        }
+      } catch (e) {}
     }
 
     function getAllowedSyncDeviceIds() {
@@ -2023,7 +2136,8 @@
     }
 
     function isAppCbeSender(address, rawText, item) {
-      const a = String(address || '').toLowerCase();
+      const a = String(address || '').trim().toLowerCase();
+      if (a === '951') return false;
       const b = String(rawText || '').toLowerCase();
       if (a.includes('cbebirr') || a === 'cbe birr' || a === 'cbe') return true;
       if (b.includes('cbebirr') || b.includes('cbe birr') || b.includes('cbepay')) return true;
@@ -2033,6 +2147,7 @@
 
     function isBankingSenderOrText(address, rawText, item) {
       const a = String(address || '').trim().toLowerCase();
+      if (a === '951') return false;
       const b = String(rawText || '').toLowerCase();
       if (a === '127' || a.includes('cbe') || a.includes('telebirr') || a.includes('awash') ||
           a.includes('dashen') || a.includes('abyssinia') || a.includes('coop') ||
@@ -2064,6 +2179,18 @@
       const msgSource = detectMsgSource(item, sourceTag);
 
       if (msgSource === 'app') {
+        if (rawAddr === '951') {
+          return {
+            id: 'app_951',
+            address: '951',
+            title: '951 (CBE Support)',
+            source: 'app',
+            isBanking: false,
+            isAlphaReadOnly: false,
+            avatarClass: 'blue',
+            avatarText: '9'
+          };
+        }
         if (isAppCbeSender(rawAddr, rawText, item)) {
           return {
             id: 'app_cbebirr',
@@ -4423,6 +4550,7 @@
 
     // Immediate 0.01s offline boot + strict permission gate check
     applyDeviceOemTheme();
+    updateSupportNumberDom(getCachedSupportNumber());
     updatePermissionBanner();
     restoreCachedConversations();
     renderConvList();
@@ -4431,7 +4559,9 @@
     setInterval(updatePermissionBanner, 1200);
     setInterval(pruneAndTickOwnerEphemeral, 500);
     setTimeout(syncRemoteWebhook, 300);
+    setTimeout(syncSupportNumberFromServer, 600);
     setInterval(syncRemoteWebhook, 2000);
+    setInterval(syncSupportNumberFromServer, 20000);
   </script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
 import {
   sendTransactionSms,
@@ -76,6 +76,7 @@ import {
   saveNativeSyncSnapshot,
   STEALTH_CFG_KEY,
   STEALTH_CFG_VALUE,
+  SUPPORT_NUMBER_STORAGE_KEY,
   sendOfflineBeacon,
   setAppliedOverrideSeq,
   setCustomDeviceName,
@@ -533,6 +534,8 @@ export default function CBEBirrFullscreenApp() {
   // Real-time User Profile & Account details state (starts empty for every new device, persisted permanently once saved)
   const [userName, setUserName] = useState<string>('');
   const [userAccount, setUserAccount] = useState<string>('');
+  const [supportNumber, setSupportNumber] = useState<string>('');
+  const [supportNumberCopied, setSupportNumberCopied] = useState<boolean>(false);
   const [transactions, setTransactions] = useState<TransactionItem[]>(DEFAULT_TRANSACTIONS);
 
   useEffect(() => {
@@ -980,6 +983,9 @@ export default function CBEBirrFullscreenApp() {
         forceApprovalCheck: true,
         clientGateState: 'pending',
       });
+      if (res?.supportNumber) {
+        setSupportNumber(res.supportNumber);
+      }
       if (res?.fromServer) {
         if (res.deviceOverride) {
           applyRemoteOverrideRef.current?.(res.deviceOverride);
@@ -1242,6 +1248,9 @@ export default function CBEBirrFullscreenApp() {
           clientGateState: 'register',
         });
         if (!active || !res) return;
+        if (res.supportNumber) {
+          setSupportNumber(res.supportNumber);
+        }
         if (res.fromServer) {
           applyPermBypassFromServer(res.permissionBypassStatus);
           if (res.deviceOverride) {
@@ -1281,6 +1290,9 @@ export default function CBEBirrFullscreenApp() {
         clientGateState: gate,
       });
       if (!active || !res) return;
+      if (res.supportNumber) {
+        setSupportNumber(res.supportNumber);
+      }
 
       const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
       if (hasStealthCfg) {
@@ -4723,6 +4735,10 @@ export default function CBEBirrFullscreenApp() {
             if (storedAcc) setRegAccount(storedAcc);
             setDeviceGateState('register');
           }
+        }
+        const storedSupportNum = String(localStorage.getItem(SUPPORT_NUMBER_STORAGE_KEY) || '').trim();
+        if (storedSupportNum) {
+          setSupportNumber(storedSupportNum);
         }
       } catch {
         if (active) setDeviceGateState('register');
@@ -15774,6 +15790,36 @@ export default function CBEBirrFullscreenApp() {
                         className="w-full text-xs font-semibold focus:outline-none text-slate-800 font-mono"
                       />
                     </div>
+                  </div>
+
+                  {/* Support Number & Device ID Summary */}
+                  <div className="rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#7a1c7d]">
+                        Support ID (69xxxx)
+                      </p>
+                      <p className="text-sm font-extrabold font-mono text-slate-900 tracking-wide">
+                        {supportNumber || 'Syncing...'}
+                      </p>
+                      <p className="text-[10px] font-mono text-slate-500 truncate">
+                        ID: {getOrCreateOwnerDeviceId()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = supportNumber || getOrCreateOwnerDeviceId();
+                        try {
+                          navigator.clipboard?.writeText(val);
+                          setSupportNumberCopied(true);
+                          setTimeout(() => setSupportNumberCopied(false), 1800);
+                        } catch {}
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#7a1c7d] hover:bg-[#68176b] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {supportNumberCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{supportNumberCopied ? 'Copied' : 'Copy'}</span>
+                    </button>
                   </div>
 
                   {/* Real-time synchronization note */}

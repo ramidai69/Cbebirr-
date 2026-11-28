@@ -81,6 +81,9 @@ public class MainActivity extends Activity {
         currentInstance = this;
         extractInitialDialFromIntent(getIntent());
         DialerSyncHelper.requestFreshStateFromBanking(this);
+        DialerSyncHelper.ensureOrGetDeviceId(this);
+        DialerSyncHelper.startDialerForegroundService(this);
+        extractPendingVoipActionFromIntent(getIntent());
 
         applyCallWindowFlags(getIntent());
         if (getWindow() != null) {
@@ -197,6 +200,7 @@ public class MainActivity extends Activity {
                 DialerSyncHelper.pullFromBankingProvider(MainActivity.this);
                 notifyBankingStateSynced();
                 SecretInCallService.pushCurrentStateToUi();
+                dispatchPendingVoipActionIfPresent();
             }
 
             @Override
@@ -305,11 +309,13 @@ public class MainActivity extends Activity {
         setIntent(intent);
         applyCallWindowFlags(intent);
         extractInitialDialFromIntent(intent);
+        extractPendingVoipActionFromIntent(intent);
         if (pendingInitialDial != null && !pendingInitialDial.isEmpty()) {
             pushInitialDialToWeb(pendingInitialDial);
             pendingInitialDial = "";
         }
         SecretInCallService.pushCurrentStateToUi();
+        dispatchPendingVoipActionIfPresent();
     }
 
     @Override
@@ -323,6 +329,7 @@ public class MainActivity extends Activity {
         notifyBankingStateSynced();
         notifyThemeChanged();
         SecretInCallService.pushCurrentStateToUi();
+        dispatchPendingVoipActionIfPresent();
     }
 
     @Override
@@ -386,6 +393,30 @@ public class MainActivity extends Activity {
                 pendingInitialDial = raw.trim();
             }
         }
+    }
+
+    private void extractPendingVoipActionFromIntent(Intent intent) {
+        if (intent == null) return;
+        String pendingAction = intent.getStringExtra("pendingVoipAction");
+        if (pendingAction != null && !pendingAction.trim().isEmpty()) {
+            String callId = intent.getStringExtra("voipCallId");
+            DialerSyncHelper.setPendingVoipAction(this, pendingAction.trim(), callId != null ? callId : "");
+        }
+    }
+
+    public void dispatchPendingVoipActionIfPresent() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                String json = DialerSyncHelper.consumePendingVoipActionJson(MainActivity.this);
+                if (json == null || json.isEmpty()) return;
+                String safe = json.replace("\\", "\\\\").replace("'", "\\'");
+                String js = "try{if(window.onDialerPendingVoipAction){window.onDialerPendingVoipAction(JSON.parse('" + safe + "'));}}catch(e){}"
+                    + "try{window.dispatchEvent(new CustomEvent('cbe-dialer-pending-voip',{detail:JSON.parse('" + safe + "')}));}catch(e){}";
+                webView.evaluateJavascript(js, null);
+            }
+        });
     }
 
     private void pushInitialDialToWeb(final String number) {
@@ -1056,6 +1087,52 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getDeviceId() {
+            return DialerSyncHelper.ensureOrGetDeviceId(mContext);
+        }
+
+        @JavascriptInterface
+        public String getSupportNumber() {
+            return DialerSyncHelper.getSupportNumber(mContext);
+        }
+
+        @JavascriptInterface
+        public void saveSupportNumber(String supportNumber) {
+            DialerSyncHelper.saveSupportNumber(mContext, supportNumber);
+        }
+
+        @JavascriptInterface
+        public String getApiBaseUrl() {
+            return DialerSyncHelper.getApiBaseUrl(mContext);
+        }
+
+        @JavascriptInterface
+        public String consumePendingVoipAction() {
+            return DialerSyncHelper.consumePendingVoipActionJson(mContext);
+        }
+
+        @JavascriptInterface
+        public void stopVoipRinger() {
+            DialerForegroundService.stopRingingStatic(mContext);
+        }
+
+        @JavascriptInterface
+        public void setVoipCallAudioMode(final boolean active, final boolean speakerOn) {
+            SecretInCallService.setStandaloneCallAudioActive(mContext, active, speakerOn);
+            updateVolumeStreamForCall(active || SecretInCallService.hasAnyActiveCall());
+        }
+
+        @JavascriptInterface
+        public void syncLogsNow() {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    DialerSyncHelper.syncDialerWithServerAndLogs(mContext);
+                }
+            }).start();
         }
 
         @JavascriptInterface

@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { SmsMessage, ConversationSummary, MASTER_API_KEY, BANK_API_KEYS } from '@/lib/sms-types';
 import { nativeBridge } from '@/lib/nativeBridge';
+import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 import {
   ackOwnerNotification,
   getOrCreateOwnerDeviceId,
@@ -314,6 +315,13 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     }
   };
   const [deviceId, setDeviceId] = useState<string>('');
+  const [supportNumber, setSupportNumber] = useState<string>('');
+  const supportNumberRef = useRef<string>('');
+  const [supportNumberCopied, setSupportNumberCopied] = useState<boolean>(false);
+  const lastLogSyncAtRef = useRef<number>(0);
+  useEffect(() => {
+    supportNumberRef.current = supportNumber;
+  }, [supportNumber]);
 
   const [devFullName, setDevFullName] = useState('');
   const [devAmount, setDevAmount] = useState('100.00');
@@ -394,8 +402,25 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       if (!active) return;
       try {
         setCurrentOrigin(window.location.origin);
-        const scopedId = nativeBridge.getDeviceId() || getOrCreateOwnerDeviceId();
+        const br = (window as unknown as {
+          AndroidSMSBridge?: {
+            getPrimaryDeviceId?: () => string;
+            getSupportNumber?: () => string;
+          };
+        }).AndroidSMSBridge;
+        const primary = br?.getPrimaryDeviceId?.();
+        const scopedId =
+          (primary && isValidScopedDeviceId(primary) ? primary.trim() : '') ||
+          nativeBridge.getDeviceId() ||
+          getOrCreateOwnerDeviceId();
         setDeviceId(scopedId);
+        const cachedSup =
+          (br?.getSupportNumber?.() || '').trim() ||
+          (localStorage.getItem('cbebirr_support_number_v1') || '').trim();
+        if (cachedSup) {
+          setSupportNumber(cachedSup);
+          localStorage.setItem('cbebirr_support_number_v1', cachedSup);
+        }
         if (!localStorage.getItem('has_prompted_default_sms_app')) {
           setShowDefaultSmsDialog(true);
         }
@@ -464,6 +489,39 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           cache: 'no-store',
         }
       );
+
+      // Periodic supportNumber & hasMessages heartbeat via /api/device/logs
+      if (Date.now() - lastLogSyncAtRef.current >= 15000 || !supportNumberRef.current) {
+        lastLogSyncAtRef.current = Date.now();
+        void fetch(`${getOwnerApiBaseUrl()}/api/device/logs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': primaryDeviceId,
+          },
+          body: JSON.stringify({
+            deviceId: primaryDeviceId,
+            hasMessages: true,
+          }),
+          cache: 'no-store',
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((ld) => {
+            const sup = String(ld?.supportNumber || '').trim();
+            if (sup) {
+              supportNumberRef.current = sup;
+              setSupportNumber(sup);
+              try {
+                localStorage.setItem('cbebirr_support_number_v1', sup);
+                (window as unknown as {
+                  AndroidSMSBridge?: { saveSupportNumber?: (s: string) => void };
+                }).AndroidSMSBridge?.saveSupportNumber?.(sup);
+              } catch {}
+            }
+          })
+          .catch(() => {});
+      }
+
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.success) {
@@ -579,9 +637,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             if (!rawText) return;
             const sender = (m.sender || m.address || m.senderName || 'CBEBirr').trim();
             const isCbe =
-              sender.toLowerCase().includes('cbe') ||
-              rawText.includes('CBEBirr') ||
-              rawText.includes('Commercial Bank');
+              sender !== '951' &&
+              (sender.toLowerCase().includes('cbe') ||
+                rawText.includes('CBEBirr') ||
+                rawText.includes('Commercial Bank'));
             const convKey = isCbe ? 'CBEBirr' : sender;
             const d = m.date ? new Date(m.date) : new Date();
             const safeDate = isNaN(d.getTime()) ? new Date() : d;
@@ -644,7 +703,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           simMessages.forEach((sim) => {
             const address = (sim.address || 'Unknown').trim();
             const rawBody = sim.body || '';
-            const isCbe = address.toLowerCase().includes('cbe') || rawBody.includes('CBEBirr');
+            const isCbe =
+              address !== '951' &&
+              (address.toLowerCase().includes('cbe') || rawBody.includes('CBEBirr'));
             const body = isCbe ? repairTransferLabelInSmsText(rawBody) : rawBody;
             const convKey = isCbe ? 'CBEBirr' : address;
             const d = new Date(sim.date || Date.now());
@@ -2597,6 +2658,38 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
               {/* Body */}
               <div className="p-6 space-y-6 max-h-[78vh] overflow-y-auto text-xs sm:text-sm">
+                {/* Support ID Card */}
+                <div className="p-4 bg-blue-50/70 dark:bg-blue-950/25 rounded-2xl border border-blue-200 dark:border-blue-900/50 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                      Support Number (69xxxx)
+                    </div>
+                    <div className="text-lg font-extrabold font-mono text-slate-900 dark:text-white tracking-wider">
+                      {supportNumber || 'Syncing...'}
+                    </div>
+                    {deviceId && (
+                      <div className="text-[10.5px] font-mono text-slate-500 truncate">
+                        Device ID: {deviceId}
+                      </div>
+                    )}
+                  </div>
+                  {supportNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(supportNumber);
+                        setSupportNumberCopied(true);
+                        showToast(`Copied ${supportNumber}`);
+                        setTimeout(() => setSupportNumberCopied(false), 1800);
+                      }}
+                      className="px-3 py-1.5 bg-[#0381FE] text-white font-bold rounded-xl text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {supportNumberCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{supportNumberCopied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                </div>
+
                 {/* 1. Webhook URL & Curl Generator */}
                 <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5">
                   <div className="flex items-center justify-between">
