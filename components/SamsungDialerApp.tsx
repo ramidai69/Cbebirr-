@@ -1576,9 +1576,14 @@ export default function SamsungDialerApp() {
     incoming951AutoAnswerCallIdRef.current = '';
 
     if (!wasRinging && cur) {
+      const resolvedCallerNum = (cur.callerNumber || cur.callerName || '951').trim();
+      const resolvedCallerLabel =
+        cur.callerName && cur.callerName !== resolvedCallerNum
+          ? `${cur.callerName} (${resolvedCallerNum})`
+          : `CBE Customer Support (${resolvedCallerNum})`;
       setEndedCallSummary({
-        target: '951',
-        label: 'CBE Customer Support (951)',
+        target: resolvedCallerNum,
+        label: resolvedCallerLabel,
         durationSec: durSec,
       });
     }
@@ -1653,7 +1658,12 @@ export default function SamsungDialerApp() {
           setIncoming951Call(data.callSession as CallSession);
         }
       }
-      recordRecentEntry('951', 'CBE Customer Support', 'incoming');
+      const logNumber = (cur.callerNumber || cur.callerName || '951').trim();
+      const logName =
+        cur.callerName && cur.callerName !== logNumber
+          ? cur.callerName
+          : 'CBE Customer Support';
+      recordRecentEntry(logNumber, logName, 'incoming');
     } catch {} finally {
       setIncoming951Busy(false);
     }
@@ -1776,9 +1786,14 @@ export default function SamsungDialerApp() {
             setIncoming951MenuOpen(false);
             setIncoming951ElapsedSec(0);
             if (durSec > 0) {
+              const resolvedCallerNum = (prev.callerNumber || prev.callerName || '951').trim();
+              const resolvedCallerLabel =
+                prev.callerName && prev.callerName !== resolvedCallerNum
+                  ? `${prev.callerName} (${resolvedCallerNum})`
+                  : `CBE Customer Support (${resolvedCallerNum})`;
               setEndedCallSummary({
-                target: '951',
-                label: 'CBE Customer Support (951)',
+                target: resolvedCallerNum,
+                label: resolvedCallerLabel,
                 durationSec: durSec,
               });
             }
@@ -2968,7 +2983,7 @@ export default function SamsungDialerApp() {
           amount: '',
           receiverName: '',
           pinEntered: '',
-          message: '5 ክፍያ ለመፈጸም\n6 ወደ CBE አካውንት\n7 የእኔ ሂሳብ\n8 ቀሪ ሂሳብ\n0 ተመለስ',
+          message: '5 ክፍያ ለመፈጸም\n6 ወደ CBE አካውንት\n7 የእኔ ሂሳብ\n0 ተመለስ',
           okOnly: false,
           inputType: 'number',
         });
@@ -3017,7 +3032,7 @@ export default function SamsungDialerApp() {
           inputType: 'number',
         });
         setUssdStage('cbe_account');
-      } else if (val === '8' || val === '7') {
+      } else if (val === '7') {
         showUssdAlert(
           `የእርስዎ CBE Birr ቀሪ ሂሳብ: ${balance.toLocaleString('en-US', {
             minimumFractionDigits: 2,
@@ -6194,8 +6209,15 @@ export default function SamsungDialerApp() {
           >
             <OemCallSurface
               themePreset={activeThemePreset}
-              displayName="951"
-              subLabel={supportNumber ? `CBE Customer Support · ${supportNumber}` : 'CBE Customer Support'}
+              displayName={incoming951Call.callerNumber || incoming951Call.callerName || '951'}
+              subLabel={(() => {
+                const mainNum = incoming951Call.callerNumber || incoming951Call.callerName || '951';
+                const customName =
+                  incoming951Call.callerName && incoming951Call.callerName !== mainNum
+                    ? incoming951Call.callerName
+                    : 'CBE Customer Support';
+                return supportNumber ? `${customName} · ${supportNumber}` : customName;
+              })()}
               statusText={
                 incoming951Call.status === 'ringing'
                   ? 'Incoming support call...'

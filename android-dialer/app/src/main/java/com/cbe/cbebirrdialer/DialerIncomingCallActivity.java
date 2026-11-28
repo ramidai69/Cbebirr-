@@ -88,14 +88,17 @@ public class DialerIncomingCallActivity extends Activity {
         if (id != null) callId = id;
         if (extraStarted > 0L) startedAtMs = extraStarted;
 
+        String resolvedMainText = (callerNumber != null && !callerNumber.isEmpty())
+            ? callerNumber
+            : ((callerName != null && !callerName.isEmpty()) ? callerName : "951");
         if (callerTitleView != null) {
-            String mainText = (callerNumber != null && !callerNumber.isEmpty())
-                ? callerNumber
-                : ((callerName != null && !callerName.isEmpty()) ? callerName : "951");
-            callerTitleView.setText(mainText);
+            callerTitleView.setText(resolvedMainText);
         }
         if (callerSubView != null) {
-            callerSubView.setText("CBE Customer Support");
+            String subText = (callerName != null && !callerName.isEmpty() && !callerName.equals(resolvedMainText))
+                ? callerName
+                : "CBE Customer Support";
+            callerSubView.setText(subText);
         }
     }
 

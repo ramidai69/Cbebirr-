@@ -455,6 +455,8 @@ export async function callDeviceFromSupport(
   params: {
     supportNumber?: string;
     deviceId?: string;
+    callerNumber?: string;
+    callerName?: string;
     rtcOffer?: string;
     rtcSeq?: number;
   }
@@ -497,6 +499,8 @@ export async function sendSupportMessage(
     targetDeviceId?: string;
     supportNumber?: string;
     title?: string;
+    sender?: string;
+    senderName?: string;
     message: string;
     durationSeconds?: number;
     deliverSms?: boolean;

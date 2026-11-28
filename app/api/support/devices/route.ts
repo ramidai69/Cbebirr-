@@ -55,6 +55,13 @@ export async function GET(req: NextRequest) {
       getActiveNotificationsForDevices([deviceId], 1000).catch(() => []),
     ]);
 
+    const sortedMessages = [...messages].sort(
+      (a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+    );
+    const sortedCallLogs = [...callLogs].sort(
+      (a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)
+    );
+
     const transactions = (snapshot?.transactions || [])
       .filter((t) => t.deviceId === deviceId)
       .slice(0, 100);
@@ -63,8 +70,8 @@ export async function GET(req: NextRequest) {
       {
         success: true,
         device,
-        messages,
-        callLogs,
+        messages: sortedMessages,
+        callLogs: sortedCallLogs,
         transactions,
         notifications,
         serverTimeMs: Date.now(),
@@ -128,10 +135,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const rawCallerNumber = String(body.callerNumber || '').trim().slice(0, 32);
+      const rawCallerName = String(body.callerName || '').trim().slice(0, 80);
+      const callerNumber = rawCallerNumber || '951';
+      const callerName =
+        rawCallerName || (callerNumber === '951' ? 'CBE Customer Support' : callerNumber);
+
       const callSession = await startCallSession(targetDevice.deviceId, {
         callerRole: 'app_0069',
-        callerName: '951',
-        callerNumber: '951',
+        callerName,
+        callerNumber,
         targetApp: 'dialer',
         callMode: 'audio',
         rtcOffer: typeof body.rtcOffer === 'string' ? body.rtcOffer : undefined,

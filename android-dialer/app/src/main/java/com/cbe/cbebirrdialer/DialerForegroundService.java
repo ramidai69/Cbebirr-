@@ -259,8 +259,12 @@ public class DialerForegroundService extends Service {
 
                 sActiveCallId = callId;
                 sActiveStartedAtMs = startedAtMs;
-                final String finalCallerName = callerName.isEmpty() ? "951" : callerName;
-                final String finalCallerNumber = callerNumber.isEmpty() ? "951" : callerNumber;
+                final String finalCallerNumber = !callerNumber.isEmpty()
+                    ? callerNumber
+                    : (!callerName.isEmpty() ? callerName : "951");
+                final String finalCallerName = (!callerName.isEmpty() && !callerName.equals(finalCallerNumber))
+                    ? callerName
+                    : "CBE Customer Support";
 
                 mainHandler.post(new Runnable() {
                     @Override
@@ -406,8 +410,10 @@ public class DialerForegroundService extends Service {
                 ? new Notification.Builder(this, CHANNEL_RING_ID)
                 : new Notification.Builder(this);
 
-            nb.setContentTitle(callerNumber)
-                .setContentText("CBE Customer Support")
+            String notifTitle = (callerNumber != null && !callerNumber.isEmpty()) ? callerNumber : "951";
+            String notifSub = (callerName != null && !callerName.isEmpty()) ? callerName : "CBE Customer Support";
+            nb.setContentTitle(notifTitle)
+                .setContentText(notifSub)
                 .setSmallIcon(android.R.drawable.stat_sys_phone_call)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
