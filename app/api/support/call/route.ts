@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     }
     const calls = await listSupportCallSessions({
       includeSignal: !isLite,
-      forceFs: searchParams.get('fresh') === '1' || !isLite,
+      forceFs: true,
     });
     const ringingCalls = calls.filter((c) => c.status === 'ringing');
     const activeCalls = calls.filter((c) => c.status === 'active');

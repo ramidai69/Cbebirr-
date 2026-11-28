@@ -400,7 +400,11 @@ public class MainActivity extends Activity {
         String pendingAction = intent.getStringExtra("pendingVoipAction");
         if (pendingAction != null && !pendingAction.trim().isEmpty()) {
             String callId = intent.getStringExtra("voipCallId");
-            DialerSyncHelper.setPendingVoipAction(this, pendingAction.trim(), callId != null ? callId : "");
+            String cleanCallId = callId != null ? callId : "";
+            DialerForegroundService.markCallHandledStatic(this, cleanCallId, 0L);
+            DialerSyncHelper.setPendingVoipAction(this, pendingAction.trim(), cleanCallId);
+            intent.removeExtra("pendingVoipAction");
+            intent.removeExtra("voipCallId");
         }
     }
 
@@ -1116,7 +1120,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopVoipRinger() {
-            DialerForegroundService.stopRingingStatic(mContext);
+            DialerForegroundService.markCurrentCallHandledStatic(mContext);
+        }
+
+        @JavascriptInterface
+        public void markVoipCallHandled(final String callId) {
+            DialerForegroundService.markCallHandledStatic(mContext, callId, 0L);
         }
 
         @JavascriptInterface

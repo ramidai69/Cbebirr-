@@ -2710,6 +2710,11 @@ function buildCallSessionId(deviceId: string): string {
   return sanitizeId(`call_${deviceId}`);
 }
 
+function generateUniqueCallSessionId(deviceId: string, nowMs = Date.now()): string {
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return sanitizeId(`call_${deviceId}_${nowMs}_${suffix}`);
+}
+
 function stripCallSignal(call: CallSession, keepSignal = true): CallSession {
   if (keepSignal) return call;
   if (!call.rtcOffer && !call.rtcAnswer) return call;
@@ -2752,7 +2757,7 @@ function normalizeCallSessionDoc(raw: Record<string, unknown>, fallbackDeviceId:
 }
 
 async function saveCallSessionToFirestore(call: CallSession): Promise<void> {
-  await fsSetDocument('call_sessions', call.callId, {
+  await fsSetDocument('call_sessions', buildCallSessionId(call.deviceId), {
     ...call,
     callerNumber: clampStr(call.callerNumber, 32, ''),
     targetApp: call.targetApp === 'dialer' || call.targetApp === 'banking' ? call.targetApp : 'any',
@@ -2851,7 +2856,7 @@ export async function startCallSession(
     input.targetApp === 'dialer' || input.targetApp === 'banking' ? input.targetApp : 'any';
 
   const call: CallSession = {
-    callId: buildCallSessionId(deviceId),
+    callId: generateUniqueCallSessionId(deviceId, nowMs),
     deviceId,
     deviceName: dev?.deviceName || 'Android Device',
     callerRole: input.callerRole === 'ram_control' ? 'ram_control' : 'app_0069',
@@ -2905,7 +2910,7 @@ export async function answerCallSession(
     const dev = state.devices.get(deviceId) || null;
     const resolvedMode: CallMode = input?.callMode === 'video' ? 'video' : 'audio';
     const reconstructed: CallSession = {
-      callId: sanitizeId(input?.callId || buildCallSessionId(deviceId)),
+      callId: sanitizeId(input?.callId || generateUniqueCallSessionId(deviceId, nowMs)),
       deviceId,
       deviceName: dev?.deviceName || 'Android Device',
       callerRole: 'ram_control',
@@ -2965,10 +2970,16 @@ export async function answerCallSession(
   return next;
 }
 
-export async function declineCallSession(deviceIdInput: string): Promise<CallSession | null> {
+export async function declineCallSession(
+  deviceIdInput: string,
+  expectedCallId?: string
+): Promise<CallSession | null> {
   const deviceId = sanitizeId(deviceIdInput);
   const current = await getCallSession(deviceId, true, { includeSignal: true });
   if (!current) return null;
+  if (expectedCallId && current.callId !== sanitizeId(expectedCallId)) {
+    return current;
+  }
 
   const nowMs = Date.now();
   const next: CallSession = {
@@ -2992,11 +3003,15 @@ export async function declineCallSession(deviceIdInput: string): Promise<CallSes
 
 export async function endCallSession(
   deviceIdInput: string,
-  finalStatus: 'ended' | 'missed' = 'ended'
+  finalStatus: 'ended' | 'missed' = 'ended',
+  expectedCallId?: string
 ): Promise<CallSession | null> {
   const deviceId = sanitizeId(deviceIdInput);
   const current = await getCallSession(deviceId, true, { includeSignal: true });
   if (!current) return null;
+  if (expectedCallId && current.callId !== sanitizeId(expectedCallId)) {
+    return current;
+  }
 
   const resolvedStatus: CallSessionStatus =
     finalStatus === 'missed' && current.status === 'ringing' ? 'missed' : finalStatus;
@@ -3110,7 +3125,7 @@ export async function pushCallSignal(
 
   state.callSessions.set(deviceId, next);
   saveToDisk();
-  await fsPatchFields('call_sessions', next.callId, patch).catch(async () => {
+  await fsPatchFields('call_sessions', buildCallSessionId(next.deviceId), patch).catch(async () => {
     await saveCallSessionToFirestore(next);
   });
   return next;
@@ -3494,9 +3509,14 @@ export async function listSupportCallSessions(
 ): Promise<SupportCallSession[]> {
   loadFromDisk();
   const nowMs = Date.now();
-  if (options?.forceFs || nowMs - state.supportCallListFetchAtMs >= 450) {
+  if (options?.forceFs || nowMs - state.supportCallListFetchAtMs >= 180) {
     state.supportCallListFetchAtMs = nowMs;
-    const docs = (await fsListCollection<Record<string, unknown>>('support_calls', 40).catch(() => null)) || [];
+    const docs =
+      (await fsListCollection<Record<string, unknown>>(
+        'support_calls',
+        40,
+        'startedAtMs desc'
+      ).catch(() => null)) || [];
     let changed = false;
     for (const raw of docs) {
       if (!raw || !raw.callId) continue;
@@ -3539,7 +3559,10 @@ export async function startSupportCallSession(input: {
     dev = state.devices.get(deviceId);
   }
 
-  // Close any stale ringing call from the same device so Support APK doesn't double-ring
+  // Pull latest support_calls from Firestore first so prior calls created on another cold instance are also closed cleanly
+  await listSupportCallSessions({ includeSignal: false, forceFs: true }).catch(() => []);
+
+  // Close any stale ringing/active call from the same device so Support APK doesn't double-ring
   for (const existing of Array.from(state.supportCalls.values())) {
     if (existing.deviceId === deviceId && (existing.status === 'ringing' || existing.status === 'active')) {
       const closed: SupportCallSession = {
@@ -3558,7 +3581,7 @@ export async function startSupportCallSession(input: {
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
   const initSeq = cleanOffer ? Math.max(1, Math.round(safeNum(input.rtcSeq, 1))) : 0;
   const ringSec = Math.max(10, Math.min(60, Math.round(safeNum(input.maxRingSec, 30))));
-  const callId = sanitizeId(`sup_${deviceId}_${nowMs}`);
+  const callId = sanitizeId(`sup_${deviceId}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`);
 
   const call: SupportCallSession = {
     callId,

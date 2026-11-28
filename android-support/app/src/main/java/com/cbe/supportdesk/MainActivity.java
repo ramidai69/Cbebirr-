@@ -31,6 +31,7 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 5101;
     private static final int REQ_WEB_MIC_PERM = 5102;
+    public static volatile boolean isActivityForeground = false;
 
     private WebView webView;
     private PermissionRequest pendingWebPermissionRequest;
@@ -173,12 +174,27 @@ public class MainActivity extends Activity {
         if (intent == null) return;
         String pendingAct = intent.getStringExtra("pendingAction");
         String callId = intent.getStringExtra("callId");
+        long startedAtMs = intent.getLongExtra("startedAtMs", 0L);
         if ("answer_support_call".equals(pendingAct) && callId != null && !callId.isEmpty()) {
-            SupportForegroundService.stopRingingStatic(this);
+            SupportForegroundService.markCallHandledStatic(this, callId, startedAtMs);
             SupportIncomingCallActivity.finishIfOpen(callId);
             SupportStore.setPendingCallAction(this, "answer_support_call", callId);
             SupportStore.setAudioCallMode(this, true, true);
+            intent.removeExtra("pendingAction");
+            intent.removeExtra("callId");
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isActivityForeground = true;
+    }
+
+    @Override
+    protected void onPause() {
+        isActivityForeground = false;
+        super.onPause();
     }
 
     @Override
@@ -192,6 +208,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        isActivityForeground = false;
         SupportStore.setAudioCallMode(this, false, false);
         super.onDestroy();
     }
@@ -306,7 +323,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopRinger() {
-            SupportForegroundService.stopRingingStatic(MainActivity.this);
+            SupportForegroundService.markCurrentCallHandledStatic(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void markCallHandled(String callId) {
+            SupportForegroundService.markCallHandledStatic(MainActivity.this, callId, 0L);
         }
 
         @JavascriptInterface

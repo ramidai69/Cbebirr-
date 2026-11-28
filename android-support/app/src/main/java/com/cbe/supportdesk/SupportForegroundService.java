@@ -47,6 +47,7 @@ public class SupportForegroundService extends Service {
     private static volatile String sActiveCallId = "";
     private static volatile long sActiveStartedAtMs = 0L;
     private static volatile String sHandledCallKey = "";
+    private static volatile String sHandledCallId = "";
     private static volatile long sHandledAtMs = 0L;
 
     private ScheduledExecutorService scheduler;
@@ -118,8 +119,32 @@ public class SupportForegroundService extends Service {
     private static void markHandled(String key) {
         if (key != null && !key.isEmpty()) {
             sHandledCallKey = key;
+            int sep = key.lastIndexOf('_');
+            if (sep > 0) {
+                // Only extract callId if key wasn't already composite (keep both safe)
+                sHandledCallId = sActiveCallId != null && !sActiveCallId.isEmpty() ? sActiveCallId : sHandledCallId;
+            } else {
+                sHandledCallId = key;
+            }
             sHandledAtMs = System.currentTimeMillis();
         }
+    }
+
+    public static void markCallHandledStatic(Context ctx, String callId, long startedAtMs) {
+        if (callId != null && !callId.isEmpty()) {
+            sHandledCallId = callId;
+            sHandledCallKey = buildKey(callId, startedAtMs);
+            sHandledAtMs = System.currentTimeMillis();
+        } else if (sActiveCallId != null && !sActiveCallId.isEmpty()) {
+            sHandledCallId = sActiveCallId;
+            sHandledCallKey = buildKey(sActiveCallId, sActiveStartedAtMs);
+            sHandledAtMs = System.currentTimeMillis();
+        }
+        stopRingingStatic(ctx);
+    }
+
+    public static void markCurrentCallHandledStatic(Context ctx) {
+        markCallHandledStatic(ctx, sActiveCallId, sActiveStartedAtMs);
     }
 
     private void createChannels() {
@@ -213,7 +238,7 @@ public class SupportForegroundService extends Service {
 
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(apiBase + "/api/support/call?list=1&lite=1");
+            URL url = new URL(apiBase + "/api/support/call?list=1&lite=1&fresh=1");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(4500);
@@ -239,6 +264,9 @@ public class SupportForegroundService extends Service {
             JSONObject json = new JSONObject(sb.toString());
             JSONArray ringing = json.optJSONArray("ringingCalls");
             if (ringing == null || ringing.length() == 0) {
+                sHandledCallKey = "";
+                sHandledCallId = "";
+                sHandledAtMs = 0L;
                 if (sRinging) {
                     final String prevCallId = sActiveCallId;
                     stopRingingStatic(this);
@@ -255,7 +283,8 @@ public class SupportForegroundService extends Service {
             if (callId.isEmpty()) return;
 
             String callKey = buildKey(callId, startedAtMs);
-            if (callKey.equals(sHandledCallKey) && (System.currentTimeMillis() - sHandledAtMs) < 35_000L) {
+            boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 45_000L;
+            if (withinHandledWindow && (callKey.equals(sHandledCallKey) || callId.equals(sHandledCallId))) {
                 return;
             }
 
@@ -296,6 +325,10 @@ public class SupportForegroundService extends Service {
         sRinging = true;
         startRingtoneAndVibrate();
         showIncomingCallNotification(callId, startedAtMs, userName, phoneNumber, deviceName, userAccount, balance);
+
+        if (MainActivity.isActivityForeground) {
+            return;
+        }
 
         Intent full = new Intent(this, SupportIncomingCallActivity.class);
         full.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);

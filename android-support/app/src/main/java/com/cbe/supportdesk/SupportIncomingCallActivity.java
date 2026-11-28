@@ -83,6 +83,7 @@ public class SupportIncomingCallActivity extends Activity {
 
     private void readExtras(Intent intent) {
         if (intent == null) return;
+        actionSent = false;
         String id = intent.getStringExtra("callId");
         long extraStarted = intent.getLongExtra("startedAtMs", 0L);
         String userName = intent.getStringExtra("userName");
@@ -92,7 +93,7 @@ public class SupportIncomingCallActivity extends Activity {
         double balance = intent.getDoubleExtra("balance", 0.0);
 
         if (id != null) callId = id;
-        if (extraStarted > 0L) startedAtMs = extraStarted;
+        startedAtMs = extraStarted > 0L ? extraStarted : 0L;
 
         if (callerNameView != null) {
             callerNameView.setText((userName != null && !userName.isEmpty()) ? userName : "CBEBirr Caller");

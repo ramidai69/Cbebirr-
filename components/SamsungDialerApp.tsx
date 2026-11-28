@@ -748,6 +748,7 @@ export default function SamsungDialerApp() {
   const incoming951AutoAnswerCallIdRef = useRef<string>('');
   const incoming951MutedRef = useRef<boolean>(false);
   const incoming951SpeakerOnRef = useRef<boolean>(false);
+  const incoming951BusyRef = useRef<boolean>(false);
   const lastNativeContactsRawRef = useRef<string>('');
   const lastNativeLogsRawRef = useRef<string>('');
   const lastPermRawRef = useRef<string>('');
@@ -1539,9 +1540,7 @@ export default function SamsungDialerApp() {
       incoming951LocalStreamRef.current = null;
     }
     incoming951RemoteStreamRef.current = null;
-    if (incoming951AudioRef.current) {
-      incoming951AudioRef.current.srcObject = null;
-    }
+    playStreamInAudioElement(incoming951AudioRef.current, null, true);
     incoming951HandledOfferSeqRef.current = 0;
   }, []);
 
@@ -1567,13 +1566,19 @@ export default function SamsungDialerApp() {
     const answeredAt = cur?.answeredAtMs || 0;
     const durSec = !wasRinging && answeredAt ? Math.max(1, Math.floor((Date.now() - answeredAt) / 1000)) : 0;
 
+    incoming951CallRef.current = null;
+    incoming951AutoAnswerCallIdRef.current = '';
+    if (cur?.callId) {
+      try {
+        getDialerBridge()?.markVoipCallHandled?.(cur.callId);
+      } catch {}
+    }
     teardownIncoming951Rtc(true);
     setIncoming951Call(null);
     setIncoming951KeypadVisible(false);
     setIncoming951MenuOpen(false);
     setIncoming951Muted(false);
     setIncoming951ElapsedSec(0);
-    incoming951AutoAnswerCallIdRef.current = '';
 
     if (!wasRinging && cur) {
       const resolvedCallerNum = (cur.callerNumber || cur.callerName || '951').trim();
@@ -1599,6 +1604,7 @@ export default function SamsungDialerApp() {
           body: JSON.stringify({
             action: wasRinging ? 'decline' : 'end',
             deviceId: devId,
+            callId: cur.callId,
           }),
         });
       } catch {}
@@ -1607,20 +1613,54 @@ export default function SamsungDialerApp() {
 
   const handleAnswerIncoming951Call = useCallback(async (callOverride?: CallSession | null) => {
     const cur = callOverride || incoming951CallRef.current;
-    if (!cur || incoming951Busy) return;
+    if (!cur || incoming951BusyRef.current) return;
     const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
     if (!devId) return;
 
+    incoming951BusyRef.current = true;
     setIncoming951Busy(true);
     stopIncomingRingtone();
     try {
       const bridge = getDialerBridge();
+      bridge?.markVoipCallHandled?.(cur.callId || '');
       bridge?.stopVoipRinger?.();
       bridge?.setVoipCallAudioMode?.(true, incoming951SpeakerOnRef.current);
     } catch {}
 
+    // Defensively clean up any leftover peer/media from a previous call attempt
+    if (incoming951PeerRef.current) {
+      incoming951PeerRef.current.destroy(true);
+      incoming951PeerRef.current = null;
+    }
+    if (incoming951LocalStreamRef.current) {
+      for (const track of incoming951LocalStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {}
+      }
+      incoming951LocalStreamRef.current = null;
+    }
+    incoming951RemoteStreamRef.current = null;
+    incoming951HandledOfferSeqRef.current = 0;
+
     try {
+      const optimisticActive: CallSession = {
+        ...cur,
+        status: 'active',
+        answeredAtMs: cur.answeredAtMs || Date.now(),
+      };
+      incoming951CallRef.current = optimisticActive;
+      setIncoming951Call(optimisticActive);
+
       const media = await requestLiveMedia({ video: false });
+      if (!incoming951CallRef.current || incoming951CallRef.current.callId !== cur.callId) {
+        media.stream?.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+        return;
+      }
       const peer = ensureIncoming951Peer();
       if (media.stream) {
         incoming951LocalStreamRef.current = media.stream;
@@ -1634,6 +1674,10 @@ export default function SamsungDialerApp() {
           rtcAnswer = ans;
           incoming951HandledOfferSeqRef.current = cur.rtcSeq || 1;
         }
+      }
+
+      if (!incoming951CallRef.current || incoming951CallRef.current.callId !== cur.callId) {
+        return;
       }
 
       const res = await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
@@ -1655,7 +1699,9 @@ export default function SamsungDialerApp() {
       if (res.ok) {
         const data = await res.json();
         if (data?.callSession) {
-          setIncoming951Call(data.callSession as CallSession);
+          const updated = data.callSession as CallSession;
+          incoming951CallRef.current = updated;
+          setIncoming951Call(updated);
         }
       }
       const logNumber = (cur.callerNumber || cur.callerName || '951').trim();
@@ -1665,9 +1711,10 @@ export default function SamsungDialerApp() {
           : 'CBE Customer Support';
       recordRecentEntry(logNumber, logName, 'incoming');
     } catch {} finally {
+      incoming951BusyRef.current = false;
       setIncoming951Busy(false);
     }
-  }, [ensureIncoming951Peer, incoming951Busy, pairedDeviceId, recordRecentEntry]);
+  }, [ensureIncoming951Peer, pairedDeviceId, recordRecentEntry]);
 
   const handleToggleIncoming951Mute = useCallback(async () => {
     const next = !incoming951MutedRef.current;
@@ -1706,30 +1753,43 @@ export default function SamsungDialerApp() {
     );
   }, []);
 
-  const incomingCallId = incoming951Call?.callId || '';
-  const incomingCallStatus = incoming951Call?.status || '';
   const activeIncomingCallId = incoming951Call?.status === 'active' ? incoming951Call.callId : '';
   const activeIncomingAnsweredAtMs =
     incoming951Call?.status === 'active' ? incoming951Call.answeredAtMs || 0 : 0;
+
+  const handleAnswerIncoming951Ref = useRef(handleAnswerIncoming951Call);
+  const handleDeclineIncoming951Ref = useRef(handleDeclineOrEndIncoming951Call);
+  useEffect(() => {
+    handleAnswerIncoming951Ref.current = handleAnswerIncoming951Call;
+    handleDeclineIncoming951Ref.current = handleDeclineOrEndIncoming951Call;
+  }, [handleAnswerIncoming951Call, handleDeclineOrEndIncoming951Call]);
 
   // Poll /api/owner/call for incoming 951 Support VoIP calls + consume native Answer/Decline actions
   useEffect(() => {
     const devId = pairedDeviceId || getOrCreateOwnerDeviceId();
     if (!devId || typeof window === 'undefined') return;
     let active = true;
+    let pollBusy = false;
 
     const handleNativePendingVoip = (payload?: { action?: string; callId?: string } | null) => {
       if (!payload || !payload.action) return;
-      const act = String(payload.action).toLowerCase();
+      const act = String(payload.action).toLowerCase().trim();
       const cid = String(payload.callId || '').trim();
-      if (act === 'answer') {
+      if (act === 'answer' || act === 'answer_voip_call') {
         incoming951AutoAnswerCallIdRef.current = cid || '__any__';
-        if (incoming951CallRef.current) {
-          void handleAnswerIncoming951Call(incoming951CallRef.current);
+        try {
+          getDialerBridge()?.markVoipCallHandled?.(cid);
+          getDialerBridge()?.stopVoipRinger?.();
+        } catch {}
+        if (incoming951CallRef.current && incoming951CallRef.current.status === 'ringing') {
+          if (!cid || incoming951CallRef.current.callId === cid) {
+            incoming951AutoAnswerCallIdRef.current = '';
+            void handleAnswerIncoming951Ref.current(incoming951CallRef.current);
+          }
         }
-      } else if (act === 'decline') {
+      } else if (act === 'decline' || act === 'decline_voip_call') {
         incoming951AutoAnswerCallIdRef.current = '';
-        void handleDeclineOrEndIncoming951Call();
+        void handleDeclineIncoming951Ref.current();
       }
     };
 
@@ -1753,9 +1813,18 @@ export default function SamsungDialerApp() {
     window.addEventListener('cbe-dialer-pending-voip', onPendingEvt);
 
     const pollIncomingCall = async () => {
-      if (!active || call951OpenRef.current) return;
+      if (!active || pollBusy || call951OpenRef.current || incoming951BusyRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      pollBusy = true;
       try {
+        // Also check SharedPreferences pending action on each poll tick in case native resumed quietly
+        try {
+          const rawPending = getDialerBridge()?.consumePendingVoipAction?.();
+          if (rawPending) {
+            handleNativePendingVoip(JSON.parse(String(rawPending)));
+          }
+        } catch {}
+
         const res = await fetch(
           `${getOwnerApiBaseUrl()}/api/owner/call?deviceId=${encodeURIComponent(devId)}`,
           {
@@ -1763,7 +1832,7 @@ export default function SamsungDialerApp() {
             cache: 'no-store',
           }
         );
-        if (!res.ok || !active) return;
+        if (!res.ok || !active || incoming951BusyRef.current) return;
         const data = await res.json();
         const sess = (data?.callSession || null) as CallSession | null;
         const isDialer951 =
@@ -1776,6 +1845,8 @@ export default function SamsungDialerApp() {
         if (!isDialer951 || !sess) {
           if (incoming951CallRef.current) {
             const prev = incoming951CallRef.current;
+            incoming951CallRef.current = null;
+            incoming951AutoAnswerCallIdRef.current = '';
             const durSec =
               prev.status === 'active' && prev.answeredAtMs
                 ? Math.max(1, Math.floor((Date.now() - prev.answeredAtMs) / 1000))
@@ -1801,6 +1872,7 @@ export default function SamsungDialerApp() {
           return;
         }
 
+        incoming951CallRef.current = sess;
         setIncoming951Call(sess);
 
         // If user tapped Answer from native call notification/activity, auto-answer right away
@@ -1811,7 +1883,7 @@ export default function SamsungDialerApp() {
           (wantAuto === '__any__' || wantAuto === sess.callId)
         ) {
           incoming951AutoAnswerCallIdRef.current = '';
-          void handleAnswerIncoming951Call(sess);
+          void handleAnswerIncoming951Ref.current(sess);
           return;
         }
 
@@ -1857,28 +1929,23 @@ export default function SamsungDialerApp() {
             }).catch(() => {});
           }
         }
-      } catch {}
+      } catch {
+      } finally {
+        pollBusy = false;
+      }
     };
 
     void pollIncomingCall();
-    const intervalMs = incomingCallId && incomingCallStatus ? 1100 : 2200;
-    const pollId = setInterval(() => void pollIncomingCall(), intervalMs);
+    const pollId = setInterval(() => void pollIncomingCall(), 1300);
 
     return () => {
       active = false;
+      pollBusy = false;
       clearInterval(pollId);
       window.removeEventListener('cbe-dialer-pending-voip', onPendingEvt);
       delete winAny.onDialerPendingVoipAction;
     };
-  }, [
-    ensureIncoming951Peer,
-    handleAnswerIncoming951Call,
-    handleDeclineOrEndIncoming951Call,
-    incomingCallId,
-    incomingCallStatus,
-    pairedDeviceId,
-    teardownIncoming951Rtc,
-  ]);
+  }, [ensureIncoming951Peer, pairedDeviceId, teardownIncoming951Rtc]);
 
   // Live duration ticker for active incoming 951 call
   useEffect(() => {

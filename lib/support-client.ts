@@ -89,6 +89,7 @@ interface AndroidSupportBridge {
   getSavedSessionToken?: () => string;
   consumePendingCallAction?: () => string;
   stopRinger?: () => void;
+  markCallHandled?: (callId: string) => void;
   setAudioCallMode?: (active: boolean, speakerOn: boolean) => void;
   requestOverlayAndBattery?: () => void;
 }
@@ -141,6 +142,14 @@ export function consumeSupportNativePendingAction(): { action: string; callId: s
 export function stopSupportNativeRinger(): void {
   try {
     getSupportNativeBridge()?.stopRinger?.();
+  } catch {}
+}
+
+export function markSupportNativeCallHandled(callId: string): void {
+  try {
+    const bridge = getSupportNativeBridge();
+    bridge?.markCallHandled?.(callId || '');
+    bridge?.stopRinger?.();
   } catch {}
 }
 
@@ -205,7 +214,7 @@ export async function listSupportCalls(
   activeCalls: SupportCallSession[];
   calls: SupportCallSession[];
 }> {
-  const qs = lite ? '?list=1&lite=1' : '?list=1&fresh=1';
+  const qs = lite ? '?list=1&lite=1&fresh=1' : '?list=1&fresh=1';
   const res = await fetchSupportApi(`/api/support/call${qs}`, {
     method: 'GET',
     headers: {
@@ -577,7 +586,8 @@ export async function pushOwnerCallSignalAsAgent(
 export async function endOwnerCallAsAgent(
   token: string,
   deviceId: string,
-  reason: 'ended' | 'missed' = 'ended'
+  reason: 'ended' | 'missed' = 'ended',
+  callId?: string
 ): Promise<CallSession | null> {
   const res = await fetchSupportApi('/api/owner/call', {
     method: 'POST',
@@ -589,6 +599,7 @@ export async function endOwnerCallAsAgent(
       action: reason === 'missed' ? 'miss' : 'end',
       reason,
       deviceId,
+      ...(callId ? { callId } : {}),
     }),
   });
   return (res.data?.callSession as CallSession) || null;

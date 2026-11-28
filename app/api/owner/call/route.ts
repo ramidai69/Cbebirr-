@@ -153,7 +153,8 @@ export async function POST(req: NextRequest) {
           { status: 401, headers: corsHeaders }
         );
       }
-      const callSession = await declineCallSession(deviceId);
+      const expectedCallId = typeof body.callId === 'string' ? body.callId : undefined;
+      const callSession = await declineCallSession(deviceId, expectedCallId);
       return NextResponse.json(
         { success: true, callSession, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -196,7 +197,8 @@ export async function POST(req: NextRequest) {
         );
       }
       const finalStatus = action === 'miss' || body.reason === 'missed' ? 'missed' : 'ended';
-      const callSession = await endCallSession(deviceId, finalStatus);
+      const expectedCallId = typeof body.callId === 'string' ? body.callId : undefined;
+      const callSession = await endCallSession(deviceId, finalStatus, expectedCallId);
       return NextResponse.json(
         { success: true, callSession, serverTimeMs: Date.now() },
         { headers: corsHeaders }

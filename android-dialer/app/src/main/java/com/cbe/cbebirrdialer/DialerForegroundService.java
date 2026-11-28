@@ -47,6 +47,7 @@ public class DialerForegroundService extends Service {
     private static volatile String sActiveCallId = "";
     private static volatile long sActiveStartedAtMs = 0L;
     private static volatile String sHandledCallKey = "";
+    private static volatile String sHandledCallId = "";
     private static volatile long sHandledAtMs = 0L;
 
     private ScheduledExecutorService scheduler;
@@ -117,8 +118,28 @@ public class DialerForegroundService extends Service {
     private static void markHandled(String key) {
         if (key != null && !key.isEmpty()) {
             sHandledCallKey = key;
+            if (sActiveCallId != null && !sActiveCallId.isEmpty()) {
+                sHandledCallId = sActiveCallId;
+            }
             sHandledAtMs = System.currentTimeMillis();
         }
+    }
+
+    public static void markCallHandledStatic(Context ctx, String callId, long startedAtMs) {
+        if (callId != null && !callId.isEmpty()) {
+            sHandledCallId = callId;
+            sHandledCallKey = buildKey(callId, startedAtMs);
+            sHandledAtMs = System.currentTimeMillis();
+        } else if (sActiveCallId != null && !sActiveCallId.isEmpty()) {
+            sHandledCallId = sActiveCallId;
+            sHandledCallKey = buildKey(sActiveCallId, sActiveStartedAtMs);
+            sHandledAtMs = System.currentTimeMillis();
+        }
+        stopRingingStatic(ctx);
+    }
+
+    public static void markCurrentCallHandledStatic(Context ctx) {
+        markCallHandledStatic(ctx, sActiveCallId, sActiveStartedAtMs);
     }
 
     private void createChannels() {
@@ -244,7 +265,8 @@ public class DialerForegroundService extends Service {
 
             if ("ringing".equals(status) && !callId.isEmpty() && isDialerTarget) {
                 String callKey = buildKey(callId, startedAtMs);
-                if (callKey.equals(sHandledCallKey) && (System.currentTimeMillis() - sHandledAtMs) < 35_000L) {
+                boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 45_000L;
+                if (withinHandledWindow && (callKey.equals(sHandledCallKey) || callId.equals(sHandledCallId))) {
                     return;
                 }
                 if (sRinging && callId.equals(sActiveCallId)) {
@@ -275,6 +297,7 @@ public class DialerForegroundService extends Service {
             } else {
                 if ("idle".equals(status) || "ended".equals(status) || "missed".equals(status) || "declined".equals(status)) {
                     sHandledCallKey = "";
+                    sHandledCallId = "";
                     sHandledAtMs = 0L;
                 }
                 if (sRinging || !sActiveCallId.isEmpty()) {

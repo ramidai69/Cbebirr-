@@ -68,6 +68,7 @@ import {
   listSupportCalls,
   listSupportDevices,
   loginSupportAgent,
+  markSupportNativeCallHandled,
   pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
   requestSupportNativeBackgroundPermissions,
@@ -180,6 +181,9 @@ export default function SupportAgentApp() {
   const tokenRef = useRef<string>('');
   const ringingToneCallIdRef = useRef<string>('');
   const lastConsumedActionKeyRef = useRef<string>('');
+  const callBusyRef = useRef<boolean>(false);
+  const outboundBusyRef = useRef<boolean>(false);
+  const pollInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -213,6 +217,8 @@ export default function SupportAgentApp() {
   }, [token]);
 
   const teardownRtc = useCallback((stopMedia = true) => {
+    ringingToneCallIdRef.current = '';
+    lastConsumedActionKeyRef.current = '';
     stopIncomingRingtone();
     stopSupportNativeRinger();
     setSupportNativeAudioMode(false, false);
@@ -229,9 +235,7 @@ export default function SupportAgentApp() {
       localStreamRef.current = null;
     }
     remoteStreamRef.current = null;
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = null;
-    }
+    playStreamInAudioElement(remoteAudioRef.current, null, true);
     handledOfferSeqRef.current = 0;
     handledOutboundAnswerSeqRef.current = 0;
     setRtcStatus({
@@ -336,16 +340,35 @@ export default function SupportAgentApp() {
   const handleAnswerCall = useCallback(
     async (targetCall: SupportCallSession) => {
       const activeTok = tokenRef.current;
-      if (!activeTok || callBusy || outboundCallRef.current) return;
+      if (!activeTok || callBusyRef.current || activeCallRef.current || outboundCallRef.current) {
+        return;
+      }
       ringingToneCallIdRef.current = '';
-      stopIncomingRingtone();
-      stopSupportNativeRinger();
+      callBusyRef.current = true;
       setCallBusy(true);
+      markSupportNativeCallHandled(targetCall.callId);
+      stopIncomingRingtone();
       setMicMuted(false);
       micMutedRef.current = false;
       setSpeakerOn(true);
       speakerOnRef.current = true;
       setSupportNativeAudioMode(true, true);
+
+      // Defensively clear any leftover peer/media from an earlier call attempt
+      if (rtcPeerRef.current) {
+        rtcPeerRef.current.destroy(true);
+        rtcPeerRef.current = null;
+      }
+      if (localStreamRef.current) {
+        for (const track of localStreamRef.current.getTracks()) {
+          try {
+            track.stop();
+          } catch {}
+        }
+        localStreamRef.current = null;
+      }
+      remoteStreamRef.current = null;
+      handledOfferSeqRef.current = 0;
 
       if (remoteAudioRef.current) {
         try {
@@ -362,18 +385,30 @@ export default function SupportAgentApp() {
           targetCall;
 
         if (fullCall.status !== 'ringing' && fullCall.status !== 'active') {
+          activeCallRef.current = null;
+          setActiveCall(null);
           setRingingCalls((prev) => prev.filter((c) => c.callId !== fullCall.callId));
           return;
         }
 
-        setActiveCall({
+        const optimisticCall: SupportCallSession = {
           ...fullCall,
           status: 'active',
           answeredAtMs: fullCall.answeredAtMs || Date.now(),
-        });
+        };
+        activeCallRef.current = optimisticCall;
+        setActiveCall(optimisticCall);
         setRingingCalls((prev) => prev.filter((c) => c.callId !== fullCall.callId));
 
         const mediaRes = await requestLiveMedia({ video: false });
+        if (!activeCallRef.current || activeCallRef.current.callId !== fullCall.callId) {
+          mediaRes.stream?.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch {}
+          });
+          return;
+        }
         if (mediaRes.stream) {
           localStreamRef.current = mediaRes.stream;
         }
@@ -392,12 +427,23 @@ export default function SupportAgentApp() {
           }
         }
 
+        if (!activeCallRef.current || activeCallRef.current.callId !== fullCall.callId) {
+          return;
+        }
+
         const updated = await answerSupportCallAsAgent(activeTok, fullCall.callId, {
           rtcAnswer: rtcAnswer || undefined,
           rtcSeq: targetSeq,
           supportMicMuted: false,
         });
-        if (updated) {
+        if (updated && activeCallRef.current?.callId === fullCall.callId) {
+          if (updated.status !== 'active' && updated.status !== 'ringing') {
+            teardownRtc(true);
+            activeCallRef.current = null;
+            setActiveCall(null);
+            return;
+          }
+          activeCallRef.current = updated;
           setActiveCall(updated);
           if (updated.rtcOffer && !rtcAnswer) {
             const peer = ensurePeer();
@@ -415,18 +461,20 @@ export default function SupportAgentApp() {
           }
         }
       } finally {
+        callBusyRef.current = false;
         setCallBusy(false);
       }
     },
-    [callBusy, ensurePeer]
+    [ensurePeer, teardownRtc]
   );
 
   const handleDeclineCall = useCallback(async (callId: string) => {
     const activeTok = tokenRef.current;
     if (!activeTok) return;
     ringingToneCallIdRef.current = '';
+    lastConsumedActionKeyRef.current = '';
+    markSupportNativeCallHandled(callId);
     stopIncomingRingtone();
-    stopSupportNativeRinger();
     setRingingCalls((prev) => prev.filter((c) => c.callId !== callId));
     await declineSupportCallAsAgent(activeTok, callId).catch(() => {});
   }, []);
@@ -434,8 +482,13 @@ export default function SupportAgentApp() {
   const handleEndActiveCall = useCallback(async () => {
     const current = activeCallRef.current;
     const activeTok = tokenRef.current;
+    activeCallRef.current = null;
+    if (current) {
+      markSupportNativeCallHandled(current.callId);
+    }
     teardownRtc(true);
     setActiveCall(null);
+    setRingingCalls([]);
     if (current && activeTok) {
       await endSupportCallAsAgent(activeTok, current.callId).catch(() => {});
     }
@@ -467,7 +520,15 @@ export default function SupportAgentApp() {
   const handleStartOutboundCall = useCallback(
     async (opts: { supportNumber?: string; device?: DeviceClient }) => {
       const activeTok = tokenRef.current;
-      if (!activeTok || outboundBusy || activeCallRef.current || outboundCallRef.current) return;
+      if (
+        !activeTok ||
+        outboundBusyRef.current ||
+        callBusyRef.current ||
+        activeCallRef.current ||
+        outboundCallRef.current
+      ) {
+        return;
+      }
 
       const cleanNum = (opts.supportNumber || opts.device?.supportNumber || '')
         .replace(/\D/g, '')
@@ -478,12 +539,17 @@ export default function SupportAgentApp() {
         return;
       }
 
+      outboundBusyRef.current = true;
       setOutboundBusy(true);
       setOutboundStatusNotice('');
       setMicMuted(false);
       micMutedRef.current = false;
       setSpeakerOn(true);
       speakerOnRef.current = true;
+
+      if (rtcPeerRef.current || localStreamRef.current) {
+        teardownRtc(true);
+      }
       setSupportNativeAudioMode(true, true);
 
       if (remoteAudioRef.current) {
@@ -520,30 +586,33 @@ export default function SupportAgentApp() {
           return;
         }
 
+        outboundCallRef.current = res.callSession;
+        handledOutboundAnswerSeqRef.current = 0;
         setOutboundDevice(res.device || opts.device || null);
         setOutboundCall(res.callSession);
-        handledOutboundAnswerSeqRef.current = 0;
       } catch (err) {
         teardownRtc(true);
         setOutboundStatusNotice(
           err instanceof Error ? err.message : 'የጥሪ ስህተት ተፈጥሯል'
         );
       } finally {
+        outboundBusyRef.current = false;
         setOutboundBusy(false);
       }
     },
-    [ensurePeer, outboundBusy, resolvedCallerName, resolvedCallerNumber, teardownRtc]
+    [ensurePeer, resolvedCallerName, resolvedCallerNumber, teardownRtc]
   );
 
   const handleEndOutboundCall = useCallback(async () => {
     const current = outboundCallRef.current;
     const activeTok = tokenRef.current;
+    outboundCallRef.current = null;
     teardownRtc(true);
     setOutboundCall(null);
     setOutboundDevice(null);
     if (current && activeTok) {
       const reason = current.status === 'ringing' ? 'missed' : 'ended';
-      await endOwnerCallAsAgent(activeTok, current.deviceId, reason).catch(() => {});
+      await endOwnerCallAsAgent(activeTok, current.deviceId, reason, current.callId).catch(() => {});
     }
   }, [teardownRtc]);
 
@@ -637,146 +706,187 @@ export default function SupportAgentApp() {
     };
   }, []);
 
+  const handleAnswerCallRef = useRef(handleAnswerCall);
+  const handleDeclineCallRef = useRef(handleDeclineCall);
+  const refreshDevicesRef = useRef(refreshDevices);
+
+  useEffect(() => {
+    handleAnswerCallRef.current = handleAnswerCall;
+    handleDeclineCallRef.current = handleDeclineCall;
+    refreshDevicesRef.current = refreshDevices;
+  }, [handleAnswerCall, handleDeclineCall, refreshDevices]);
+
   // Poll inbound queue, active calls, outbound call signaling, & background device list
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
     let tickCount = 0;
+    pollInFlightRef.current = false;
 
     const checkPendingNativeAction = async () => {
+      if (cancelled || callBusyRef.current) return;
       const pending = consumeSupportNativePendingAction();
       if (!pending) return;
       const actionKey = `${pending.action}:${pending.callId}`;
       if (lastConsumedActionKeyRef.current === actionKey) return;
       lastConsumedActionKeyRef.current = actionKey;
       if (pending.action === 'answer_support_call') {
+        markSupportNativeCallHandled(pending.callId);
         const sess = await fetchSupportCallAsAgent(token, pending.callId).catch(() => null);
         if (sess && !cancelled && (sess.status === 'ringing' || sess.status === 'active')) {
-          await handleAnswerCall(sess);
+          await handleAnswerCallRef.current(sess);
         }
       } else if (pending.action === 'decline_support_call') {
-        await handleDeclineCall(pending.callId);
+        await handleDeclineCallRef.current(pending.callId);
       }
     };
 
-    const poll = async () => {
-      if (cancelled) return;
-      tickCount += 1;
-      await checkPendingNativeAction();
+    const onPendingNativeEvt = () => {
+      void checkPendingNativeAction();
+    };
+    window.addEventListener('cbe-support-pending-action', onPendingNativeEvt);
 
-      // 1. Poll active outbound 951 -> 69xxxx call
-      const currentOut = outboundCallRef.current;
-      if (currentOut) {
-        const latestOut = await fetchOwnerCallAsAgent(token, currentOut.deviceId).catch(() => null);
+    const poll = async () => {
+      if (cancelled || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        tickCount += 1;
+        await checkPendingNativeAction();
         if (cancelled) return;
-        if (
-          !latestOut ||
-          latestOut.callId !== currentOut.callId ||
-          latestOut.status === 'ended' ||
-          latestOut.status === 'declined' ||
-          latestOut.status === 'missed'
-        ) {
-          const endedStatus = latestOut?.status;
-          teardownRtc(true);
-          setOutboundCall(null);
-          setOutboundDevice(null);
-          if (endedStatus === 'declined') {
-            setOutboundStatusNotice('ደንበኛው ጥሪውን ዘግቶታል (Declined)');
-          } else if (endedStatus === 'missed') {
-            setOutboundStatusNotice('ጥሪው አልተነሳም (No answer)');
+
+        // 1. Poll active outbound 951 -> 69xxxx call
+        const currentOut = outboundCallRef.current;
+        if (currentOut) {
+          const latestOut = await fetchOwnerCallAsAgent(token, currentOut.deviceId).catch(() => null);
+          if (cancelled) return;
+          if (
+            !latestOut ||
+            latestOut.callId !== currentOut.callId ||
+            latestOut.status === 'ended' ||
+            latestOut.status === 'declined' ||
+            latestOut.status === 'missed'
+          ) {
+            const endedStatus = latestOut?.status;
+            outboundCallRef.current = null;
+            teardownRtc(true);
+            setOutboundCall(null);
+            setOutboundDevice(null);
+            if (endedStatus === 'declined') {
+              setOutboundStatusNotice('ደንበኛው ጥሪውን ዘግቶታል (Declined)');
+            } else if (endedStatus === 'missed') {
+              setOutboundStatusNotice('ጥሪው አልተነሳም (No answer)');
+            }
+            return;
+          }
+          if (
+            latestOut.status === 'ringing' &&
+            Date.now() - (latestOut.startedAtMs || Date.now()) > 40_000
+          ) {
+            await endOwnerCallAsAgent(token, latestOut.deviceId, 'missed', latestOut.callId).catch(() => {});
+            outboundCallRef.current = null;
+            teardownRtc(true);
+            setOutboundCall(null);
+            setOutboundDevice(null);
+            setOutboundStatusNotice('ደንበኛው ጥሪውን አላነሳም');
+            return;
+          }
+          outboundCallRef.current = latestOut;
+          setOutboundCall(latestOut);
+          if (
+            latestOut.status === 'active' &&
+            latestOut.rtcAnswer &&
+            latestOut.rtcSeq > handledOutboundAnswerSeqRef.current
+          ) {
+            handledOutboundAnswerSeqRef.current = latestOut.rtcSeq;
+            const peer = ensurePeer();
+            await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
           }
           return;
         }
-        if (
-          latestOut.status === 'ringing' &&
-          Date.now() - (latestOut.startedAtMs || Date.now()) > 40_000
-        ) {
-          await endOwnerCallAsAgent(token, latestOut.deviceId, 'missed').catch(() => {});
-          teardownRtc(true);
-          setOutboundCall(null);
-          setOutboundDevice(null);
-          setOutboundStatusNotice('ደንበኛው ጥሪውን አላነሳም');
+
+        // 2. Poll active inbound 951 call
+        const currentActive = activeCallRef.current;
+        if (currentActive && currentActive.status === 'active') {
+          if (callBusyRef.current) return;
+          const latest = await fetchSupportCallAsAgent(token, currentActive.callId).catch(() => null);
+          if (cancelled || callBusyRef.current) return;
+          if (
+            !latest ||
+            latest.status === 'ended' ||
+            latest.status === 'declined' ||
+            latest.status === 'missed'
+          ) {
+            activeCallRef.current = null;
+            markSupportNativeCallHandled(currentActive.callId);
+            teardownRtc(true);
+            setActiveCall(null);
+            setRingingCalls([]);
+            return;
+          }
+          activeCallRef.current = latest;
+          setActiveCall(latest);
+          if (latest.rtcOffer && latest.rtcSeq > handledOfferSeqRef.current) {
+            handledOfferSeqRef.current = latest.rtcSeq;
+            const peer = ensurePeer();
+            const ans = await peer
+              .acceptOfferAndCreateAnswer(latest.rtcOffer, { video: false })
+              .catch(() => null);
+            if (ans) {
+              await pushSupportSignalAsAgent(token, latest.callId, {
+                rtcSeq: latest.rtcSeq,
+                rtcAnswer: ans,
+                supportMicMuted: micMutedRef.current,
+              }).catch(() => {});
+            }
+          }
           return;
         }
-        setOutboundCall(latestOut);
-        if (
-          latestOut.status === 'active' &&
-          latestOut.rtcAnswer &&
-          latestOut.rtcSeq > handledOutboundAnswerSeqRef.current
-        ) {
-          handledOutboundAnswerSeqRef.current = latestOut.rtcSeq;
-          const peer = ensurePeer();
-          await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
-        }
-        return;
-      }
 
-      // 2. Poll active inbound 951 call
-      const currentActive = activeCallRef.current;
-      if (currentActive && currentActive.status === 'active') {
-        const latest = await fetchSupportCallAsAgent(token, currentActive.callId).catch(() => null);
+        if (callBusyRef.current || outboundBusyRef.current) {
+          return;
+        }
+
+        // 3. Poll incoming 951 queue
+        const listRes = await listSupportCalls(token, true);
         if (cancelled) return;
-        if (
-          !latest ||
-          latest.status === 'ended' ||
-          latest.status === 'declined' ||
-          latest.status === 'missed'
-        ) {
+        if (listRes.unauthorized) {
+          clearSupportNativeSession();
+          activeCallRef.current = null;
+          outboundCallRef.current = null;
           teardownRtc(true);
           setActiveCall(null);
+          setOutboundCall(null);
+          setToken('');
           return;
         }
-        setActiveCall(latest);
-        if (latest.rtcOffer && latest.rtcSeq > handledOfferSeqRef.current) {
-          handledOfferSeqRef.current = latest.rtcSeq;
-          const peer = ensurePeer();
-          const ans = await peer
-            .acceptOfferAndCreateAnswer(latest.rtcOffer, { video: false })
-            .catch(() => null);
-          if (ans) {
-            await pushSupportSignalAsAgent(token, latest.callId, {
-              rtcSeq: latest.rtcSeq,
-              rtcAnswer: ans,
-              supportMicMuted: micMutedRef.current,
-            }).catch(() => {});
-          }
+        if (callBusyRef.current || activeCallRef.current || outboundCallRef.current) {
+          return;
         }
-        return;
-      }
+        setRingingCalls(listRes.ringingCalls);
+        setRecentCalls(listRes.calls.filter((c) => c.status !== 'ringing').slice(0, 12));
 
-      // 3. Poll incoming 951 queue
-      const listRes = await listSupportCalls(token, true);
-      if (cancelled) return;
-      if (listRes.unauthorized) {
-        clearSupportNativeSession();
-        teardownRtc(true);
-        setActiveCall(null);
-        setOutboundCall(null);
-        setToken('');
-        return;
-      }
-      setRingingCalls(listRes.ringingCalls);
-      setRecentCalls(listRes.calls.filter((c) => c.status !== 'ringing').slice(0, 12));
-
-      const topRinging = listRes.ringingCalls[0] || null;
-      if (topRinging) {
-        if (ringingToneCallIdRef.current !== topRinging.callId) {
-          ringingToneCallIdRef.current = topRinging.callId;
-          const isApk =
-            typeof window !== 'undefined' &&
-            window.location.origin.includes('appassets.androidplatform.net');
-          if (!isApk) {
-            startIncomingRingtone({ playAudio: true, vibrate: true });
+        const topRinging = listRes.ringingCalls[0] || null;
+        if (topRinging) {
+          if (ringingToneCallIdRef.current !== topRinging.callId) {
+            ringingToneCallIdRef.current = topRinging.callId;
+            const isApk =
+              typeof window !== 'undefined' &&
+              window.location.origin.includes('appassets.androidplatform.net');
+            if (!isApk) {
+              startIncomingRingtone({ playAudio: true, vibrate: true });
+            }
           }
+        } else if (ringingToneCallIdRef.current) {
+          ringingToneCallIdRef.current = '';
+          stopIncomingRingtone();
         }
-      } else if (ringingToneCallIdRef.current) {
-        ringingToneCallIdRef.current = '';
-        stopIncomingRingtone();
-      }
 
-      // 4. Periodically refresh devices directory (first tick and every ~5 seconds)
-      if (tickCount === 1 || tickCount % 6 === 0) {
-        void refreshDevices(true);
+        // 4. Periodically refresh devices directory (first tick and every ~5 seconds)
+        if (tickCount === 1 || tickCount % 6 === 0) {
+          void refreshDevicesRef.current(true);
+        }
+      } finally {
+        pollInFlightRef.current = false;
       }
     };
 
@@ -784,9 +894,11 @@ export default function SupportAgentApp() {
     const timer = window.setInterval(() => void poll(), 900);
     return () => {
       cancelled = true;
+      pollInFlightRef.current = false;
       window.clearInterval(timer);
+      window.removeEventListener('cbe-support-pending-action', onPendingNativeEvt);
     };
-  }, [ensurePeer, handleAnswerCall, handleDeclineCall, refreshDevices, teardownRtc, token]);
+  }, [ensurePeer, teardownRtc, token]);
 
   // Call duration timer (covers both inbound activeCall and outboundCall)
   useEffect(() => {

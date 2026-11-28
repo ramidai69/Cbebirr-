@@ -80,13 +80,14 @@ public class DialerIncomingCallActivity extends Activity {
 
     private void readExtras(Intent intent) {
         if (intent == null) return;
+        actionSent = false;
         String id = intent.getStringExtra("callId");
         long extraStarted = intent.getLongExtra("startedAtMs", 0L);
         String callerName = intent.getStringExtra("callerName");
         String callerNumber = intent.getStringExtra("callerNumber");
 
         if (id != null) callId = id;
-        if (extraStarted > 0L) startedAtMs = extraStarted;
+        startedAtMs = extraStarted > 0L ? extraStarted : 0L;
 
         String resolvedMainText = (callerNumber != null && !callerNumber.isEmpty())
             ? callerNumber
