@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
     const [messages, callLogs, snapshot, notifications] = await Promise.all([
       smsStore.getAllMessagesAsync(deviceId).catch(() => []),
       getDeviceCallLogs(deviceId).catch(() => []),
-      getOwnerDashboardSnapshot(false).catch(() => null),
+      getOwnerDashboardSnapshot(true).catch(() => null),
       getActiveNotificationsForDevices([deviceId], 1000).catch(() => []),
     ]);
 

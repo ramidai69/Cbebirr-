@@ -58,6 +58,7 @@ public class SupportForegroundService extends Service {
     private ScheduledExecutorService scheduler;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean pollInFlight = false;
+    private volatile int emptyRingingPolls = 0;
 
     @Override
     public void onCreate() {
@@ -277,13 +278,21 @@ public class SupportForegroundService extends Service {
                     sHandledAtMs = 0L;
                 }
                 if (sRinging) {
+                    emptyRingingPolls++;
                     final String prevCallId = sActiveCallId;
-                    stopRingingStatic(this);
-                    SupportIncomingCallActivity.finishIfOpen(prevCallId);
+                    boolean terminalConfirmed = !prevCallId.isEmpty() && isCallTerminalOnServer(apiBase, token, prevCallId);
+                    if (terminalConfirmed || emptyRingingPolls >= 3) {
+                        emptyRingingPolls = 0;
+                        stopRingingStatic(this);
+                        SupportIncomingCallActivity.finishIfOpen(prevCallId);
+                    }
+                } else {
+                    emptyRingingPolls = 0;
                 }
                 return;
             }
 
+            emptyRingingPolls = 0;
             if (sCallUiBusy) {
                 if (sRinging) {
                     final String prevCallId = sActiveCallId;
@@ -326,6 +335,44 @@ public class SupportForegroundService extends Service {
                 }
             });
         } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean isCallTerminalOnServer(String apiBase, String token, String callId) {
+        if (apiBase == null || apiBase.isEmpty() || token == null || token.isEmpty() || callId == null || callId.isEmpty()) {
+            return false;
+        }
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(apiBase + "/api/support/call?callId=" + java.net.URLEncoder.encode(callId, "UTF-8") + "&lite=1&fresh=1");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return false;
+
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+
+            JSONObject json = new JSONObject(sb.toString());
+            JSONObject callObj = json.optJSONObject("call");
+            if (callObj == null) {
+                // Only confirm terminal if server explicitly returned null call with success=true
+                return false;
+            }
+            String st = callObj.optString("status", "");
+            return "ended".equals(st) || "declined".equals(st) || "missed".equals(st) || "active".equals(st);
+        } catch (Throwable ignored) {
+            return false;
         } finally {
             if (conn != null) conn.disconnect();
         }

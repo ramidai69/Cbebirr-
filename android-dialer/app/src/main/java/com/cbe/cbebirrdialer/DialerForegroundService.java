@@ -59,6 +59,7 @@ public class DialerForegroundService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean pollInFlight = false;
     private volatile int pollTickCount = 0;
+    private volatile int nonRingingPolls = 0;
 
     @Override
     public void onCreate() {
@@ -275,6 +276,7 @@ public class DialerForegroundService extends Service {
             boolean isDialerTarget = "dialer".equals(targetApp) || "951".equals(callerName) || "951".equals(callerNumber);
 
             if ("ringing".equals(status) && !callId.isEmpty() && isDialerTarget) {
+                nonRingingPolls = 0;
                 if (sVoipUiBusy) {
                     if (sRinging || !sActiveCallId.isEmpty()) {
                         final String prevCallId = sActiveCallId;
@@ -314,16 +316,24 @@ public class DialerForegroundService extends Service {
                     }
                 });
             } else {
-                if ("ended".equals(status) || "missed".equals(status) || "declined".equals(status)
+                boolean explicitTerminal = "ended".equals(status) || "missed".equals(status)
+                    || "declined".equals(status) || "active".equals(status);
+                if (explicitTerminal
                     || ("idle".equals(status) && sHandledAtMs > 0L && (System.currentTimeMillis() - sHandledAtMs) > 120_000L)) {
                     sHandledCallKey = "";
                     sHandledCallId = "";
                     sHandledAtMs = 0L;
                 }
                 if (sRinging || !sActiveCallId.isEmpty()) {
-                    final String prevCallId = sActiveCallId;
-                    stopRingingStatic(this);
-                    DialerIncomingCallActivity.finishIfOpen(prevCallId);
+                    nonRingingPolls++;
+                    if (explicitTerminal || nonRingingPolls >= 3) {
+                        nonRingingPolls = 0;
+                        final String prevCallId = sActiveCallId;
+                        stopRingingStatic(this);
+                        DialerIncomingCallActivity.finishIfOpen(prevCallId);
+                    }
+                } else {
+                    nonRingingPolls = 0;
                 }
             }
         } catch (Throwable ignored) {

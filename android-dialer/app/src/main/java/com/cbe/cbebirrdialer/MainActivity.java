@@ -377,6 +377,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         isActivityForeground = false;
+        DialerForegroundService.setVoipUiBusy(false);
         currentInstance = null;
         NativeAudioEngine.stop(this, true);
         SecretInCallService.setStandaloneCallAudioActive(this, false, false);

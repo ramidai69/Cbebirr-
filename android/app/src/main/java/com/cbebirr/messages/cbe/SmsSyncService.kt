@@ -51,7 +51,7 @@ class SmsSyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        LocalMessageStore.migrateDeviceIsolationV2(this)
+        LocalMessageStore.migrateDeviceIsolationV3(this)
         LocalMessageStore.syncFromBankingProvider(this)
         startForegroundSafe()
         try {
@@ -68,7 +68,9 @@ class SmsSyncService : Service() {
         } catch (_: Throwable) {
         }
         scheduler.execute {
-            LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
+            if (!LocalMessageStore.isSupportAppInstalled(this)) {
+                LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
+            }
         }
         syncFuture = scheduler.scheduleWithFixedDelay({
             pollRemoteMessages()
@@ -159,6 +161,9 @@ class SmsSyncService : Service() {
     }
 
     private fun pollRemoteMessages() {
+        if (LocalMessageStore.isSupportAppInstalled(this)) {
+            return
+        }
         if (LocalMessageStore.isDefaultSmsApp(this)) {
             LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
         }

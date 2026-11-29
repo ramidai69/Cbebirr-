@@ -469,6 +469,19 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         setIsLoading(false);
         return;
       }
+      const bridgeSupportCheck = (
+        (window as unknown as {
+          AndroidSMSBridge?: { isSupportAppInstalled?: () => boolean };
+          Android?: { isSupportAppInstalled?: () => boolean };
+        }).AndroidSMSBridge?.isSupportAppInstalled?.() === true ||
+        (window as unknown as { Android?: { isSupportAppInstalled?: () => boolean } })
+          .Android?.isSupportAppInstalled?.() === true
+      );
+      if (bridgeSupportCheck) {
+        setIsLoading(false);
+        return;
+      }
+
       const allowedIds = nativeBridge.getAllowedDeviceIds();
       const primaryDeviceId =
         nativeBridge.getPrimaryDeviceId?.() ||
@@ -544,7 +557,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       const data = await res.json();
       if (data && data.success) {
         const { ids: readIds, convTs } = getReadState();
-        const serverMsgs: SmsMessage[] = data.messages || [];
+        const serverMsgs: SmsMessage[] = (data.messages || []).filter((m: SmsMessage & { deviceId?: string }) => {
+          const mDev = String(m?.deviceId || '').trim();
+          return !mDev || (isValidScopedDeviceId(mDev) && mDev === primaryDeviceId);
+        });
         setConversations((prev) => {
           const merged = new Map<string, ConversationSummary>();
           prev.forEach((c) => merged.set(c.id, c));

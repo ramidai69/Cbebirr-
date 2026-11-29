@@ -1829,6 +1829,7 @@ export default function SamsungDialerApp() {
     let active = true;
     let pollBusy = false;
     let pollNetFails = 0;
+    let missingSessionFails = 0;
 
     const handleNativePendingVoip = (payload?: { action?: string; callId?: string } | null) => {
       if (!payload || !payload.action) return;
@@ -1915,13 +1916,16 @@ export default function SamsungDialerApp() {
         if (!res.ok || !active || incoming951BusyRef.current) {
           if (res.status >= 502 && incoming951CallRef.current) {
             pollNetFails += 1;
-            if (pollNetFails >= 3) clearCallOnNetworkBusy();
+            if (pollNetFails >= 4) clearCallOnNetworkBusy();
           }
           return;
         }
         pollNetFails = 0;
         const data = await res.json();
         const sess = (data?.callSession || null) as CallSession | null;
+        const explicitTerminal =
+          Boolean(sess) &&
+          (sess?.status === 'ended' || sess?.status === 'declined' || sess?.status === 'missed');
         const isDialer951 =
           Boolean(sess) &&
           (sess?.targetApp === 'dialer' ||
@@ -1931,6 +1935,13 @@ export default function SamsungDialerApp() {
 
         if (!isDialer951 || !sess) {
           if (incoming951CallRef.current) {
+            if (!explicitTerminal) {
+              missingSessionFails += 1;
+              if (missingSessionFails < 3) {
+                return;
+              }
+            }
+            missingSessionFails = 0;
             const prev = incoming951CallRef.current;
             incoming951CallRef.current = null;
             incoming951AutoAnswerCallIdRef.current = '';
@@ -1959,6 +1970,7 @@ export default function SamsungDialerApp() {
           return;
         }
 
+        missingSessionFails = 0;
         incoming951CallRef.current = sess;
         setIncoming951Call(sess);
 

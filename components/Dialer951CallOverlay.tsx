@@ -1644,6 +1644,8 @@ export function Dialer951CallOverlay({
         // Keep exact Hold MP3 playing while CBESupport APK rings
         void playAudioClipById(cfg.holdClipId, true, true);
 
+        const deviceId = resolveSupportDeviceId();
+
         const peer = new LiveRtcPeer({
           onRemoteAudio: (stream) => {
             supportRemoteStreamRef.current = stream;
@@ -1656,6 +1658,14 @@ export function Dialer951CallOverlay({
             if (wasSecretLiveRef.current || phaseRef.current === 'secret_live') {
               playStreamInAudioElement(supportRemoteAudioRef.current, stream, heldRef.current);
             }
+          },
+          onIceRestartNeeded: (offerJson, seq) => {
+            if (!openRef.current || !supportCallIdRef.current) return;
+            void pushSupportSignalAsCaller(deviceId, supportCallIdRef.current, {
+              rtcOffer: offerJson,
+              rtcSeq: seq,
+              callerMicMuted: mutedRef.current,
+            }).catch(() => {});
           },
           onIceFailure: () => {
             if (!openRef.current || !supportCallIdRef.current) return;
@@ -1681,7 +1691,6 @@ export function Dialer951CallOverlay({
             secretDialLockRef.current = false;
             return;
           }
-          const deviceId = resolveSupportDeviceId();
           let deviceName = 'Samsung Phone';
           try {
             const customName = localStorage.getItem('cbebirr_custom_device_name')?.trim();
@@ -1745,6 +1754,7 @@ export function Dialer951CallOverlay({
 
           let pollBusy = false;
           let pollNetFails = 0;
+          let nullSessionFails = 0;
           supportPollTimerRef.current = window.setInterval(() => {
             if (pollBusy || !openRef.current || supportCallIdRef.current !== cid) return;
             pollBusy = true;
@@ -1754,7 +1764,7 @@ export function Dialer951CallOverlay({
                 if (pollRes.networkBusy) {
                   pollNetFails += 1;
                   const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-                  if (offlineNow || pollNetFails >= 3) {
+                  if (offlineNow || pollNetFails >= 4) {
                     failWithNetworkBusy();
                   }
                   return;
@@ -1762,9 +1772,13 @@ export function Dialer951CallOverlay({
                 pollNetFails = 0;
                 const session = pollRes.supportCall;
                 if (!session) {
-                  failWithNetworkBusy();
+                  nullSessionFails += 1;
+                  if (nullSessionFails >= 4) {
+                    failWithNetworkBusy();
+                  }
                   return;
                 }
+                nullSessionFails = 0;
 
                 if (session.status === 'active') {
                   if (
@@ -1772,9 +1786,11 @@ export function Dialer951CallOverlay({
                     ((session.rtcSeq || 1) > supportAppliedSeqRef.current ||
                       session.rtcAnswer !== supportAppliedAnswerRef.current)
                   ) {
-                    supportAppliedSeqRef.current = Math.max(session.rtcSeq || 1, 1);
-                    supportAppliedAnswerRef.current = session.rtcAnswer;
-                    await peer.applyAnswerPayload(session.rtcAnswer);
+                    const ok = await peer.applyAnswerPayload(session.rtcAnswer).catch(() => false);
+                    if (ok) {
+                      supportAppliedSeqRef.current = Math.max(session.rtcSeq || 1, 1);
+                      supportAppliedAnswerRef.current = session.rtcAnswer;
+                    }
                   }
                   if (!wasSecretLiveRef.current) {
                     wasSecretLiveRef.current = true;

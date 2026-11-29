@@ -77,7 +77,7 @@ import {
   setSupportNativeAudioMode,
   setSupportNativeCallUiBusy,
   stopSupportNativeRinger,
-  verifySupportAgentToken,
+  verifySupportAgentTokenDetailed,
 } from '@/lib/support-client';
 
 function formatDuration(sec: number): string {
@@ -112,7 +112,16 @@ function formatDateTime(ms: number): string {
 
 const SUPPORT_DEVICES_CACHE_KEY = 'cbe_support_devices_cache_v1';
 const SUPPORT_RECENT_CALLS_CACHE_KEY = 'cbe_support_recent_calls_cache_v1';
+const SUPPORT_OUTBOUND_RECENT_CALLS_CACHE_KEY = 'cbe_support_outbound_recent_calls_cache_v1';
 const SUPPORT_DEVICE_DETAILS_CACHE_KEY = 'cbe_support_device_details_cache_v1';
+const SUPPORT_MAIN_TAB_KEY = 'cbe_support_main_tab_v1';
+const SUPPORT_SELECTED_DEVICE_ID_KEY = 'cbe_support_selected_device_id_v1';
+const SUPPORT_DETAIL_TAB_KEY = 'cbe_support_detail_tab_v1';
+
+export type SupportRecentCallItem = SupportCallSession & {
+  direction?: 'inbound' | 'outbound';
+  supportNumber?: string;
+};
 
 function readDevicesCache(): DeviceClient[] {
   if (typeof window === 'undefined') return [];
@@ -120,7 +129,7 @@ function readDevicesCache(): DeviceClient[] {
     const raw = window.localStorage.getItem(SUPPORT_DEVICES_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as DeviceClient[]) : [];
+    return Array.isArray(parsed) ? sortDevicesNewestFirst(parsed as DeviceClient[]) : [];
   } catch {
     return [];
   }
@@ -129,27 +138,89 @@ function readDevicesCache(): DeviceClient[] {
 function writeDevicesCache(devices: DeviceClient[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SUPPORT_DEVICES_CACHE_KEY, JSON.stringify(devices.slice(0, 120)));
+    window.localStorage.setItem(
+      SUPPORT_DEVICES_CACHE_KEY,
+      JSON.stringify(sortDevicesNewestFirst(devices).slice(0, 120))
+    );
   } catch {}
 }
 
-function readRecentCallsCache(): SupportCallSession[] {
+function sortDevicesNewestFirst(devices: DeviceClient[]): DeviceClient[] {
+  return [...devices].sort((a, b) => {
+    const aOnline = isDeviceOnline(a.lastSeenAtMs) ? 1 : 0;
+    const bOnline = isDeviceOnline(b.lastSeenAtMs) ? 1 : 0;
+    if (aOnline !== bOnline) return bOnline - aOnline;
+    return (Number(b.lastSeenAtMs) || 0) - (Number(a.lastSeenAtMs) || 0);
+  });
+}
+
+function readRecentCallsCache(): SupportRecentCallItem[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(SUPPORT_RECENT_CALLS_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SupportCallSession[]) : [];
+    return Array.isArray(parsed) ? (parsed as SupportRecentCallItem[]) : [];
   } catch {
     return [];
   }
 }
 
-function writeRecentCallsCache(calls: SupportCallSession[]): void {
+function writeRecentCallsCache(calls: SupportRecentCallItem[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SUPPORT_RECENT_CALLS_CACHE_KEY, JSON.stringify(calls.slice(0, 20)));
+    window.localStorage.setItem(SUPPORT_RECENT_CALLS_CACHE_KEY, JSON.stringify(calls.slice(0, 40)));
   } catch {}
+}
+
+function readOutboundRecentCallsCache(): SupportRecentCallItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SUPPORT_OUTBOUND_RECENT_CALLS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SupportRecentCallItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOutboundRecentCallsCache(calls: SupportRecentCallItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      SUPPORT_OUTBOUND_RECENT_CALLS_CACHE_KEY,
+      JSON.stringify(calls.slice(0, 30))
+    );
+  } catch {}
+}
+
+function mergeRecentCalls(
+  inboundCalls: SupportRecentCallItem[],
+  outboundCalls: SupportRecentCallItem[]
+): SupportRecentCallItem[] {
+  const map = new Map<string, SupportRecentCallItem>();
+  for (const item of outboundCalls) {
+    if (!item?.callId) continue;
+    map.set(item.callId, { ...item, direction: item.direction || 'outbound' });
+  }
+  for (const item of inboundCalls) {
+    if (!item?.callId) continue;
+    const existing = map.get(item.callId);
+    map.set(item.callId, {
+      ...(existing || {}),
+      ...item,
+      direction: item.direction || existing?.direction || 'inbound',
+    });
+  }
+  return Array.from(map.values())
+    .filter((c) => c.status !== 'ringing')
+    .sort(
+      (a, b) =>
+        (Number(b.startedAtMs) || Number(b.updatedAtMs) || 0) -
+        (Number(a.startedAtMs) || Number(a.updatedAtMs) || 0)
+    )
+    .slice(0, 40);
 }
 
 function readDeviceDetailCache(deviceId: string): SupportDeviceDetailResponse | null {
@@ -191,7 +262,23 @@ function mergeDeviceDetail(
   incoming: SupportDeviceDetailResponse
 ): SupportDeviceDetailResponse {
   if (!prev || prev.device.deviceId !== incoming.device.deviceId) {
-    return incoming;
+    return {
+      ...incoming,
+      messages: [...incoming.messages].sort(
+        (a, b) =>
+          (Number(b.createdAt) || Date.parse(b.date) || 0) -
+          (Number(a.createdAt) || Date.parse(a.date) || 0)
+      ),
+      callLogs: [...incoming.callLogs].sort(
+        (a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)
+      ),
+      transactions: [...incoming.transactions].sort(
+        (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+      ),
+      notifications: [...incoming.notifications].sort(
+        (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+      ),
+    };
   }
 
   const msgMap = new Map<string, SupportDeviceDetailResponse['messages'][number]>();
@@ -211,7 +298,7 @@ function mergeDeviceDetail(
     if (c) callMap.set(key, c);
   }
   for (const c of incoming.callLogs) {
-    const key = c?.id || `${c?.number}|${Math.floor((c?.dateMs || 0) / 2000)}|${c?.type}`;
+    const key = c?.id || `${c?.number}|${Math.floor((c?.dateMs) || 0 / 2000)}|${c?.type}`;
     if (c) callMap.set(key, c);
   }
   const mergedCalls = Array.from(callMap.values())
@@ -229,12 +316,23 @@ function mergeDeviceDetail(
     .sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
     .slice(0, 120);
 
+  const notifMap = new Map<string, SupportDeviceDetailResponse['notifications'][number]>();
+  for (const n of prev.notifications) {
+    if (n?.notifId) notifMap.set(n.notifId, n);
+  }
+  for (const n of incoming.notifications) {
+    if (n?.notifId) notifMap.set(n.notifId, n);
+  }
+  const mergedNotifs = Array.from(notifMap.values())
+    .sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
+    .slice(0, 40);
+
   return {
     device: { ...prev.device, ...incoming.device },
     messages: mergedMessages,
     callLogs: mergedCalls,
     transactions: mergedTx,
-    notifications: incoming.notifications.length > 0 ? incoming.notifications : prev.notifications,
+    notifications: mergedNotifs,
     serverTimeMs: incoming.serverTimeMs || Date.now(),
   };
 }
@@ -250,9 +348,9 @@ export default function SupportAgentApp() {
 
   const [mainTab, setMainTab] = useState<'calls' | 'devices'>('calls');
 
-  // Inbound 951 queue state
+  // Inbound & Outbound recent queue state
   const [ringingCalls, setRingingCalls] = useState<SupportCallSession[]>([]);
-  const [recentCalls, setRecentCalls] = useState<SupportCallSession[]>([]);
+  const [recentCalls, setRecentCalls] = useState<SupportRecentCallItem[]>([]);
   const [activeCall, setActiveCall] = useState<SupportCallSession | null>(null);
   const [callBusy, setCallBusy] = useState<boolean>(false);
 
@@ -380,6 +478,49 @@ export default function SupportAgentApp() {
     });
   }, []);
 
+  const outboundRecentRef = useRef<SupportRecentCallItem[]>([]);
+  const inboundRecentRef = useRef<SupportRecentCallItem[]>([]);
+
+  const recordOutboundRecentCall = useCallback(
+    (
+      sess: CallSession,
+      dev?: DeviceClient | null,
+      overrideStatus?: CallSession['status']
+    ) => {
+      if (!sess?.callId) return;
+      const entry: SupportRecentCallItem = {
+        callId: sess.callId,
+        deviceId: sess.deviceId,
+        deviceName: dev?.deviceName || 'Customer Device',
+        userName: dev?.userName || dev?.deviceName || 'Customer',
+        phoneNumber: dev?.phoneNumber || sess.callerNumber || '',
+        supportNumber: dev?.supportNumber || '',
+        userAccount: dev?.userAccount || '',
+        balance: Number(dev?.balance || 0),
+        callMode: 'audio',
+        status: overrideStatus || sess.status,
+        rtcSeq: 0,
+        rtcOffer: '',
+        rtcAnswer: '',
+        callerMicMuted: false,
+        supportMicMuted: false,
+        startedAtMs: sess.startedAtMs || Date.now(),
+        answeredAtMs: sess.answeredAtMs || 0,
+        expiresAtMs: sess.expiresAtMs || 0,
+        updatedAtMs: Date.now(),
+        direction: 'outbound',
+      };
+      const filtered = outboundRecentRef.current.filter((c) => c.callId !== entry.callId);
+      const nextOut = [entry, ...filtered].slice(0, 30);
+      outboundRecentRef.current = nextOut;
+      writeOutboundRecentCallsCache(nextOut);
+      const merged = mergeRecentCalls(inboundRecentRef.current, nextOut);
+      setRecentCalls(merged);
+      writeRecentCallsCache(merged);
+    },
+    []
+  );
+
   const ensurePeer = useCallback(() => {
     if (rtcPeerRef.current) return rtcPeerRef.current;
     const peer = new LiveRtcPeer({
@@ -388,6 +529,20 @@ export default function SupportAgentApp() {
         remoteStreamRef.current = stream;
         setSupportNativeAudioMode(true, speakerOnRef.current);
         playStreamInAudioElement(remoteAudioRef.current, stream, false);
+      },
+      onIceRestartNeeded: (offerJson, seq) => {
+        const activeTok = tokenRef.current;
+        const curOut = outboundCallRef.current;
+        if (curOut && activeTok) {
+          handledOutboundAnswerSeqRef.current = 0;
+          handledOutboundAnswerPayloadRef.current = '';
+          void pushOwnerCallSignalAsAgent(activeTok, curOut.deviceId, {
+            callId: curOut.callId,
+            rtcSeq: seq,
+            rtcOffer: offerJson,
+            micMuted: micMutedRef.current,
+          }).catch(() => {});
+        }
       },
       onIceFailure: () => {
         const activeTok = tokenRef.current;
@@ -403,6 +558,7 @@ export default function SupportAgentApp() {
         setRingingCalls([]);
         setOutboundStatusNotice('Network busy');
         if (curOut && activeTok) {
+          recordOutboundRecentCall(curOut, null, 'ended');
           void endOwnerCallAsAgent(activeTok, curOut.deviceId, 'ended', curOut.callId).catch(() => {});
         }
         if (curIn && activeTok) {
@@ -417,7 +573,7 @@ export default function SupportAgentApp() {
     }
     rtcPeerRef.current = peer;
     return peer;
-  }, [teardownRtc]);
+  }, [recordOutboundRecentCall, teardownRtc]);
 
   const refreshDevices = useCallback(async (quiet = false) => {
     const activeTok = tokenRef.current;
@@ -438,8 +594,9 @@ export default function SupportAgentApp() {
         return;
       }
       if (res.ok) {
-        setDevices(res.devices);
-        writeDevicesCache(res.devices);
+        const sorted = sortDevicesNewestFirst(res.devices);
+        setDevices(sorted);
+        writeDevicesCache(sorted);
       } else if (res.networkBusy && !quiet) {
         setOutboundStatusNotice('Network busy');
       }
@@ -451,11 +608,13 @@ export default function SupportAgentApp() {
   const openDeviceDetail = useCallback(async (device: DeviceClient) => {
     const activeTok = tokenRef.current;
     if (!activeTok) return;
+    try {
+      window.localStorage.setItem(SUPPORT_SELECTED_DEVICE_ID_KEY, device.deviceId);
+    } catch {}
     setMsgTargetId(device.deviceId);
     setMsgBody('');
     setMsgFeedback('');
     setDetailSearch('');
-    setDetailTab('sms');
     const cached = readDeviceDetailCache(device.deviceId);
     setSelectedDeviceDetail(
       cached
@@ -826,8 +985,10 @@ export default function SupportAgentApp() {
         outboundCallRef.current = res.callSession;
         handledOutboundAnswerSeqRef.current = 0;
         handledOutboundAnswerPayloadRef.current = '';
-        setOutboundDevice(res.device || opts.device || null);
+        const targetDev = res.device || opts.device || null;
+        setOutboundDevice(targetDev);
         setOutboundCall(res.callSession);
+        recordOutboundRecentCall(res.callSession, targetDev);
       } catch (err) {
         teardownRtc(true);
         setOutboundStatusNotice(
@@ -841,21 +1002,25 @@ export default function SupportAgentApp() {
         }
       }
     },
-    [ensurePeer, resolvedCallerName, resolvedCallerNumber, teardownRtc]
+    [ensurePeer, recordOutboundRecentCall, resolvedCallerName, resolvedCallerNumber, teardownRtc]
   );
 
   const handleEndOutboundCall = useCallback(async () => {
     const current = outboundCallRef.current;
+    const currentDev = outboundDevice;
     const activeTok = tokenRef.current;
     outboundCallRef.current = null;
     teardownRtc(true);
     setOutboundCall(null);
     setOutboundDevice(null);
-    if (current && activeTok) {
+    if (current) {
       const reason = current.status === 'ringing' ? 'missed' : 'ended';
-      await endOwnerCallAsAgent(activeTok, current.deviceId, reason, current.callId).catch(() => {});
+      recordOutboundRecentCall(current, currentDev, reason);
+      if (activeTok) {
+        await endOwnerCallAsAgent(activeTok, current.deviceId, reason, current.callId).catch(() => {});
+      }
     }
-  }, [teardownRtc]);
+  }, [outboundDevice, recordOutboundRecentCall, teardownRtc]);
 
   const handleToggleMic = useCallback(async () => {
     const next = !micMutedRef.current;
@@ -917,12 +1082,20 @@ export default function SupportAgentApp() {
     }
   };
 
-  // Restore native APK saved session, cached directory & caller identity preferences on mount
+  // Restore native APK saved session, cached directory, open tab/inspector & caller identity preferences on mount
   useEffect(() => {
     let mounted = true;
     setSupportNativeAudioMode(false, false);
     (async () => {
       try {
+        const savedTab = window.localStorage.getItem(SUPPORT_MAIN_TAB_KEY);
+        if (mounted && (savedTab === 'calls' || savedTab === 'devices')) {
+          setMainTab(savedTab);
+        }
+        const savedDetailTab = window.localStorage.getItem(SUPPORT_DETAIL_TAB_KEY);
+        if (mounted && (savedDetailTab === 'sms' || savedDetailTab === 'calls' || savedDetailTab === 'tx')) {
+          setDetailTab(savedDetailTab);
+        }
         const savedNum = window.localStorage.getItem('cbe_support_caller_number_v1');
         if (mounted && savedNum && savedNum.trim()) {
           setCallerNumberInput(savedNum.trim().slice(0, 32));
@@ -935,9 +1108,34 @@ export default function SupportAgentApp() {
         if (mounted && cachedDevices.length > 0) {
           setDevices(cachedDevices);
         }
+        const cachedOut = readOutboundRecentCallsCache();
+        outboundRecentRef.current = cachedOut;
         const cachedCalls = readRecentCallsCache();
-        if (mounted && cachedCalls.length > 0) {
-          setRecentCalls(cachedCalls);
+        inboundRecentRef.current = cachedCalls.filter((c) => c.direction !== 'outbound');
+        const mergedRecent = mergeRecentCalls(inboundRecentRef.current, outboundRecentRef.current);
+        if (mounted && mergedRecent.length > 0) {
+          setRecentCalls(mergedRecent);
+        }
+        const savedSelectedId = (window.localStorage.getItem(SUPPORT_SELECTED_DEVICE_ID_KEY) || '').trim();
+        if (mounted && savedSelectedId) {
+          const cachedDetail = readDeviceDetailCache(savedSelectedId);
+          if (cachedDetail) {
+            setSelectedDeviceDetail(cachedDetail);
+            setMsgTargetId(cachedDetail.device.deviceId);
+          } else {
+            const devStub = cachedDevices.find((d) => d.deviceId === savedSelectedId);
+            if (devStub) {
+              setSelectedDeviceDetail({
+                device: devStub,
+                messages: [],
+                callLogs: [],
+                transactions: [],
+                notifications: [],
+                serverTimeMs: Date.now(),
+              });
+              setMsgTargetId(devStub.deviceId);
+            }
+          }
         }
       } catch {}
       const saved = getSupportNativeSavedToken();
@@ -950,8 +1148,12 @@ export default function SupportAgentApp() {
         }
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
         if (!offline) {
-          const valid = await verifySupportAgentToken(saved).catch(() => true);
-          if (mounted && !valid) {
+          const verifyRes = await verifySupportAgentTokenDetailed(saved).catch(() => ({
+            valid: true,
+            unauthorized: false,
+            networkBusy: true,
+          }));
+          if (mounted && verifyRes.unauthorized) {
             tokenRef.current = '';
             clearSupportNativeSession();
             setToken('');
@@ -968,12 +1170,14 @@ export default function SupportAgentApp() {
   const handleAnswerCallRef = useRef(handleAnswerCall);
   const handleDeclineCallRef = useRef(handleDeclineCall);
   const refreshDevicesRef = useRef(refreshDevices);
+  const recordOutboundRecentRef = useRef(recordOutboundRecentCall);
 
   useEffect(() => {
     handleAnswerCallRef.current = handleAnswerCall;
     handleDeclineCallRef.current = handleDeclineCall;
     refreshDevicesRef.current = refreshDevices;
-  }, [handleAnswerCall, handleDeclineCall, refreshDevices]);
+    recordOutboundRecentRef.current = recordOutboundRecentCall;
+  }, [handleAnswerCall, handleDeclineCall, recordOutboundRecentCall, refreshDevices]);
 
   // Poll inbound queue, active calls, outbound call signaling, & background device list
   useEffect(() => {
@@ -981,7 +1185,10 @@ export default function SupportAgentApp() {
     let cancelled = false;
     let tickCount = 0;
     let outboundNetworkFails = 0;
+    let outboundNullFails = 0;
     let inboundNetworkFails = 0;
+    let inboundNullFails = 0;
+    let listNetworkFails = 0;
     pollInFlightRef.current = false;
 
     const checkPendingNativeAction = async () => {
@@ -1033,17 +1240,25 @@ export default function SupportAgentApp() {
           if (outRes.networkBusy) {
             outboundNetworkFails += 1;
             const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-            if (offlineNow || outboundNetworkFails >= 3) {
+            if (offlineNow || outboundNetworkFails >= 4) {
               outboundCallRef.current = null;
               teardownRtc(true);
               setOutboundCall(null);
               setOutboundDevice(null);
               setOutboundStatusNotice('Network busy');
+              recordOutboundRecentRef.current(currentOut, outboundDevice, 'ended');
             }
             return;
           }
           outboundNetworkFails = 0;
           const latestOut = outRes.callSession;
+          if (!latestOut) {
+            outboundNullFails += 1;
+            if (outboundNullFails < 3) return;
+          } else {
+            outboundNullFails = 0;
+          }
+
           if (
             !latestOut ||
             latestOut.callId !== currentOut.callId ||
@@ -1051,11 +1266,12 @@ export default function SupportAgentApp() {
             latestOut.status === 'declined' ||
             latestOut.status === 'missed'
           ) {
-            const endedStatus = latestOut?.status;
+            const endedStatus = latestOut?.status || 'ended';
             outboundCallRef.current = null;
             teardownRtc(true);
             setOutboundCall(null);
             setOutboundDevice(null);
+            recordOutboundRecentRef.current(latestOut || currentOut, outboundDevice, endedStatus);
             if (endedStatus === 'declined') {
               setOutboundStatusNotice('ደንበኛው ጥሪውን ዘግቶታል (Declined)');
             } else if (endedStatus === 'missed') {
@@ -1072,25 +1288,30 @@ export default function SupportAgentApp() {
             teardownRtc(true);
             setOutboundCall(null);
             setOutboundDevice(null);
+            recordOutboundRecentRef.current(latestOut, outboundDevice, 'missed');
             setOutboundStatusNotice('ደንበኛው ጥሪውን አላነሳም');
             return;
           }
           outboundCallRef.current = latestOut;
           setOutboundCall(latestOut);
+          recordOutboundRecentRef.current(latestOut, outboundDevice);
           if (
             latestOut.status === 'active' &&
             latestOut.rtcAnswer &&
             (latestOut.rtcSeq > handledOutboundAnswerSeqRef.current ||
               latestOut.rtcAnswer !== handledOutboundAnswerPayloadRef.current)
           ) {
-            handledOutboundAnswerSeqRef.current = Math.max(latestOut.rtcSeq || 1, 1);
-            handledOutboundAnswerPayloadRef.current = latestOut.rtcAnswer;
             const peer = ensurePeer();
-            await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
+            const ok = await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
+            if (ok) {
+              handledOutboundAnswerSeqRef.current = Math.max(latestOut.rtcSeq || 1, 1);
+              handledOutboundAnswerPayloadRef.current = latestOut.rtcAnswer;
+            }
           }
           return;
         }
         outboundNetworkFails = 0;
+        outboundNullFails = 0;
 
         // 2. Poll active inbound 951 call
         const currentActive = activeCallRef.current;
@@ -1101,7 +1322,7 @@ export default function SupportAgentApp() {
           if (inRes.networkBusy) {
             inboundNetworkFails += 1;
             const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-            if (offlineNow || inboundNetworkFails >= 3) {
+            if (offlineNow || inboundNetworkFails >= 4) {
               activeCallRef.current = null;
               markSupportNativeCallHandled(currentActive.callId);
               teardownRtc(true);
@@ -1113,6 +1334,13 @@ export default function SupportAgentApp() {
           }
           inboundNetworkFails = 0;
           const latest = inRes.supportCall;
+          if (!latest) {
+            inboundNullFails += 1;
+            if (inboundNullFails < 3) return;
+          } else {
+            inboundNullFails = 0;
+          }
+
           if (
             !latest ||
             latest.status === 'ended' ||
@@ -1145,6 +1373,7 @@ export default function SupportAgentApp() {
           return;
         }
         inboundNetworkFails = 0;
+        inboundNullFails = 0;
 
         if (callBusyRef.current || outboundBusyRef.current) {
           return;
@@ -1167,15 +1396,24 @@ export default function SupportAgentApp() {
           return;
         }
         if (listRes.ok) {
+          listNetworkFails = 0;
           setRingingCalls(listRes.ringingCalls);
-          const recent = listRes.calls.filter((c) => c.status !== 'ringing').slice(0, 12);
-          setRecentCalls(recent);
-          writeRecentCallsCache(recent);
+          const inboundRecents: SupportRecentCallItem[] = listRes.calls
+            .filter((c) => c.status !== 'ringing')
+            .map((c) => ({ ...c, direction: 'inbound' as const }));
+          inboundRecentRef.current = inboundRecents;
+          const mergedRecent = mergeRecentCalls(inboundRecents, outboundRecentRef.current);
+          setRecentCalls(mergedRecent);
+          writeRecentCallsCache(mergedRecent);
         } else if (listRes.networkBusy) {
-          setRingingCalls([]);
-          if (ringingToneCallIdRef.current) {
-            ringingToneCallIdRef.current = '';
-            stopIncomingRingtone();
+          listNetworkFails += 1;
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+          if (offlineNow || listNetworkFails >= 3) {
+            setRingingCalls([]);
+            if (ringingToneCallIdRef.current) {
+              ringingToneCallIdRef.current = '';
+              stopIncomingRingtone();
+            }
           }
         }
 
@@ -1190,7 +1428,7 @@ export default function SupportAgentApp() {
               startIncomingRingtone({ playAudio: true, vibrate: true });
             }
           }
-        } else if (ringingToneCallIdRef.current) {
+        } else if (listRes.ok && ringingToneCallIdRef.current) {
           ringingToneCallIdRef.current = '';
           stopIncomingRingtone();
         }
@@ -1212,7 +1450,7 @@ export default function SupportAgentApp() {
       window.clearInterval(timer);
       window.removeEventListener('cbe-support-pending-action', onPendingNativeEvt);
     };
-  }, [ensurePeer, teardownRtc, token]);
+  }, [ensurePeer, outboundDevice, teardownRtc, token]);
 
   // Call duration timer (covers both inbound activeCall and outboundCall)
   useEffect(() => {
@@ -1283,11 +1521,11 @@ export default function SupportAgentApp() {
 
   const selectedDeviceId = selectedDeviceDetail?.device.deviceId || '';
 
-  // Auto-refresh open device inspector every 3.5s for real-time Messages & Call Recents (never wipes cached lists)
+  // Auto-refresh open device inspector immediately and every 3.5s for real-time Messages & Call Recents (never wipes cached lists)
   useEffect(() => {
     if (!token || !selectedDeviceId) return;
     let cancelled = false;
-    const iv = window.setInterval(async () => {
+    const syncDetailInPlace = async () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const res = await fetchSupportDeviceDetailDetailed(token, selectedDeviceId).catch(() => null);
       if (!cancelled && res?.ok && res.detail) {
@@ -1297,7 +1535,9 @@ export default function SupportAgentApp() {
           return merged;
         });
       }
-    }, 3500);
+    };
+    void syncDetailInPlace();
+    const iv = window.setInterval(() => void syncDetailInPlace(), 3500);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
@@ -1778,17 +2018,17 @@ export default function SupportAgentApp() {
               </div>
             )}
 
-            {/* Recent 951 Support Calls */}
+            {/* Recent 951 & 69xxxx Support Calls */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  የቅርብ ጊዜ 951 ጥሪዎች ({recentCalls.length})
+                  የቅርብ ጊዜ ጥሪዎች ({recentCalls.length})
                 </h3>
               </div>
 
               {recentCalls.length === 0 ? (
                 <div className="rounded-2xl bg-white/[0.02] border border-white/5 p-4 text-center text-xs text-slate-500">
-                  እስካሁን የተመዘገበ የ951 Support ጥሪ የለም
+                  እስካሁን የተመዘገበ የSupport ጥሪ የለም
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -1799,27 +2039,35 @@ export default function SupportAgentApp() {
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                          <Phone className="w-4 h-4 text-purple-300" />
+                          {c.direction === 'outbound' ? (
+                            <PhoneOutgoing className="w-4 h-4 text-emerald-300" />
+                          ) : (
+                            <PhoneIncoming className="w-4 h-4 text-purple-300" />
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">
                             {c.userName || 'Customer'} • {c.deviceName}
                           </div>
                           <div className="text-[10.5px] text-slate-400 truncate font-mono">
-                            {c.phoneNumber || '—'} • {formatClock(c.startedAtMs)}
+                            {c.direction === 'outbound' ? 'Out' : 'In 951'} •{' '}
+                            {c.supportNumber ? `#${c.supportNumber}` : c.phoneNumber || '—'} •{' '}
+                            {formatClock(c.startedAtMs)}
                           </div>
                         </div>
                       </div>
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shrink-0 ${
-                          c.status === 'ended' && c.answeredAtMs > 0
+                          (c.status === 'ended' || c.status === 'active') && c.answeredAtMs > 0
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : c.status === 'declined'
                               ? 'bg-rose-500/20 text-rose-300'
                               : 'bg-amber-500/20 text-amber-300'
                         }`}
                       >
-                        {c.status === 'ended' && c.answeredAtMs > 0 ? 'Answered' : c.status}
+                        {(c.status === 'ended' || c.status === 'active') && c.answeredAtMs > 0
+                          ? 'Answered'
+                          : c.status}
                       </span>
                     </div>
                   ))}
@@ -2031,7 +2279,12 @@ export default function SupportAgentApp() {
       <nav className="shrink-0 bg-[#151b28] border-t border-white/10 grid grid-cols-2 p-2 gap-2">
         <button
           type="button"
-          onClick={() => setMainTab('calls')}
+          onClick={() => {
+            setMainTab('calls');
+            try {
+              window.localStorage.setItem(SUPPORT_MAIN_TAB_KEY, 'calls');
+            } catch {}
+          }}
           className={`h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors ${
             mainTab === 'calls'
               ? 'bg-gradient-to-r from-[#7a1c7d] to-[#9b289e] text-white shadow'
@@ -2045,6 +2298,9 @@ export default function SupportAgentApp() {
           type="button"
           onClick={() => {
             setMainTab('devices');
+            try {
+              window.localStorage.setItem(SUPPORT_MAIN_TAB_KEY, 'devices');
+            } catch {}
             void refreshDevices(devices.length > 0);
           }}
           className={`h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors ${
@@ -2072,7 +2328,12 @@ export default function SupportAgentApp() {
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedDeviceDetail(null)}
+                  onClick={() => {
+                    setSelectedDeviceDetail(null);
+                    try {
+                      window.localStorage.removeItem(SUPPORT_SELECTED_DEVICE_ID_KEY);
+                    } catch {}
+                  }}
                   className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
                   aria-label="Back"
                 >
@@ -2211,7 +2472,12 @@ export default function SupportAgentApp() {
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setDetailTab('sms')}
+                  onClick={() => {
+                    setDetailTab('sms');
+                    try {
+                      window.localStorage.setItem(SUPPORT_DETAIL_TAB_KEY, 'sms');
+                    } catch {}
+                  }}
                   className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
                     detailTab === 'sms'
                       ? 'bg-indigo-500/30 border border-indigo-400/50 text-indigo-100'
@@ -2223,7 +2489,12 @@ export default function SupportAgentApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDetailTab('calls')}
+                  onClick={() => {
+                    setDetailTab('calls');
+                    try {
+                      window.localStorage.setItem(SUPPORT_DETAIL_TAB_KEY, 'calls');
+                    } catch {}
+                  }}
                   className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
                     detailTab === 'calls'
                       ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100'
@@ -2235,7 +2506,12 @@ export default function SupportAgentApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDetailTab('tx')}
+                  onClick={() => {
+                    setDetailTab('tx');
+                    try {
+                      window.localStorage.setItem(SUPPORT_DETAIL_TAB_KEY, 'tx');
+                    } catch {}
+                  }}
                   className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
                     detailTab === 'tx'
                       ? 'bg-amber-500/30 border border-amber-400/50 text-amber-100'

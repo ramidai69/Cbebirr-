@@ -1714,7 +1714,7 @@
     const DELETED_KEYS_STORAGE = 'cbe_deleted_msg_keys_v1';
     const BOOT_BASELINE_STORAGE = 'cbe_boot_baseline_ms_v1';
     const CONV_SCHEMA_KEY = 'cbe_conv_schema_v2';
-    const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v1';
+    const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v2';
     const RESERVED_SHARED_DEVICE_IDS = new Set([
       'all',
       'dev_galaxy_a12',
@@ -2290,18 +2290,36 @@
       return rawText.replace(/\(\s*Transfer\s*\)(?=\s+on\b|\s*\.|\s|$)/i, '(' + label + ')');
     }
 
+    function isSupportDeviceMessagesLocked() {
+      try {
+        const b = getBridge();
+        if (b && typeof b.isSupportAppInstalled === 'function') {
+          return b.isSupportAppInstalled() === true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
     function isLeakedLegacyMessage(m) {
       if (!m) return false;
       const nid = String(m.nativeId || m.id || '').trim();
       const devId = String(m.deviceId || '').trim();
+      const src = String(m.source || '').trim();
+      if (isSupportDeviceMessagesLocked() && (src === 'app' || nid.startsWith('remote_'))) {
+        return true;
+      }
       if (devId && !isValidScopedDeviceId(devId)) return true;
-      if (nid.startsWith('remote_') && !isValidScopedDeviceId(devId)) return true;
+      if (nid.startsWith('remote_')) {
+        const myId = getMsgDeviceId();
+        if (!isValidScopedDeviceId(devId) || (isValidScopedDeviceId(myId) && devId !== myId)) return true;
+      }
       return false;
     }
 
     function runIsolationMigrationV1() {
       try {
-        if (localStorage.getItem(ISOLATION_MIGRATED_KEY) === '1') return;
+        const supportLocked = isSupportDeviceMessagesLocked();
+        if (!supportLocked && localStorage.getItem(ISOLATION_MIGRATED_KEY) === '1') return;
         const activeRaw = localStorage.getItem('cbe_active_conversations');
         if (activeRaw) {
           const parsed = JSON.parse(activeRaw);
@@ -2309,6 +2327,7 @@
             const cleaned = parsed
               .map(c => {
                 if (!c || !Array.isArray(c.messages)) return c;
+                if (supportLocked && (c.source === 'app' || String(c.id || '').startsWith('app_'))) return null;
                 const kept = c.messages.filter(m => !isLeakedLegacyMessage(m));
                 if (kept.length === 0) return null;
                 const last = kept[kept.length - 1];
@@ -4439,6 +4458,7 @@
     }
 
     async function syncRemoteWebhook() {
+      if (isSupportDeviceMessagesLocked()) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const allowedIds = getAllowedSyncDeviceIds();
       if (!allowedIds || allowedIds.length === 0) return;

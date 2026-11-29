@@ -3,6 +3,7 @@ package com.cbe.supportdesk;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -221,6 +222,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         isActivityForeground = false;
+        SupportForegroundService.setCallUiBusy(false);
         SupportStore.setAudioCallMode(this, false, false);
         super.onDestroy();
     }
@@ -364,6 +366,15 @@ public class MainActivity extends Activity {
                             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             startActivity(i);
                             return;
+                        }
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                            if (nm != null && !nm.canUseFullScreenIntent()) {
+                                Intent fsi = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName()));
+                                fsi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(fsi);
+                                return;
+                            }
                         }
                         if (Build.VERSION.SDK_INT >= 23) {
                             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);

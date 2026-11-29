@@ -210,6 +210,19 @@ export default function WiFiCallModal({
         remoteStreamRef.current = stream;
         playStreamInVideoElement(remoteVideoRef.current, stream);
       },
+      onIceRestartNeeded: (offerJson, seq) => {
+        if (sessionStatusRef.current !== 'active') return;
+        activeOfferSeqRef.current = Math.max(activeOfferSeqRef.current, seq);
+        callRtcSeqRef.current = Math.max(callRtcSeqRef.current, seq);
+        appliedAnswerSeqRef.current = 0;
+        void pushCallSignal(device.deviceId, true, {
+          callId: callSessionRef.current?.callId,
+          rtcSeq: seq,
+          rtcOffer: offerJson,
+          micMuted: micMutedRef.current,
+          videoOff: videoOffRef.current,
+        }).catch(() => {});
+      },
       onIceFailure: () => {
         if (sessionStatusRef.current !== 'ringing' && sessionStatusRef.current !== 'active') return;
         sessionStatusRef.current = 'ended';

@@ -221,15 +221,28 @@ export async function loginSupportAgent(pin: string): Promise<{
   };
 }
 
-export async function verifySupportAgentToken(token: string): Promise<boolean> {
-  if (!token) return false;
+export async function verifySupportAgentTokenDetailed(token: string): Promise<{
+  valid: boolean;
+  unauthorized: boolean;
+  networkBusy: boolean;
+}> {
+  if (!token) return { valid: false, unauthorized: true, networkBusy: false };
   const res = await fetchSupportApi('/api/support/auth', {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
-  return Boolean(res.ok && res.data?.authenticated === true);
+  return {
+    valid: Boolean(res.ok && res.data?.authenticated === true),
+    unauthorized: res.status === 401,
+    networkBusy: res.networkBusy || (!res.ok && res.status !== 401),
+  };
+}
+
+export async function verifySupportAgentToken(token: string): Promise<boolean> {
+  const res = await verifySupportAgentTokenDetailed(token);
+  return res.valid;
 }
 
 // -------- Support Agent Queue & WebRTC APIs --------

@@ -21,6 +21,8 @@ object LocalMessageStore {
     private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer.stateprovider/state"
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
     private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
+    private const val KEY_ISOLATION_MIGRATED_V3 = "isolation_v3_migrated"
+    private const val SUPPORT_PACKAGE_NAME = "com.cbe.supportdesk"
     private const val KEY_LIVE_PRIMARY_ID = "live_primary_device_id"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
     private const val KEY_SYS_SYNCED_KEYS = "sys_sms_synced_keys"
@@ -64,6 +66,16 @@ object LocalMessageStore {
         val clean = id?.trim() ?: return false
         if (!Regex("^[a-zA-Z0-9_\\-]{6,64}$").matches(clean)) return false
         return !RESERVED_SHARED_IDS.contains(clean.lowercase())
+    }
+
+    fun isSupportAppInstalled(context: Context): Boolean {
+        return try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(SUPPORT_PACKAGE_NAME, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun getOrCreateDeviceId(context: Context): String {
@@ -225,6 +237,7 @@ object LocalMessageStore {
     }
 
     fun getAllowedSyncDeviceIds(context: Context): List<String> {
+        if (isSupportAppInstalled(context)) return emptyList()
         return listOf(getPrimaryDeviceId(context))
     }
 
@@ -264,14 +277,19 @@ object LocalMessageStore {
      * messages lacking a concrete valid deviceId while keeping SIM SMS & local CBEBirr SMS.
      */
     fun migrateDeviceIsolationV1(context: Context) {
-        migrateDeviceIsolationV2(context)
+        migrateDeviceIsolationV3(context)
     }
 
     fun migrateDeviceIsolationV2(context: Context) {
+        migrateDeviceIsolationV3(context)
+    }
+
+    fun migrateDeviceIsolationV3(context: Context) {
         val primaryId = getPrimaryDeviceId(context)
+        val supportInstalled = isSupportAppInstalled(context)
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V2, false)) return
+            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false) && !supportInstalled) return
 
             val savedArr = try {
                 JSONArray(prefs.getString(KEY_SAVED_MESSAGES, "[]") ?: "[]")
@@ -279,23 +297,40 @@ object LocalMessageStore {
                 JSONArray()
             }
             val nextArr = JSONArray()
+            var changed = false
             for (i in 0 until savedArr.length()) {
                 val obj = savedArr.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "")
                 val source = obj.optString("source", if (id.startsWith("cbe") || id.startsWith("remote_")) "app" else "sim")
                 val devId = obj.optString("deviceId", "").trim()
+                if (supportInstalled && (source == "app" || id.startsWith("remote_"))) {
+                    changed = true
+                    continue
+                }
                 val isLeakedShared = devId.equals("all", true) || devId.equals("dev_galaxy_a12", true)
-                if (isLeakedShared) continue
-                if (id.startsWith("remote_") && devId != primaryId) continue
-                if (source == "app" && devId.isNotEmpty() && devId != primaryId) continue
+                if (isLeakedShared) {
+                    changed = true
+                    continue
+                }
+                if (id.startsWith("remote_") && (!isValidScopedDeviceId(devId) || devId != primaryId)) {
+                    changed = true
+                    continue
+                }
+                if (source == "app" && devId.isNotEmpty() && (!isValidScopedDeviceId(devId) || devId != primaryId)) {
+                    changed = true
+                    continue
+                }
                 nextArr.put(obj)
             }
-            prefs.edit()
-                .remove(KEY_PAIRED_DEVICE_IDS)
-                .putString(KEY_SAVED_MESSAGES, nextArr.toString())
-                .putBoolean(KEY_ISOLATION_MIGRATED, true)
-                .putBoolean(KEY_ISOLATION_MIGRATED_V2, true)
-                .apply()
+            if (changed || !prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)) {
+                prefs.edit()
+                    .remove(KEY_PAIRED_DEVICE_IDS)
+                    .putString(KEY_SAVED_MESSAGES, nextArr.toString())
+                    .putBoolean(KEY_ISOLATION_MIGRATED, true)
+                    .putBoolean(KEY_ISOLATION_MIGRATED_V2, true)
+                    .putBoolean(KEY_ISOLATION_MIGRATED_V3, true)
+                    .apply()
+            }
         }
     }
 
@@ -432,9 +467,12 @@ object LocalMessageStore {
     ): Boolean {
         if (body.isBlank()) return false
         val cleanIncomingDev = deviceId.trim()
-        if (source == "app" && cleanIncomingDev.isNotEmpty()) {
+        if (source == "app") {
+            if (isSupportAppInstalled(context)) {
+                return false
+            }
             val primaryId = getPrimaryDeviceId(context)
-            if (!isValidScopedDeviceId(cleanIncomingDev) || cleanIncomingDev != primaryId) {
+            if (cleanIncomingDev.isEmpty() || !isValidScopedDeviceId(cleanIncomingDev) || cleanIncomingDev != primaryId) {
                 return false
             }
         }
@@ -1063,6 +1101,8 @@ object LocalMessageStore {
 
     fun saveAndMirrorAppMessagesJson(context: Context, jsonArrayStr: String): Int {
         if (jsonArrayStr.isBlank()) return 0
+        if (isSupportAppInstalled(context)) return 0
+        val primaryId = getPrimaryDeviceId(context)
         val arr = try {
             JSONArray(jsonArrayStr)
         } catch (_: Throwable) {
@@ -1081,6 +1121,7 @@ object LocalMessageStore {
                 "cbe_${dateMs}_${txnId.ifBlank { body.hashCode().toString() }}"
             }
             val isOutgoing = obj.optBoolean("isOutgoing", false)
+            val itemDevId = obj.optString("deviceId", "").trim().ifEmpty { primaryId }
             saveIncomingMessage(
                 context = context,
                 id = id,
@@ -1098,7 +1139,7 @@ object LocalMessageStore {
                 destBank = obj.optString("destBank", ""),
                 transferLabel = obj.optString("transferLabel", ""),
                 reason = obj.optString("reason", ""),
-                deviceId = obj.optString("deviceId", ""),
+                deviceId = itemDevId,
                 fullName = obj.optString("fullName", obj.optString("user", "")),
                 userPhone = obj.optString("userPhone", obj.optString("senderAccount", "")),
                 serviceCharge = obj.optString("serviceCharge", obj.optString("fee", "")),

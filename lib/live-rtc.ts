@@ -1,6 +1,6 @@
 'use client';
 
-import { SupportCommandType } from './owner-types';
+import { SupportCommandType, getOwnerApiBaseUrl } from './owner-types';
 
 export type LiveCastMessage =
   | {
@@ -80,6 +80,57 @@ function buildIceServers(): RTCIceServer[] {
 }
 
 const RTC_ICE_SERVERS: RTCIceServer[] = buildIceServers();
+let cachedRuntimeIceServers: RTCIceServer[] | null = null;
+let cachedRuntimeIceAtMs = 0;
+let inflightRuntimeIcePromise: Promise<RTCIceServer[]> | null = null;
+
+export async function fetchRuntimeIceServers(forceRefresh = false): Promise<RTCIceServer[]> {
+  const now = Date.now();
+  if (!forceRefresh && cachedRuntimeIceServers && now - cachedRuntimeIceAtMs < 60_000) {
+    return cachedRuntimeIceServers;
+  }
+  if (inflightRuntimeIcePromise) {
+    return inflightRuntimeIcePromise;
+  }
+  if (typeof window === 'undefined' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return RTC_ICE_SERVERS;
+  }
+
+  const run = async (): Promise<RTCIceServer[]> => {
+    const origin = window.location?.origin || '';
+    const protocol = window.location?.protocol || '';
+    const canLocal =
+      protocol.startsWith('http') &&
+      !origin.includes('appassets.androidplatform.net') &&
+      !origin.includes('offline-api-disabled.local');
+    const url = canLocal ? '/api/rtc/ice' : `${getOwnerApiBaseUrl()}/api/rtc/ice`;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tid = controller ? setTimeout(() => controller.abort(), 950) : null;
+    try {
+      const res = await fetch(url, {
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as { iceServers?: RTCIceServer[] } | null;
+        if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+          cachedRuntimeIceServers = data.iceServers;
+          cachedRuntimeIceAtMs = Date.now();
+          return data.iceServers;
+        }
+      }
+    } catch {
+      // fallback cleanly to static STUN/TURN defaults
+    } finally {
+      if (tid) clearTimeout(tid);
+      inflightRuntimeIcePromise = null;
+    }
+    return cachedRuntimeIceServers || RTC_ICE_SERVERS;
+  };
+
+  inflightRuntimeIcePromise = run();
+  return inflightRuntimeIcePromise;
+}
 
 export async function requestLiveMedia(opts?: {
   video?: boolean;
@@ -292,12 +343,18 @@ export class LiveRtcPeer {
   private destroyed = false;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureNotified = false;
+  private iceRestartAttempts = 0;
+  private lastRestartAtMs = 0;
+  private isOfferer = false;
+  private offerSeqCounter = 1;
+  private iceServers: RTCIceServer[] = RTC_ICE_SERVERS;
 
   private readonly onStatus?: (status: LiveRtcConnectionStatus) => void;
   private readonly onRemoteAudio?: (stream: MediaStream) => void;
   private readonly onRemoteStream?: (stream: MediaStream) => void;
   private readonly onMessage?: (msg: LiveCastMessage) => void;
   private readonly onIceFailure?: () => void;
+  private readonly onIceRestartNeeded?: (offerJson: string, seq: number) => void;
 
   constructor(opts: {
     onStatus?: (status: LiveRtcConnectionStatus) => void;
@@ -305,12 +362,14 @@ export class LiveRtcPeer {
     onRemoteStream?: (stream: MediaStream) => void;
     onMessage?: (msg: LiveCastMessage) => void;
     onIceFailure?: () => void;
+    onIceRestartNeeded?: (offerJson: string, seq: number) => void;
   }) {
     this.onStatus = opts.onStatus;
     this.onRemoteAudio = opts.onRemoteAudio;
     this.onRemoteStream = opts.onRemoteStream;
     this.onMessage = opts.onMessage;
     this.onIceFailure = opts.onIceFailure;
+    this.onIceRestartNeeded = opts.onIceRestartNeeded;
   }
 
   public isDataOpen(): boolean {
@@ -458,30 +517,105 @@ export class LiveRtcPeer {
     }
   }
 
+  private async attemptIceRestart(): Promise<void> {
+    if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+    if (this.pc.signalingState !== 'stable') return;
+    if (this.iceRestartAttempts >= 2) return;
+    const now = Date.now();
+    if (now - this.lastRestartAtMs < 1800) return;
+
+    this.iceRestartAttempts += 1;
+    this.lastRestartAtMs = now;
+    try {
+      this.pc.restartIce?.();
+    } catch {}
+
+    if (this.isOfferer && this.onIceRestartNeeded) {
+      try {
+        const pc = this.pc;
+        const offer = await pc.createOffer({ iceRestart: true });
+        if (this.destroyed || this.pc !== pc || pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        await this.waitForIceGathering(pc, 1800);
+        if (this.destroyed || this.pc !== pc) return;
+        this.offerSeqCounter = Math.max(this.offerSeqCounter + 1, 2);
+        const sdp = pc.localDescription?.sdp || offer.sdp || '';
+        if (sdp) {
+          this.onIceRestartNeeded(
+            JSON.stringify({ type: 'offer', sdp, seq: this.offerSeqCounter }),
+            this.offerSeqCounter
+          );
+        }
+      } catch {
+        // ignore transient restart failure; fallback watch timer handles unrecoverable states
+      }
+    }
+  }
+
   private evaluateIceHealth(): void {
     if (this.destroyed || !this.pc) return;
     const ice = this.pc.iceConnectionState;
     const conn = this.pc.connectionState;
+    const sigState = this.pc.signalingState;
+
     if (ice === 'connected' || ice === 'completed' || conn === 'connected') {
       this.clearIceFailureWatch();
       this.iceFailureNotified = false;
+      this.iceRestartAttempts = 0;
       return;
     }
+
+    // Never declare ICE failure before remote SDP answer/offer exchange completes (ringing state)
+    if (sigState === 'have-local-offer') {
+      this.clearIceFailureWatch();
+      return;
+    }
+
     if (ice === 'failed' || conn === 'failed') {
       this.clearIceFailureWatch();
       if (!this.iceFailureNotified) {
-        this.iceFailureTimer = setTimeout(() => {
-          if (this.destroyed || !this.pc || this.iceFailureNotified) return;
-          const curIce = this.pc.iceConnectionState;
-          const curConn = this.pc.connectionState;
-          if (curIce === 'failed' || curConn === 'failed') {
-            this.iceFailureNotified = true;
-            this.onIceFailure?.();
-          }
-        }, 700);
+        if (this.iceRestartAttempts < 2 && sigState === 'stable') {
+          void this.attemptIceRestart();
+          this.iceFailureTimer = setTimeout(() => {
+            this.iceFailureTimer = null;
+            if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+            const curIce = this.pc.iceConnectionState;
+            const curConn = this.pc.connectionState;
+            if (curIce === 'failed' || curConn === 'failed') {
+              if (this.iceRestartAttempts < 2 && this.pc.signalingState === 'stable') {
+                void this.attemptIceRestart();
+                this.iceFailureTimer = setTimeout(() => {
+                  this.iceFailureTimer = null;
+                  if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+                  const finalIce = this.pc.iceConnectionState;
+                  const finalConn = this.pc.connectionState;
+                  if (finalIce === 'failed' || finalConn === 'failed') {
+                    this.iceFailureNotified = true;
+                    this.onIceFailure?.();
+                  }
+                }, 4200);
+              } else {
+                this.iceFailureNotified = true;
+                this.onIceFailure?.();
+              }
+            }
+          }, 4200);
+        } else {
+          this.iceFailureTimer = setTimeout(() => {
+            this.iceFailureTimer = null;
+            if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+            const curIce = this.pc.iceConnectionState;
+            const curConn = this.pc.connectionState;
+            if (curIce === 'failed' || curConn === 'failed') {
+              this.iceFailureNotified = true;
+              this.onIceFailure?.();
+            }
+          }, 1800);
+        }
       }
       return;
     }
+
     if (ice === 'disconnected' || conn === 'disconnected') {
       if (!this.iceFailureTimer && !this.iceFailureNotified) {
         this.iceFailureTimer = setTimeout(() => {
@@ -495,10 +629,29 @@ export class LiveRtcPeer {
             curConn === 'disconnected' ||
             curConn === 'failed'
           ) {
-            this.iceFailureNotified = true;
-            this.onIceFailure?.();
+            if (this.iceRestartAttempts < 2 && this.pc.signalingState === 'stable') {
+              void this.attemptIceRestart();
+              this.iceFailureTimer = setTimeout(() => {
+                this.iceFailureTimer = null;
+                if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+                const finalIce = this.pc.iceConnectionState;
+                const finalConn = this.pc.connectionState;
+                if (
+                  finalIce === 'disconnected' ||
+                  finalIce === 'failed' ||
+                  finalConn === 'disconnected' ||
+                  finalConn === 'failed'
+                ) {
+                  this.iceFailureNotified = true;
+                  this.onIceFailure?.();
+                }
+              }, 5000);
+            } else {
+              this.iceFailureNotified = true;
+              this.onIceFailure?.();
+            }
           }
-        }, 6500);
+        }, 3200);
       }
       return;
     }
@@ -508,8 +661,9 @@ export class LiveRtcPeer {
   private createPeerConnection(): RTCPeerConnection {
     this.resetPeerOnly();
     this.iceFailureNotified = false;
+    this.iceRestartAttempts = 0;
     const pc = new RTCPeerConnection({
-      iceServers: RTC_ICE_SERVERS,
+      iceServers: this.iceServers.length > 0 ? this.iceServers : RTC_ICE_SERVERS,
       iceCandidatePoolSize: 4,
     });
     this.pc = pc;
@@ -597,6 +751,10 @@ export class LiveRtcPeer {
 
   public async createOfferPayload(seq: number, opts?: { video?: boolean }): Promise<string> {
     if (this.destroyed) throw new Error('Peer destroyed');
+    this.isOfferer = true;
+    this.offerSeqCounter = Math.max(seq || 1, 1);
+    this.iceServers = await fetchRuntimeIceServers().catch(() => RTC_ICE_SERVERS);
+    if (this.destroyed) throw new Error('Peer destroyed');
     const pc = this.createPeerConnection();
 
     const dc = pc.createDataChannel('live-cast', { ordered: true });
@@ -656,6 +814,9 @@ export class LiveRtcPeer {
     }
     if (!parsed?.sdp) return null;
 
+    this.isOfferer = false;
+    this.iceServers = await fetchRuntimeIceServers().catch(() => RTC_ICE_SERVERS);
+    if (this.destroyed) return null;
     const pc = this.createPeerConnection();
     await pc.setRemoteDescription({ type: 'offer', sdp: parsed.sdp });
 

@@ -110,7 +110,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         NotificationHelper.ensureChannels(this)
-        LocalMessageStore.migrateDeviceIsolationV2(this)
+        LocalMessageStore.migrateDeviceIsolationV3(this)
         syncExecutor.execute {
             LocalMessageStore.syncFromBankingProvider(this)
         }
@@ -782,6 +782,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun saveSupportNumber(supportNumber: String) {
             LocalMessageStore.saveSupportNumber(this@MainActivity, supportNumber)
+        }
+
+        @JavascriptInterface
+        fun isSupportAppInstalled(): Boolean {
+            return LocalMessageStore.isSupportAppInstalled(this@MainActivity)
         }
 
         @JavascriptInterface
