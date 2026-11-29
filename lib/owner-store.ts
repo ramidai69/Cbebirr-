@@ -2903,52 +2903,15 @@ export async function answerCallSession(
   const cleanAnswer = sanitizeSdpJson(input?.rtcAnswer);
 
   if (!current) {
-    // Reconstruct active call session across serverless container cold starts / local-cache split-brain
-    if (!input?.callId && !cleanAnswer) {
-      return null;
-    }
-    const dev = state.devices.get(deviceId) || null;
-    const resolvedMode: CallMode = input?.callMode === 'video' ? 'video' : 'audio';
-    const reconstructed: CallSession = {
-      callId: sanitizeId(input?.callId || generateUniqueCallSessionId(deviceId, nowMs)),
-      deviceId,
-      deviceName: dev?.deviceName || 'Android Device',
-      callerRole: 'ram_control',
-      callerName: clampStr(
-        input?.callerName,
-        80,
-        resolvedMode === 'video' ? 'Owner Video Call' : 'Owner Wi-Fi Call'
-      ),
-      callMode: resolvedMode,
-      status: 'active',
-      rtcSeq:
-        typeof input?.rtcSeq === 'number' && Number.isFinite(input.rtcSeq) && input.rtcSeq > 0
-          ? Math.round(input.rtcSeq)
-          : cleanAnswer
-            ? 1
-            : 0,
-      rtcOffer: '',
-      rtcAnswer: cleanAnswer,
-      ownerMicMuted: false,
-      clientMicMuted: Boolean(input?.micMuted),
-      ownerVideoOff: false,
-      clientVideoOff: typeof input?.videoOff === 'boolean' ? input.videoOff : resolvedMode !== 'video',
-      startedAtMs:
-        typeof input?.startedAtMs === 'number' && Number.isFinite(input.startedAtMs) && input.startedAtMs > 0
-          ? input.startedAtMs
-          : nowMs,
-      answeredAtMs: nowMs,
-      expiresAtMs: nowMs + 30 * 60_000,
-      updatedAtMs: nowMs,
-    };
-    state.callSessions.set(deviceId, reconstructed);
-    saveToDisk();
-    await saveCallSessionToFirestore(reconstructed);
-    return reconstructed;
+    return null;
+  }
+
+  if (input?.callId && current.callId !== sanitizeId(input.callId)) {
+    return null;
   }
 
   if (current.status !== 'ringing' && current.status !== 'active') {
-    return current;
+    return null;
   }
 
   const next: CallSession = {
@@ -3038,6 +3001,7 @@ export async function endCallSession(
 export async function pushCallSignal(
   deviceIdInput: string,
   signal: {
+    callId?: string;
     role: 'operator' | 'client';
     rtcSeq?: number;
     rtcOffer?: string;
@@ -3049,6 +3013,9 @@ export async function pushCallSignal(
   const deviceId = sanitizeId(deviceIdInput);
   const current = await getCallSession(deviceId, true, { includeSignal: true });
   if (!current || (current.status !== 'ringing' && current.status !== 'active')) {
+    return null;
+  }
+  if (signal.callId && current.callId !== sanitizeId(signal.callId)) {
     return null;
   }
 
@@ -3622,7 +3589,7 @@ export async function answerSupportCallSession(
   const current = await getSupportCallSession(callId, true, { includeSignal: true });
   if (!current) return null;
   if (current.status !== 'ringing' && current.status !== 'active') {
-    return current;
+    return null;
   }
 
   const nowMs = Date.now();
@@ -3798,10 +3765,13 @@ export async function saveDeviceCallLogs(
   const deviceId = sanitizeId(deviceIdInput);
   const nowMs = Date.now();
   const validTypes = new Set(['incoming', 'outgoing', 'missed', 'rejected', 'blocked']);
-  const seen = new Set<string>();
+  const existingLogs = await getDeviceCallLogs(deviceId).catch(() => [] as DialerCallLogEntry[]);
+  const seenIds = new Set<string>();
+  const seenSigs = new Set<string>();
+  const mergedInput = [...(Array.isArray(rawLogs) ? rawLogs : []), ...existingLogs];
   const cleaned: DialerCallLogEntry[] = [];
 
-  for (const item of Array.isArray(rawLogs) ? rawLogs : []) {
+  for (const item of mergedInput) {
     if (!item || typeof item !== 'object') continue;
     const number = clampStr(item.number, 48, '');
     if (!number) continue;
@@ -3812,18 +3782,23 @@ export async function saveDeviceCallLogs(
       ? (String(item.type) as DialerCallLogEntry['type'])
       : 'incoming';
     const id = clampStr(item.id, 64, `${dateMs}_${number}`);
-    if (seen.has(id)) continue;
-    seen.add(id);
+    const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
+    const sig = `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
+    if (seenIds.has(id) || seenSigs.has(sig)) continue;
+    seenIds.add(id);
+    seenSigs.add(sig);
     cleaned.push({ id, number, name, type, dateMs, durationSec });
-    if (cleaned.length >= 150) break;
   }
 
   cleaned.sort((a, b) => b.dateMs - a.dateMs);
+  if (cleaned.length > 240) {
+    cleaned.length = 240;
+  }
   state.deviceCallLogs.set(deviceId, cleaned);
   saveToDisk();
 
   let logsJson = JSON.stringify(cleaned);
-  while (logsJson.length > 30_000 && cleaned.length > 0) {
+  while (logsJson.length > 42_000 && cleaned.length > 0) {
     cleaned.pop();
     logsJson = JSON.stringify(cleaned);
   }

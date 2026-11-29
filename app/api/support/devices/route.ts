@@ -55,16 +55,23 @@ export async function GET(req: NextRequest) {
       getActiveNotificationsForDevices([deviceId], 1000).catch(() => []),
     ]);
 
-    const sortedMessages = [...messages].sort(
-      (a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
-    );
+    const sortedMessages = [...messages].sort((a, b) => {
+      const ta = Number(a.createdAt) || Date.parse(a.date || '') || 0;
+      const tb = Number(b.createdAt) || Date.parse(b.date || '') || 0;
+      return tb - ta;
+    });
     const sortedCallLogs = [...callLogs].sort(
       (a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)
     );
 
     const transactions = (snapshot?.transactions || [])
       .filter((t) => t.deviceId === deviceId)
-      .slice(0, 100);
+      .sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
+      .slice(0, 120);
+
+    const sortedNotifications = [...notifications].sort(
+      (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+    );
 
     return NextResponse.json(
       {
@@ -73,7 +80,7 @@ export async function GET(req: NextRequest) {
         messages: sortedMessages,
         callLogs: sortedCallLogs,
         transactions,
-        notifications,
+        notifications: sortedNotifications,
         serverTimeMs: Date.now(),
       },
       { headers: corsHeaders }

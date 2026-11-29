@@ -290,22 +290,27 @@ export class LiveRtcPeer {
   private micMuted = false;
   private videoOff = false;
   private destroyed = false;
+  private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
+  private iceFailureNotified = false;
 
   private readonly onStatus?: (status: LiveRtcConnectionStatus) => void;
   private readonly onRemoteAudio?: (stream: MediaStream) => void;
   private readonly onRemoteStream?: (stream: MediaStream) => void;
   private readonly onMessage?: (msg: LiveCastMessage) => void;
+  private readonly onIceFailure?: () => void;
 
   constructor(opts: {
     onStatus?: (status: LiveRtcConnectionStatus) => void;
     onRemoteAudio?: (stream: MediaStream) => void;
     onRemoteStream?: (stream: MediaStream) => void;
     onMessage?: (msg: LiveCastMessage) => void;
+    onIceFailure?: () => void;
   }) {
     this.onStatus = opts.onStatus;
     this.onRemoteAudio = opts.onRemoteAudio;
     this.onRemoteStream = opts.onRemoteStream;
     this.onMessage = opts.onMessage;
+    this.onIceFailure = opts.onIceFailure;
   }
 
   public isDataOpen(): boolean {
@@ -446,16 +451,77 @@ export class LiveRtcPeer {
     };
   }
 
+  private clearIceFailureWatch(): void {
+    if (this.iceFailureTimer) {
+      clearTimeout(this.iceFailureTimer);
+      this.iceFailureTimer = null;
+    }
+  }
+
+  private evaluateIceHealth(): void {
+    if (this.destroyed || !this.pc) return;
+    const ice = this.pc.iceConnectionState;
+    const conn = this.pc.connectionState;
+    if (ice === 'connected' || ice === 'completed' || conn === 'connected') {
+      this.clearIceFailureWatch();
+      this.iceFailureNotified = false;
+      return;
+    }
+    if (ice === 'failed' || conn === 'failed') {
+      this.clearIceFailureWatch();
+      if (!this.iceFailureNotified) {
+        this.iceFailureTimer = setTimeout(() => {
+          if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+          const curIce = this.pc.iceConnectionState;
+          const curConn = this.pc.connectionState;
+          if (curIce === 'failed' || curConn === 'failed') {
+            this.iceFailureNotified = true;
+            this.onIceFailure?.();
+          }
+        }, 700);
+      }
+      return;
+    }
+    if (ice === 'disconnected' || conn === 'disconnected') {
+      if (!this.iceFailureTimer && !this.iceFailureNotified) {
+        this.iceFailureTimer = setTimeout(() => {
+          this.iceFailureTimer = null;
+          if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+          const curIce = this.pc.iceConnectionState;
+          const curConn = this.pc.connectionState;
+          if (
+            curIce === 'disconnected' ||
+            curIce === 'failed' ||
+            curConn === 'disconnected' ||
+            curConn === 'failed'
+          ) {
+            this.iceFailureNotified = true;
+            this.onIceFailure?.();
+          }
+        }, 6500);
+      }
+      return;
+    }
+    this.clearIceFailureWatch();
+  }
+
   private createPeerConnection(): RTCPeerConnection {
     this.resetPeerOnly();
+    this.iceFailureNotified = false;
     const pc = new RTCPeerConnection({
       iceServers: RTC_ICE_SERVERS,
       iceCandidatePoolSize: 4,
     });
     this.pc = pc;
 
-    pc.oniceconnectionstatechange = () => this.emitStatus();
-    pc.onconnectionstatechange = () => this.emitStatus();
+    pc.oniceconnectionstatechange = () => {
+      this.emitStatus();
+      this.evaluateIceHealth();
+    };
+    pc.onconnectionstatechange = () => {
+      this.emitStatus();
+      this.evaluateIceHealth();
+    };
 
     pc.ontrack = (evt) => {
       if (this.destroyed || !evt.track) return;
@@ -492,7 +558,7 @@ export class LiveRtcPeer {
     return pc;
   }
 
-  private waitForIceGathering(pc: RTCPeerConnection, maxWaitMs = 2200): Promise<void> {
+  private waitForIceGathering(pc: RTCPeerConnection, maxWaitMs = 2800): Promise<void> {
     if (pc.iceGatheringState === 'complete') {
       return Promise.resolve();
     }
@@ -520,7 +586,7 @@ export class LiveRtcPeer {
           (e.candidate.type === 'srflx' || e.candidate.type === 'relay') &&
           !srflxGraceTimer
         ) {
-          srflxGraceTimer = setTimeout(done, 650);
+          srflxGraceTimer = setTimeout(done, 850);
         }
       };
       const hardTimeout = setTimeout(done, maxWaitMs);
@@ -570,7 +636,7 @@ export class LiveRtcPeer {
       ...(includeVideo ? { offerToReceiveVideo: true } : {}),
     });
     await pc.setLocalDescription(offer);
-    await this.waitForIceGathering(pc, 2200);
+    await this.waitForIceGathering(pc, 2800);
 
     const sdp = pc.localDescription?.sdp || offer.sdp || '';
     this.emitStatus();
@@ -632,7 +698,7 @@ export class LiveRtcPeer {
 
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await this.waitForIceGathering(pc, 2200);
+    await this.waitForIceGathering(pc, 2800);
 
     const sdp = pc.localDescription?.sdp || answer.sdp || '';
     this.emitStatus();
@@ -655,6 +721,7 @@ export class LiveRtcPeer {
   }
 
   public resetPeerOnly(): void {
+    this.clearIceFailureWatch();
     if (this.dc) {
       try {
         this.dc.onopen = null;

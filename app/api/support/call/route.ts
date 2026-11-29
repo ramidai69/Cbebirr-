@@ -149,6 +149,12 @@ export async function POST(req: NextRequest) {
         supportMicMuted:
           typeof body.supportMicMuted === 'boolean' ? body.supportMicMuted : undefined,
       });
+      if (!supportCall) {
+        return NextResponse.json(
+          { success: false, error: 'Support call expired or already ended' },
+          { status: 409, headers: cors }
+        );
+      }
       return NextResponse.json(
         { success: true, supportCall, serverTimeMs: Date.now() },
         { headers: cors }

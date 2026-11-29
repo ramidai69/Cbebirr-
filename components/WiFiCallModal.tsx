@@ -19,7 +19,7 @@ import {
 import { CallMode, CallSession, DeviceClient } from '@/lib/owner-types';
 import {
   endWifiCall,
-  fetchCallSession,
+  fetchCallSessionDetailed,
   pushCallSignal,
   setNativeAudioMode,
   startWifiCall,
@@ -94,6 +94,7 @@ export default function WiFiCallModal({
   const callModeRef = useRef<CallMode>(initialCallMode);
   const sessionStatusRef = useRef<string>('');
   const callRtcSeqRef = useRef<number>(0);
+  const callSessionRef = useRef<CallSession | null>(null);
   const mountAtMsRef = useRef<number>(0);
   const autoRecoverTriedRef = useRef<boolean>(false);
   const lastAutoRecoverAtRef = useRef<number>(0);
@@ -149,9 +150,10 @@ export default function WiFiCallModal({
   }, [callMode, videoReady, videoOff, rtcStatus.hasRemoteVideo, remoteVideoOff]);
 
   useEffect(() => {
+    callSessionRef.current = callSession;
     sessionStatusRef.current = callSession?.status || '';
     callRtcSeqRef.current = Math.max(callRtcSeqRef.current, callSession?.rtcSeq || 0);
-  }, [callSession?.status, callSession?.rtcSeq]);
+  }, [callSession]);
 
   const teardownRtc = useCallback((stopMedia = true) => {
     stopOutgoingRingback();
@@ -208,6 +210,16 @@ export default function WiFiCallModal({
         remoteStreamRef.current = stream;
         playStreamInVideoElement(remoteVideoRef.current, stream);
       },
+      onIceFailure: () => {
+        if (sessionStatusRef.current !== 'ringing' && sessionStatusRef.current !== 'active') return;
+        sessionStatusRef.current = 'ended';
+        teardownRtc(false);
+        setErrorMsg('Network busy');
+        setCallSession((prev) =>
+          prev ? { ...prev, status: 'ended', updatedAtMs: Date.now() } : prev
+        );
+        void endWifiCall(device.deviceId, true).catch(() => {});
+      },
       onMessage: (msg) => {
         if (msg.type === 'mic_state') {
           setRemoteMicMuted(Boolean(msg.muted));
@@ -223,7 +235,7 @@ export default function WiFiCallModal({
     }
     rtcPeerRef.current = peer;
     return peer;
-  }, []);
+  }, [device.deviceId, teardownRtc]);
 
   const handleMissedAfterMaxRings = useCallback(async () => {
     if (sessionStatusRef.current !== 'ringing') return;
@@ -247,6 +259,13 @@ export default function WiFiCallModal({
       videoOffRef.current = !wantVideo;
       setRemoteVideoOff(!wantVideo);
       setRingCount(1);
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        teardownRtc(false);
+        setStarting(false);
+        setErrorMsg('Network busy');
+        return;
+      }
 
       setStarting(true);
       setErrorMsg('');
@@ -366,6 +385,7 @@ export default function WiFiCallModal({
         appliedAnswerSeqRef.current = 0;
         const offerJson = await peer.createOfferPayload(nextSeq, { video: wantVideo });
         await pushCallSignal(device.deviceId, true, {
+          callId: callSessionRef.current?.callId,
           rtcSeq: nextSeq,
           rtcOffer: offerJson,
           micMuted: micMutedRef.current,
@@ -423,13 +443,39 @@ export default function WiFiCallModal({
 
     let cancelled = false;
     let tid: ReturnType<typeof setTimeout> | null = null;
+    let pollNetFails = 0;
 
     const poll = async () => {
       if (cancelled || pollInFlightRef.current) return;
       pollInFlightRef.current = true;
       try {
-        const latest = await fetchCallSession(device.deviceId, true);
-        if (cancelled || !latest) return;
+        const res = await fetchCallSessionDetailed(device.deviceId, true);
+        if (cancelled) return;
+        if (res.networkBusy) {
+          pollNetFails += 1;
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+          if (offlineNow || pollNetFails >= 3) {
+            sessionStatusRef.current = 'ended';
+            teardownRtc(false);
+            setErrorMsg('Network busy');
+            setCallSession((prev) =>
+              prev ? { ...prev, status: 'ended', updatedAtMs: Date.now() } : prev
+            );
+          }
+          return;
+        }
+        pollNetFails = 0;
+        const latest = res.callSession;
+        if (!latest) return;
+
+        if (callSessionRef.current?.callId && latest.callId !== callSessionRef.current.callId) {
+          sessionStatusRef.current = 'ended';
+          teardownRtc(false);
+          setCallSession((prev) =>
+            prev ? { ...prev, status: 'ended', updatedAtMs: Date.now() } : prev
+          );
+          return;
+        }
 
         // If target wrote rtcAnswer while status still lagged at ringing, promote smoothly
         const normalizedLatest =
@@ -533,7 +579,10 @@ export default function WiFiCallModal({
     setMicMuted(nextMuted);
     rtcPeerRef.current?.setMicMuted(nextMuted);
     rtcPeerRef.current?.sendMessage({ type: 'mic_state', muted: nextMuted });
-    void pushCallSignal(device.deviceId, true, { micMuted: nextMuted });
+    void pushCallSignal(device.deviceId, true, {
+      callId: callSessionRef.current?.callId,
+      micMuted: nextMuted,
+    });
   };
 
   const handleToggleSpeaker = () => {
@@ -583,7 +632,10 @@ export default function WiFiCallModal({
             await peer.replaceVideoTrack(newTrack);
             peer.setVideoOff(false);
             peer.sendMessage({ type: 'video_state', off: false });
-            void pushCallSignal(device.deviceId, true, { videoOff: false });
+            void pushCallSignal(device.deviceId, true, {
+              callId: callSessionRef.current?.callId,
+              videoOff: false,
+            });
             if (!rtcStatus.videoConnected) {
               void renegotiateCallMedia(true);
             }
@@ -603,7 +655,10 @@ export default function WiFiCallModal({
 
     rtcPeerRef.current?.setVideoOff(nextVideoOff);
     rtcPeerRef.current?.sendMessage({ type: 'video_state', off: nextVideoOff });
-    void pushCallSignal(device.deviceId, true, { videoOff: nextVideoOff });
+    void pushCallSignal(device.deviceId, true, {
+      callId: callSessionRef.current?.callId,
+      videoOff: nextVideoOff,
+    });
   };
 
   const handleFlipCamera = async () => {

@@ -191,7 +191,14 @@ class SmsStore {
 
   private persist() {
     try {
-      const data = JSON.stringify(this.messages.slice(-500), null, 2);
+      const sortedForDisk = [...this.messages]
+        .sort(
+          (a, b) =>
+            (Number(a.createdAt) || new Date(a.date).getTime() || 0) -
+            (Number(b.createdAt) || new Date(b.date).getTime() || 0)
+        )
+        .slice(-2000);
+      const data = JSON.stringify(sortedForDisk, null, 2);
       try {
         fs.writeFileSync(SMS_STORE_FILE, data, 'utf-8');
       } catch {}
@@ -260,7 +267,11 @@ class SmsStore {
     const now = Date.now();
     if (!force && now - this.lastFirestoreSyncMs < FIRESTORE_SYNC_TTL_MS) return;
 
-    const docs = await fsListCollection<Record<string, unknown>>(SMS_COLLECTION, 400);
+    const docs = await fsListCollection<Record<string, unknown>>(
+      SMS_COLLECTION,
+      500,
+      'createdAtMs desc'
+    );
     if (!docs) return;
 
     this.lastFirestoreSyncMs = now;

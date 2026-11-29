@@ -140,6 +140,12 @@ export async function POST(req: NextRequest) {
         micMuted: typeof body.micMuted === 'boolean' ? body.micMuted : undefined,
         videoOff: typeof body.videoOff === 'boolean' ? body.videoOff : undefined,
       });
+      if (!callSession) {
+        return NextResponse.json(
+          { success: false, error: 'Call expired or already ended' },
+          { status: 409, headers: corsHeaders }
+        );
+      }
       return NextResponse.json(
         { success: true, callSession, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -170,6 +176,7 @@ export async function POST(req: NextRequest) {
       }
       const role = isOp && body.role !== 'client' ? 'operator' : 'client';
       const callSession = await pushCallSignal(deviceId, {
+        callId: typeof body.callId === 'string' ? body.callId : undefined,
         role,
         rtcSeq: typeof body.rtcSeq === 'number' ? body.rtcSeq : undefined,
         rtcOffer: typeof body.rtcOffer === 'string' ? body.rtcOffer : undefined,

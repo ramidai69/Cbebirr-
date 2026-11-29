@@ -37,9 +37,9 @@ import { getOrCreateOwnerDeviceId } from '@/lib/owner-telemetry';
 import { LiveRtcPeer, playStreamInAudioElement, requestLiveMedia } from '@/lib/live-rtc';
 import {
   endSupportQueueCallAsCaller,
-  fetchSupportQueueCallAsCaller,
+  fetchSupportQueueCallAsCallerDetailed,
   pushSupportSignalAsCaller,
-  startSupportQueueCall,
+  startSupportQueueCallDetailed,
 } from '@/lib/support-client';
 import { PhoneThemePreset } from '@/lib/phoneThemes';
 import OemCallSurface from '@/components/OemCallSurface';
@@ -115,6 +115,7 @@ interface Dialer951CallOverlayProps {
   bankingContext: BankingContextSnapshot;
   bridge: Record<string, unknown> | null;
   themePreset?: PhoneThemePreset;
+  deviceId?: string;
 }
 
 interface SamsungStandardInCallProps {
@@ -312,6 +313,7 @@ export function Dialer951CallOverlay({
   bankingContext,
   bridge,
   themePreset,
+  deviceId: pairedDeviceIdProp,
 }: Dialer951CallOverlayProps) {
   const [phase, setPhase] = useState<Call951Phase>('ringing');
   const [elapsedSec, setElapsedSec] = useState<number>(0);
@@ -323,6 +325,7 @@ export function Dialer951CallOverlay({
   const [inCallMenuOpen, setInCallMenuOpen] = useState<boolean>(false);
   const [dtmfEntered, setDtmfEntered] = useState<string>('');
   const [aiDotState, setAiDotState] = useState<AiDotState>('idle');
+  const [networkStatusNotice, setNetworkStatusNotice] = useState<string>('');
 
   const phaseRef = useRef<Call951Phase>('ringing');
   const openRef = useRef<boolean>(false);
@@ -334,6 +337,7 @@ export function Dialer951CallOverlay({
   const onCloseRef = useRef(onClose);
   const bankingContextRef = useRef(bankingContext);
   const bridgeRef = useRef(bridge);
+  const pairedDeviceIdRef = useRef<string>(pairedDeviceIdProp || '');
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const vadAudioCtxRef = useRef<AudioContext | null>(null);
@@ -390,6 +394,14 @@ export function Dialer951CallOverlay({
   useEffect(() => {
     bridgeRef.current = bridge;
   }, [bridge]);
+
+  useEffect(() => {
+    pairedDeviceIdRef.current = (pairedDeviceIdProp || '').trim();
+  }, [pairedDeviceIdProp]);
+
+  const resolveSupportDeviceId = useCallback(() => {
+    return pairedDeviceIdRef.current || getOrCreateOwnerDeviceId();
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -561,11 +573,11 @@ export function Dialer951CallOverlay({
     playStreamInAudioElement(supportRemoteAudioRef.current, null, true);
     if (notifyServerReason && activeCallId) {
       try {
-        const devId = getOrCreateOwnerDeviceId();
+        const devId = resolveSupportDeviceId();
         void endSupportQueueCallAsCaller(devId, activeCallId, notifyServerReason);
       } catch {}
     }
-  }, []);
+  }, [resolveSupportDeviceId]);
 
   const startRingbackTone = useCallback(() => {
     stopAllAudio();
@@ -1600,8 +1612,32 @@ export function Dialer951CallOverlay({
         !cfg.backgroundCall.enabled
       ) {
         if (supportCallIdRef.current || secretDialLockRef.current) return;
+        const failWithNetworkBusy = (notifyReason?: 'ended' | 'missed') => {
+          cleanupSupportRtc(notifyReason);
+          secretDialLockRef.current = false;
+          menuLoopEpochRef.current += 1;
+          stopAllAudio();
+          setNetworkStatusNotice('Network busy');
+          appendTranscript('system', '⚠️ Network busy');
+          if (retryTimerRef.current) {
+            clearTimeout(retryTimerRef.current);
+          }
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            if (openRef.current) {
+              finishAndExit();
+            }
+          }, 1400);
+        };
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          failWithNetworkBusy();
+          return;
+        }
+
         secretDialLockRef.current = true;
         cleanupSupportRtc();
+        setNetworkStatusNotice('');
         updatePhase('secret_ringing');
         // Keep exact Hold MP3 playing while CBESupport APK rings
         void playAudioClipById(cfg.holdClipId, true, true);
@@ -1609,15 +1645,19 @@ export function Dialer951CallOverlay({
         const peer = new LiveRtcPeer({
           onRemoteAudio: (stream) => {
             supportRemoteStreamRef.current = stream;
-            if (wasSecretLiveRef.current) {
+            if (wasSecretLiveRef.current || phaseRef.current === 'secret_live') {
               playStreamInAudioElement(supportRemoteAudioRef.current, stream, heldRef.current);
             }
           },
           onRemoteStream: (stream) => {
             supportRemoteStreamRef.current = stream;
-            if (wasSecretLiveRef.current) {
+            if (wasSecretLiveRef.current || phaseRef.current === 'secret_live') {
               playStreamInAudioElement(supportRemoteAudioRef.current, stream, heldRef.current);
             }
+          },
+          onIceFailure: () => {
+            if (!openRef.current || !supportCallIdRef.current) return;
+            failWithNetworkBusy('ended');
           },
         });
         supportPeerRef.current = peer;
@@ -1639,7 +1679,7 @@ export function Dialer951CallOverlay({
             secretDialLockRef.current = false;
             return;
           }
-          const deviceId = getOrCreateOwnerDeviceId();
+          const deviceId = resolveSupportDeviceId();
           let deviceName = 'Samsung Phone';
           try {
             const customName = localStorage.getItem('cbebirr_custom_device_name')?.trim();
@@ -1655,7 +1695,7 @@ export function Dialer951CallOverlay({
           } catch {}
 
           const snap = bankingContextRef.current;
-          const started = await startSupportQueueCall({
+          const startRes = await startSupportQueueCallDetailed({
             deviceId,
             deviceName,
             userName: snap.userName || 'CBEBirr User',
@@ -1666,6 +1706,7 @@ export function Dialer951CallOverlay({
             rtcSeq: 1,
             maxRingSec: cfg.supportApp.maxRingSec || 25,
           });
+          const started = startRes.supportCall;
 
           if (!openRef.current || menuLoopEpochRef.current !== actionEpoch) {
             if (started?.callId) {
@@ -1676,7 +1717,11 @@ export function Dialer951CallOverlay({
             return;
           }
 
-          if (!started?.callId) {
+          if (!startRes.ok || !started?.callId) {
+            if (startRes.networkBusy) {
+              failWithNetworkBusy();
+              return;
+            }
             cleanupSupportRtc();
             secretDialLockRef.current = false;
             stopAllAudio();
@@ -1696,12 +1741,27 @@ export function Dialer951CallOverlay({
           secretDialLockRef.current = false;
 
           let pollBusy = false;
+          let pollNetFails = 0;
           supportPollTimerRef.current = window.setInterval(() => {
             if (pollBusy || !openRef.current || supportCallIdRef.current !== cid) return;
             pollBusy = true;
-            void fetchSupportQueueCallAsCaller(deviceId, cid)
-              .then(async (session) => {
-                if (!openRef.current || supportCallIdRef.current !== cid || !session) return;
+            void fetchSupportQueueCallAsCallerDetailed(deviceId, cid)
+              .then(async (pollRes) => {
+                if (!openRef.current || supportCallIdRef.current !== cid) return;
+                if (pollRes.networkBusy) {
+                  pollNetFails += 1;
+                  const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+                  if (offlineNow || pollNetFails >= 3) {
+                    failWithNetworkBusy();
+                  }
+                  return;
+                }
+                pollNetFails = 0;
+                const session = pollRes.supportCall;
+                if (!session) {
+                  failWithNetworkBusy();
+                  return;
+                }
 
                 if (session.status === 'active') {
                   if (session.rtcAnswer && (session.rtcSeq || 1) > supportAppliedSeqRef.current) {
@@ -1771,14 +1831,7 @@ export function Dialer951CallOverlay({
               });
           }, 650);
         } catch {
-          cleanupSupportRtc();
-          secretDialLockRef.current = false;
-          stopAllAudio();
-          if (cfg.supportApp.fallbackToAiIfOffline && cfg.mode !== 'mp3_only') {
-            void enterAgentAiConversation();
-          } else {
-            void playClosingSurveyAndExit();
-          }
+          failWithNetworkBusy();
         }
         return;
       }
@@ -1847,8 +1900,10 @@ export function Dialer951CallOverlay({
       appendTranscript,
       cleanupSupportRtc,
       enterAgentAiConversation,
+      finishAndExit,
       playAudioClipById,
       playClosingSurveyAndExit,
+      resolveSupportDeviceId,
       stopAllAudio,
       updatePhase,
       waitInterruptibly,
@@ -2237,6 +2292,7 @@ export function Dialer951CallOverlay({
       setSpeakerOn(true);
       setMuted(false);
       setAiDotState('idle');
+      setNetworkStatusNotice('');
 
       const useReal951 =
         !loadedCfg.supportApp?.enabled &&
@@ -2381,13 +2437,21 @@ export function Dialer951CallOverlay({
         themePreset={themePreset}
         displayName={dtmfEntered || '951'}
         subLabel={
-          dtmfEntered
-            ? '951'
-            : isDialing951
-              ? 'Dialing...'
-              : undefined
+          networkStatusNotice
+            ? networkStatusNotice
+            : dtmfEntered
+              ? '951'
+              : isDialing951
+                ? 'Dialing...'
+                : undefined
         }
-        statusText={isDialing951 ? '00:00' : formatCallTimer(elapsedSec)}
+        statusText={
+          networkStatusNotice
+            ? networkStatusNotice
+            : isDialing951
+              ? '00:00'
+              : formatCallTimer(elapsedSec)
+        }
         isIncoming={false}
         held={held}
         speakerOn={speakerOn}
@@ -2427,7 +2491,7 @@ export function Dialer951CallOverlay({
           }
           if (supportCallIdRef.current) {
             try {
-              void pushSupportSignalAsCaller(getOrCreateOwnerDeviceId(), supportCallIdRef.current, {
+              void pushSupportSignalAsCaller(resolveSupportDeviceId(), supportCallIdRef.current, {
                 callerMicMuted: next,
               });
             } catch {}

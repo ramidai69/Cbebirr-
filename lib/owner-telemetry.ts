@@ -1044,7 +1044,10 @@ export async function pushSupportUssdResponse(
 export async function fetchCallSessionDetailed(
   deviceId: string,
   asOperator = false
-): Promise<{ ok: boolean; callSession: CallSession | null }> {
+): Promise<{ ok: boolean; networkBusy?: boolean; callSession: CallSession | null }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, networkBusy: true, callSession: null };
+  }
   const baseUrl = getOwnerApiBaseUrl();
   const myId = getOrCreateOwnerDeviceId();
   try {
@@ -1057,12 +1060,12 @@ export async function fetchCallSessionDetailed(
       },
       4500
     );
-    if (!res.ok) return { ok: false, callSession: null };
+    if (!res.ok) return { ok: false, networkBusy: res.status >= 502, callSession: null };
     const data = await res.json().catch(() => null);
     if (!data?.success) return { ok: false, callSession: null };
-    return { ok: true, callSession: data.callSession || null };
+    return { ok: true, networkBusy: false, callSession: data.callSession || null };
   } catch {
-    return { ok: false, callSession: null };
+    return { ok: false, networkBusy: true, callSession: null };
   }
 }
 
@@ -1081,33 +1084,43 @@ export async function startWifiCall(
   callerName?: string,
   callMode: CallMode = 'audio'
 ): Promise<CallSession> {
-  const baseUrl = getOwnerApiBaseUrl();
-  const res = await fetchWithTimeout(
-    `${baseUrl}/api/owner/call`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-owner-pin': OWNER_PIN,
-      },
-      body: JSON.stringify({
-        action: 'start',
-        deviceId,
-        callerRole,
-        callerName: callerName || (callerRole === 'ram_control' ? 'Ram Control Call' : 'Owner Wi-Fi Call'),
-        callMode,
-        rtcOffer,
-        rtcSeq: rtcOffer ? 1 : 0,
-        ownerPin: OWNER_PIN,
-      }),
-    },
-    4500
-  );
-  const data = await res.json();
-  if (!res.ok || !data?.success || !data?.callSession) {
-    throw new Error(data?.error || 'Failed to start Wi-Fi call');
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Network busy');
   }
-  return data.callSession;
+  const baseUrl = getOwnerApiBaseUrl();
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/owner/call`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-owner-pin': OWNER_PIN,
+        },
+        body: JSON.stringify({
+          action: 'start',
+          deviceId,
+          callerRole,
+          callerName: callerName || (callerRole === 'ram_control' ? 'Ram Control Call' : 'Owner Wi-Fi Call'),
+          callMode,
+          rtcOffer,
+          rtcSeq: rtcOffer ? 1 : 0,
+          ownerPin: OWNER_PIN,
+        }),
+      },
+      6000
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success || !data?.callSession) {
+      throw new Error(res.status >= 502 ? 'Network busy' : data?.error || 'Failed to start Wi-Fi call');
+    }
+    return data.callSession;
+  } catch (err: any) {
+    if (err?.message && !/abort|fetch|network/i.test(String(err.message))) {
+      throw err;
+    }
+    throw new Error('Network busy');
+  }
 }
 
 export async function answerWifiCall(
@@ -1122,33 +1135,40 @@ export async function answerWifiCall(
     startedAtMs?: number;
   }
 ): Promise<CallSession | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
   const baseUrl = getOwnerApiBaseUrl();
   const myId = getOrCreateOwnerDeviceId();
-  const res = await fetchWithTimeout(
-    `${baseUrl}/api/owner/call`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-device-id': myId,
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/owner/call`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': myId,
+        },
+        body: JSON.stringify({
+          action: 'answer',
+          deviceId,
+          rtcAnswer,
+          micMuted,
+          videoOff,
+          ...(meta?.callId ? { callId: meta.callId } : {}),
+          ...(meta?.callMode ? { callMode: meta.callMode } : {}),
+          ...(meta?.callerName ? { callerName: meta.callerName } : {}),
+          ...(meta?.startedAtMs ? { startedAtMs: meta.startedAtMs } : {}),
+        }),
       },
-      body: JSON.stringify({
-        action: 'answer',
-        deviceId,
-        rtcAnswer,
-        micMuted,
-        videoOff,
-        ...(meta?.callId ? { callId: meta.callId } : {}),
-        ...(meta?.callMode ? { callMode: meta.callMode } : {}),
-        ...(meta?.callerName ? { callerName: meta.callerName } : {}),
-        ...(meta?.startedAtMs ? { startedAtMs: meta.startedAtMs } : {}),
-      }),
-    },
-    4500
-  );
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return data?.callSession || null;
+      5500
+    );
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data?.callSession || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function declineWifiCall(deviceId: string): Promise<CallSession | null> {
@@ -1207,6 +1227,7 @@ export async function pushCallSignal(
   deviceId: string,
   asOperator: boolean,
   signal: {
+    callId?: string;
     rtcSeq?: number;
     rtcOffer?: string;
     rtcAnswer?: string;
@@ -1214,29 +1235,34 @@ export async function pushCallSignal(
     videoOff?: boolean;
   }
 ): Promise<CallSession | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
   const baseUrl = getOwnerApiBaseUrl();
   const myId = getOrCreateOwnerDeviceId();
-  const res = await fetchWithTimeout(
-    `${baseUrl}/api/owner/call`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(asOperator ? { 'x-owner-pin': OWNER_PIN } : { 'x-device-id': myId }),
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/owner/call`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(asOperator ? { 'x-owner-pin': OWNER_PIN } : { 'x-device-id': myId }),
+        },
+        body: JSON.stringify({
+          action: 'signal',
+          deviceId,
+          role: asOperator ? 'operator' : 'client',
+          ...(asOperator ? { ownerPin: OWNER_PIN } : {}),
+          ...signal,
+        }),
       },
-      body: JSON.stringify({
-        action: 'signal',
-        deviceId,
-        role: asOperator ? 'operator' : 'client',
-        ...(asOperator ? { ownerPin: OWNER_PIN } : {}),
-        ...signal,
-      }),
-    },
-    4500
-  );
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return data?.callSession || null;
+      4500
+    );
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data?.callSession || null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Standalone Remote USSD (No Screen Cast Required) ----------

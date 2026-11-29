@@ -2038,6 +2038,14 @@ export default function CBEBirrFullscreenApp() {
         clientCallRemoteStreamRef.current = stream;
         playStreamInVideoElement(clientCallRemoteVideoRef.current, stream);
       },
+      onIceFailure: () => {
+        if (!clientCallSessionRef.current) return;
+        answeredCallGuardRef.current = null;
+        teardownClientCallRtc(true);
+        setClientCallSession(null);
+        const myId = getOrCreateOwnerDeviceId();
+        void endWifiCall(myId, false).catch(() => {});
+      },
       onMessage: (msg) => {
         if (msg.type === 'mic_state') {
           setClientCallSession((prev) =>
@@ -2059,7 +2067,7 @@ export default function CBEBirrFullscreenApp() {
     }
     clientCallPeerRef.current = peer;
     return peer;
-  }, []);
+  }, [teardownClientCallRtc]);
 
   const handleIncomingCallOfferIfNeeded = useCallback(
     async (sess: CallSession) => {
@@ -2111,6 +2119,7 @@ export default function CBEBirrFullscreenApp() {
         if (answerJson) {
           const myId = getOrCreateOwnerDeviceId();
           await pushCallSignal(myId, false, {
+            callId: sess.callId,
             rtcSeq: sess.rtcSeq,
             rtcAnswer: answerJson,
             micMuted: clientCallMicMutedRef.current,
@@ -2130,6 +2139,13 @@ export default function CBEBirrFullscreenApp() {
       stopIncomingRingtone();
       stopNativeCallRinger();
       void closeWebIncomingCallNotifications();
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        answeredCallGuardRef.current = null;
+        teardownClientCallRtc(true);
+        setClientCallSession(null);
+        return;
+      }
 
       setClientCallBusy(true);
       setClientCallMicMuted(false);
@@ -2155,6 +2171,7 @@ export default function CBEBirrFullscreenApp() {
         }
         if (!sess || (sess.status !== 'ringing' && sess.status !== 'active')) {
           answeredCallGuardRef.current = null;
+          teardownClientCallRtc(true);
           setClientCallSession(null);
           return;
         }
@@ -2243,15 +2260,27 @@ export default function CBEBirrFullscreenApp() {
             const targetSeq = Math.max(sess.rtcSeq || 1, 1);
             clientCallHandledOfferSeqRef.current = targetSeq;
             const pushed = await pushCallSignal(myId, false, {
+              callId: sess.callId,
               rtcSeq: targetSeq,
               rtcAnswer: createdAnswer,
               micMuted: false,
               videoOff: !isVideo,
             }).catch(() => null);
             if (!pushed || !answeredImmediately) {
-              await answerWifiCall(myId, createdAnswer, false, !isVideo, answerMeta).catch(() => {});
+              const retried = await answerWifiCall(myId, createdAnswer, false, !isVideo, answerMeta).catch(() => null);
+              if (!answeredImmediately && !retried) {
+                answeredCallGuardRef.current = null;
+                teardownClientCallRtc(true);
+                setClientCallSession(null);
+                return;
+              }
             }
           }
+        } else if (!answeredImmediately) {
+          answeredCallGuardRef.current = null;
+          teardownClientCallRtc(true);
+          setClientCallSession(null);
+          return;
         }
       } finally {
         setClientCallBusy(false);
@@ -2313,7 +2342,10 @@ export default function CBEBirrFullscreenApp() {
         );
         clientCallPeerRef.current?.sendMessage({ type: 'mic_state', muted: false });
         clientCallPeerRef.current?.sendMessage({ type: 'renegotiate' });
-        void pushCallSignal(myId, false, { micMuted: false });
+        void pushCallSignal(myId, false, {
+          callId: clientCallSessionRef.current?.callId,
+          micMuted: false,
+        });
       }
       return;
     }
@@ -2321,7 +2353,10 @@ export default function CBEBirrFullscreenApp() {
     setClientCallMicMuted(nextMuted);
     clientCallPeerRef.current?.setMicMuted(nextMuted);
     clientCallPeerRef.current?.sendMessage({ type: 'mic_state', muted: nextMuted });
-    void pushCallSignal(myId, false, { micMuted: nextMuted });
+    void pushCallSignal(myId, false, {
+      callId: clientCallSessionRef.current?.callId,
+      micMuted: nextMuted,
+    });
   };
 
   const handleToggleClientCallVideo = async () => {
@@ -2359,7 +2394,10 @@ export default function CBEBirrFullscreenApp() {
             if (!clientCallRtcStatus.videoConnected) {
               clientCallPeerRef.current?.sendMessage({ type: 'renegotiate' });
             }
-            void pushCallSignal(myId, false, { videoOff: false });
+            void pushCallSignal(myId, false, {
+              callId: clientCallSessionRef.current?.callId,
+              videoOff: false,
+            });
             return;
           }
         } catch {
@@ -2375,7 +2413,10 @@ export default function CBEBirrFullscreenApp() {
 
     clientCallPeerRef.current?.setVideoOff(nextVideoOff);
     clientCallPeerRef.current?.sendMessage({ type: 'video_state', off: nextVideoOff });
-    void pushCallSignal(myId, false, { videoOff: nextVideoOff });
+    void pushCallSignal(myId, false, {
+      callId: clientCallSessionRef.current?.callId,
+      videoOff: nextVideoOff,
+    });
   };
 
   const handleFlipClientCallCamera = async () => {
@@ -2784,6 +2825,7 @@ export default function CBEBirrFullscreenApp() {
     let cancelled = false;
     let inFlight = false;
     let consecutiveNullCount = 0;
+    let pollNetFails = 0;
     let tid: ReturnType<typeof setTimeout> | null = null;
     const myId = getOrCreateOwnerDeviceId();
 
@@ -2793,8 +2835,19 @@ export default function CBEBirrFullscreenApp() {
       try {
         const res = await fetchCallSessionDetailed(myId, false);
         if (cancelled) return;
-        // Never wipe an active or ringing call on a transient network error / timeout
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (res.networkBusy) {
+            pollNetFails += 1;
+            const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+            if (offlineNow || pollNetFails >= 4) {
+              answeredCallGuardRef.current = null;
+              teardownClientCallRtc(true);
+              setClientCallSession(null);
+            }
+          }
+          return;
+        }
+        pollNetFails = 0;
 
         const latest = res.callSession;
         if (latest && (latest.status === 'ringing' || latest.status === 'active')) {

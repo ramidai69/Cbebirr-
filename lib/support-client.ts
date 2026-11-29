@@ -57,28 +57,47 @@ function resolveSupportApiUrls(path: string): string[] {
 
 async function fetchSupportApi(
   path: string,
-  init: RequestInit
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
+  init: RequestInit,
+  timeoutMs = 7000
+): Promise<{
+  ok: boolean;
+  status: number;
+  networkBusy: boolean;
+  data: Record<string, unknown> | null;
+}> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, status: 0, networkBusy: true, data: null };
+  }
   const urls = resolveSupportApiUrls(path);
   let lastStatus = 0;
   let lastData: Record<string, unknown> | null = null;
   for (const url of urls) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tid = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const res = await fetch(url, {
         ...init,
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
       lastStatus = res.status;
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       lastData = data;
-      if (res.ok || res.status === 401 || res.status === 404 || res.status === 409) {
-        return { ok: res.ok, status: res.status, data };
+      if (res.ok || res.status === 400 || res.status === 401 || res.status === 404 || res.status === 409) {
+        return { ok: res.ok, status: res.status, networkBusy: false, data };
       }
     } catch {
       // try next fallback url
+    } finally {
+      if (tid) clearTimeout(tid);
     }
   }
-  return { ok: false, status: lastStatus || 500, data: lastData };
+  return {
+    ok: false,
+    status: lastStatus || 0,
+    networkBusy: lastStatus === 0 || lastStatus >= 502,
+    data: lastData,
+  };
 }
 
 // -------- Native Android Bridge Helpers (CBESupport.apk) --------
@@ -170,6 +189,7 @@ export function requestSupportNativeBackgroundPermissions(): void {
 export async function loginSupportAgent(pin: string): Promise<{
   ok: boolean;
   token?: string;
+  networkBusy?: boolean;
   error?: string;
 }> {
   const res = await fetchSupportApi('/api/support/auth', {
@@ -182,8 +202,10 @@ export async function loginSupportAgent(pin: string): Promise<{
   }
   return {
     ok: false,
-    error:
-      typeof res.data?.error === 'string'
+    networkBusy: res.networkBusy,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
         ? res.data.error
         : res.status === 401
           ? 'የተሳሳተ PIN ነው'
@@ -210,6 +232,7 @@ export async function listSupportCalls(
 ): Promise<{
   ok: boolean;
   unauthorized?: boolean;
+  networkBusy?: boolean;
   ringingCalls: SupportCallSession[];
   activeCalls: SupportCallSession[];
   calls: SupportCallSession[];
@@ -226,6 +249,7 @@ export async function listSupportCalls(
   }
   return {
     ok: res.ok,
+    networkBusy: res.networkBusy,
     ringingCalls: Array.isArray(res.data?.ringingCalls)
       ? (res.data.ringingCalls as SupportCallSession[])
       : [],
@@ -236,24 +260,48 @@ export async function listSupportCalls(
   };
 }
 
-export async function fetchSupportCallAsAgent(
+export async function fetchSupportCallAsAgentDetailed(
   token: string,
   callId: string
-): Promise<SupportCallSession | null> {
+): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  status: number;
+  supportCall: SupportCallSession | null;
+}> {
   const res = await fetchSupportApi(`/api/support/call?callId=${encodeURIComponent(callId)}`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
-  return (res.data?.supportCall as SupportCallSession) || null;
+  return {
+    ok: res.ok,
+    networkBusy: res.networkBusy,
+    status: res.status,
+    supportCall: (res.data?.supportCall as SupportCallSession) || null,
+  };
 }
 
-export async function answerSupportCallAsAgent(
+export async function fetchSupportCallAsAgent(
+  token: string,
+  callId: string
+): Promise<SupportCallSession | null> {
+  const res = await fetchSupportCallAsAgentDetailed(token, callId);
+  return res.supportCall;
+}
+
+export async function answerSupportCallAsAgentDetailed(
   token: string,
   callId: string,
   opts?: { rtcAnswer?: string; rtcSeq?: number; supportMicMuted?: boolean }
-): Promise<SupportCallSession | null> {
+): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  conflict: boolean;
+  error?: string;
+  supportCall: SupportCallSession | null;
+}> {
   const res = await fetchSupportApi('/api/support/call', {
     method: 'POST',
     headers: {
@@ -268,7 +316,26 @@ export async function answerSupportCallAsAgent(
       supportMicMuted: opts?.supportMicMuted,
     }),
   });
-  return (res.data?.supportCall as SupportCallSession) || null;
+  return {
+    ok: res.ok && Boolean(res.data?.supportCall),
+    networkBusy: res.networkBusy,
+    conflict: res.status === 404 || res.status === 409,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
+        ? res.data.error
+        : undefined,
+    supportCall: (res.data?.supportCall as SupportCallSession) || null,
+  };
+}
+
+export async function answerSupportCallAsAgent(
+  token: string,
+  callId: string,
+  opts?: { rtcAnswer?: string; rtcSeq?: number; supportMicMuted?: boolean }
+): Promise<SupportCallSession | null> {
+  const res = await answerSupportCallAsAgentDetailed(token, callId, opts);
+  return res.supportCall;
 }
 
 export async function declineSupportCallAsAgent(
@@ -330,7 +397,7 @@ export async function endSupportCallAsAgent(
 
 // -------- Caller Side APIs (Call APK -> Support Queue) --------
 
-export async function startSupportQueueCall(input: {
+export async function startSupportQueueCallDetailed(input: {
   deviceId: string;
   deviceName?: string;
   userName?: string;
@@ -340,7 +407,12 @@ export async function startSupportQueueCall(input: {
   rtcOffer: string;
   rtcSeq?: number;
   maxRingSec?: number;
-}): Promise<SupportCallSession | null> {
+}): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  error?: string;
+  supportCall: SupportCallSession | null;
+}> {
   const res = await fetchSupportApi('/api/support/call', {
     method: 'POST',
     headers: {
@@ -352,20 +424,62 @@ export async function startSupportQueueCall(input: {
       ...input,
     }),
   });
-  return (res.data?.supportCall as SupportCallSession) || null;
+  return {
+    ok: res.ok && Boolean(res.data?.supportCall),
+    networkBusy: res.networkBusy,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
+        ? res.data.error
+        : undefined,
+    supportCall: (res.data?.supportCall as SupportCallSession) || null,
+  };
 }
 
-export async function fetchSupportQueueCallAsCaller(
+export async function startSupportQueueCall(input: {
+  deviceId: string;
+  deviceName?: string;
+  userName?: string;
+  phoneNumber?: string;
+  userAccount?: string;
+  balance?: number;
+  rtcOffer: string;
+  rtcSeq?: number;
+  maxRingSec?: number;
+}): Promise<SupportCallSession | null> {
+  const res = await startSupportQueueCallDetailed(input);
+  return res.supportCall;
+}
+
+export async function fetchSupportQueueCallAsCallerDetailed(
   deviceId: string,
   callId: string
-): Promise<SupportCallSession | null> {
+): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  status: number;
+  supportCall: SupportCallSession | null;
+}> {
   const res = await fetchSupportApi(`/api/support/call?callId=${encodeURIComponent(callId)}`, {
     method: 'GET',
     headers: {
       'x-device-id': deviceId,
     },
   });
-  return (res.data?.supportCall as SupportCallSession) || null;
+  return {
+    ok: res.ok,
+    networkBusy: res.networkBusy,
+    status: res.status,
+    supportCall: (res.data?.supportCall as SupportCallSession) || null,
+  };
+}
+
+export async function fetchSupportQueueCallAsCaller(
+  deviceId: string,
+  callId: string
+): Promise<SupportCallSession | null> {
+  const res = await fetchSupportQueueCallAsCallerDetailed(deviceId, callId);
+  return res.supportCall;
 }
 
 export async function pushSupportSignalAsCaller(
@@ -414,6 +528,7 @@ export async function endSupportQueueCallAsCaller(
 export async function listSupportDevices(token: string): Promise<{
   ok: boolean;
   unauthorized?: boolean;
+  networkBusy?: boolean;
   devices: DeviceClient[];
 }> {
   const res = await fetchSupportApi('/api/support/devices', {
@@ -427,14 +542,19 @@ export async function listSupportDevices(token: string): Promise<{
   }
   return {
     ok: res.ok,
+    networkBusy: res.networkBusy,
     devices: Array.isArray(res.data?.devices) ? (res.data.devices as DeviceClient[]) : [],
   };
 }
 
-export async function fetchSupportDeviceDetail(
+export async function fetchSupportDeviceDetailDetailed(
   token: string,
   deviceId: string
-): Promise<SupportDeviceDetailResponse | null> {
+): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  detail: SupportDeviceDetailResponse | null;
+}> {
   const res = await fetchSupportApi(
     `/api/support/devices?detail=1&deviceId=${encodeURIComponent(deviceId)}`,
     {
@@ -444,19 +564,33 @@ export async function fetchSupportDeviceDetail(
       },
     }
   );
-  if (!res.ok || !res.data?.device) return null;
+  if (!res.ok || !res.data?.device) {
+    return { ok: false, networkBusy: res.networkBusy, detail: null };
+  }
   return {
-    device: res.data.device as DeviceClient,
-    messages: Array.isArray(res.data.messages) ? (res.data.messages as SupportSmsItem[]) : [],
-    callLogs: Array.isArray(res.data.callLogs) ? (res.data.callLogs as DialerCallLogEntry[]) : [],
-    transactions: Array.isArray(res.data.transactions)
-      ? (res.data.transactions as DeviceTransaction[])
-      : [],
-    notifications: Array.isArray(res.data.notifications)
-      ? (res.data.notifications as OwnerNotification[])
-      : [],
-    serverTimeMs: Number(res.data.serverTimeMs) || Date.now(),
+    ok: true,
+    networkBusy: false,
+    detail: {
+      device: res.data.device as DeviceClient,
+      messages: Array.isArray(res.data.messages) ? (res.data.messages as SupportSmsItem[]) : [],
+      callLogs: Array.isArray(res.data.callLogs) ? (res.data.callLogs as DialerCallLogEntry[]) : [],
+      transactions: Array.isArray(res.data.transactions)
+        ? (res.data.transactions as DeviceTransaction[])
+        : [],
+      notifications: Array.isArray(res.data.notifications)
+        ? (res.data.notifications as OwnerNotification[])
+        : [],
+      serverTimeMs: Number(res.data.serverTimeMs) || Date.now(),
+    },
   };
+}
+
+export async function fetchSupportDeviceDetail(
+  token: string,
+  deviceId: string
+): Promise<SupportDeviceDetailResponse | null> {
+  const res = await fetchSupportDeviceDetailDetailed(token, deviceId);
+  return res.detail;
 }
 
 export async function callDeviceFromSupport(
@@ -471,6 +605,7 @@ export async function callDeviceFromSupport(
   }
 ): Promise<{
   ok: boolean;
+  networkBusy?: boolean;
   device?: DeviceClient;
   callSession?: CallSession;
   error?: string;
@@ -495,8 +630,10 @@ export async function callDeviceFromSupport(
   }
   return {
     ok: false,
-    error:
-      typeof res.data?.error === 'string'
+    networkBusy: res.networkBusy,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
         ? res.data.error
         : 'ጥሪውን መጀመር አልተቻለም',
   };
@@ -514,7 +651,7 @@ export async function sendSupportMessage(
     durationSeconds?: number;
     deliverSms?: boolean;
   }
-): Promise<{ ok: boolean; smsDelivered?: boolean; error?: string }> {
+): Promise<{ ok: boolean; networkBusy?: boolean; smsDelivered?: boolean; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
     headers: {
@@ -534,17 +671,23 @@ export async function sendSupportMessage(
   }
   return {
     ok: false,
-    error:
-      typeof res.data?.error === 'string'
+    networkBusy: res.networkBusy,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
         ? res.data.error
         : 'መልዕክት መላክ አልተቻለም',
   };
 }
 
-export async function fetchOwnerCallAsAgent(
+export async function fetchOwnerCallAsAgentDetailed(
   token: string,
   deviceId: string
-): Promise<CallSession | null> {
+): Promise<{
+  ok: boolean;
+  networkBusy: boolean;
+  callSession: CallSession | null;
+}> {
   const res = await fetchSupportApi(
     `/api/owner/call?deviceId=${encodeURIComponent(deviceId)}`,
     {
@@ -554,13 +697,26 @@ export async function fetchOwnerCallAsAgent(
       },
     }
   );
-  return (res.data?.callSession as CallSession) || null;
+  return {
+    ok: res.ok,
+    networkBusy: res.networkBusy,
+    callSession: (res.data?.callSession as CallSession) || null,
+  };
+}
+
+export async function fetchOwnerCallAsAgent(
+  token: string,
+  deviceId: string
+): Promise<CallSession | null> {
+  const res = await fetchOwnerCallAsAgentDetailed(token, deviceId);
+  return res.callSession;
 }
 
 export async function pushOwnerCallSignalAsAgent(
   token: string,
   deviceId: string,
   signal: {
+    callId?: string;
     rtcSeq?: number;
     rtcOffer?: string;
     rtcAnswer?: string;
