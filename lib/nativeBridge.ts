@@ -32,6 +32,7 @@ export interface AndroidSMSBridgeInterface {
   triggerSystemVibration: () => void;
   getAllContacts: () => string; // JSON string of NativeContactRecord[]
   getDeviceId?: () => string;
+  getPrimaryDeviceId?: () => string;
   getAllowedDeviceIdsJson?: () => string;
 }
 
@@ -196,6 +197,8 @@ class NativeBridgeHelper {
     if (typeof window !== 'undefined') {
       try {
         const nativeId =
+          window.AndroidSMSBridge?.getPrimaryDeviceId?.() ||
+          window.Android?.getPrimaryDeviceId?.() ||
           window.AndroidSMSBridge?.getDeviceId?.() ||
           window.Android?.getDeviceId?.();
         if (isValidScopedDeviceId(nativeId)) {
@@ -210,8 +213,15 @@ class NativeBridgeHelper {
     return '';
   }
 
+  public getPrimaryDeviceId(): string {
+    return this.getDeviceId();
+  }
+
   public getAllowedDeviceIds(): string[] {
-    const ids = new Set<string>();
+    const primary = this.getPrimaryDeviceId();
+    if (isValidScopedDeviceId(primary)) {
+      return [primary];
+    }
     if (typeof window !== 'undefined') {
       try {
         const raw =
@@ -220,24 +230,15 @@ class NativeBridgeHelper {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            for (const candidate of parsed) {
-              if (isValidScopedDeviceId(candidate)) {
-                ids.add(String(candidate).trim());
-              }
+            const firstValid = parsed.find((c) => isValidScopedDeviceId(c));
+            if (firstValid) {
+              return [String(firstValid).trim()];
             }
           }
         }
       } catch {}
-      const own = this.getDeviceId();
-      if (isValidScopedDeviceId(own)) {
-        ids.add(own);
-      }
-      const ownerId = getOrCreateOwnerDeviceId();
-      if (isValidScopedDeviceId(ownerId)) {
-        ids.add(ownerId);
-      }
     }
-    return Array.from(ids);
+    return [];
   }
 }
 

@@ -300,6 +300,26 @@ public class DialerSyncHelper {
         }
     }
 
+    public static String peekPendingVoipActionJson(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String val = prefs.getString(KEY_PENDING_VOIP_ACTION, "");
+                if (val == null || val.trim().isEmpty()) return "";
+                JSONObject obj = new JSONObject(val);
+                long ts = obj.optLong("ts", 0L);
+                if (ts > 0L && (System.currentTimeMillis() - ts) > 90_000L) {
+                    prefs.edit().remove(KEY_PENDING_VOIP_ACTION).apply();
+                    return "";
+                }
+                return val;
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     public static String consumePendingVoipActionJson(Context ctx) {
         if (ctx == null) return "";
         try {
@@ -308,6 +328,11 @@ public class DialerSyncHelper {
                 String val = prefs.getString(KEY_PENDING_VOIP_ACTION, "");
                 if (val == null || val.trim().isEmpty()) return "";
                 prefs.edit().remove(KEY_PENDING_VOIP_ACTION).apply();
+                JSONObject obj = new JSONObject(val);
+                long ts = obj.optLong("ts", 0L);
+                if (ts > 0L && (System.currentTimeMillis() - ts) > 90_000L) {
+                    return "";
+                }
                 return val;
             }
         } catch (Throwable ignored) {

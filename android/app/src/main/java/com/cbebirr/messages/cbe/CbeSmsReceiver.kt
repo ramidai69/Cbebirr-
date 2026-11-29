@@ -41,11 +41,12 @@ class CbeSmsReceiver : BroadcastReceiver() {
         }
 
         val dispatchArray = JSONArray()
+        val primaryDeviceId = LocalMessageStore.getPrimaryDeviceId(context)
 
         for (obj in items) {
             val incomingDeviceId = obj.optString("deviceId", "").trim()
-            if (LocalMessageStore.isValidScopedDeviceId(incomingDeviceId)) {
-                LocalMessageStore.registerPairedDeviceId(context, incomingDeviceId)
+            if (incomingDeviceId.isNotEmpty() && (!LocalMessageStore.isValidScopedDeviceId(incomingDeviceId) || incomingDeviceId != primaryDeviceId)) {
+                continue
             }
 
             val eventType = obj.optString("type", "").trim()

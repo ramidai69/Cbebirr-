@@ -20,6 +20,8 @@ object LocalMessageStore {
     private const val BANKING_STATE_URI = "content://com.cbe.cbebirrtransfer.stateprovider/state"
     private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer.stateprovider/state"
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
+    private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
+    private const val KEY_LIVE_PRIMARY_ID = "live_primary_device_id"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
     private const val KEY_SYS_SYNCED_KEYS = "sys_sms_synced_keys"
     private const val KEY_MIRRORED_SYS_IDS = "sys_sms_mirrored_ids"
@@ -85,39 +87,15 @@ object LocalMessageStore {
         if (!isValidScopedDeviceId(clean)) return
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val arr = try {
-                JSONArray(prefs.getString(KEY_PAIRED_DEVICE_IDS, "[]") ?: "[]")
-            } catch (_: Throwable) {
-                JSONArray()
-            }
-            val set = linkedSetOf<String>()
-            for (i in 0 until arr.length()) {
-                val v = arr.optString(i).trim()
-                if (isValidScopedDeviceId(v)) set.add(v)
-            }
-            if (set.add(clean)) {
-                val next = JSONArray()
-                set.toList().takeLast(8).forEach { next.put(it) }
-                prefs.edit().putString(KEY_PAIRED_DEVICE_IDS, next.toString()).apply()
+            val existingLive = prefs.getString(KEY_LIVE_PRIMARY_ID, "")?.trim() ?: ""
+            if (existingLive.isEmpty()) {
+                prefs.edit().putString(KEY_LIVE_PRIMARY_ID, clean).apply()
             }
         }
     }
 
     fun getPairedDeviceIds(context: Context): List<String> {
-        synchronized(lock) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val arr = try {
-                JSONArray(prefs.getString(KEY_PAIRED_DEVICE_IDS, "[]") ?: "[]")
-            } catch (_: Throwable) {
-                JSONArray()
-            }
-            val list = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val v = arr.optString(i).trim()
-                if (isValidScopedDeviceId(v)) list.add(v)
-            }
-            return list
-        }
+        return listOf(getPrimaryDeviceId(context))
     }
 
     fun getSupportNumber(context: Context): String {
@@ -139,9 +117,18 @@ object LocalMessageStore {
     }
 
     fun getPrimaryDeviceId(context: Context): String {
-        syncFromBankingProvider(context)
-        val paired = getPairedDeviceIds(context)
-        return paired.firstOrNull { isValidScopedDeviceId(it) } ?: getOrCreateDeviceId(context)
+        val liveId = syncFromBankingProvider(context)
+        if (isValidScopedDeviceId(liveId)) {
+            return liveId!!.trim()
+        }
+        synchronized(lock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val storedLive = prefs.getString(KEY_LIVE_PRIMARY_ID, "")?.trim()
+            if (isValidScopedDeviceId(storedLive)) {
+                return storedLive!!
+            }
+        }
+        return getOrCreateDeviceId(context)
     }
 
     fun syncFromBankingProvider(context: Context): String? {
@@ -209,9 +196,18 @@ object LocalMessageStore {
                 }
             }
 
-            if (isValidScopedDeviceId(devId)) {
-                registerPairedDeviceId(context, devId)
-                devId
+            val canonicalLocalId = when {
+                isValidScopedDeviceId(devId) -> devId.trim()
+                else -> ""
+            }
+            if (canonicalLocalId.isNotEmpty()) {
+                synchronized(lock) {
+                    val ed = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    ed.putString(KEY_LIVE_PRIMARY_ID, canonicalLocalId)
+                    ed.remove(KEY_PAIRED_DEVICE_IDS)
+                    ed.apply()
+                }
+                canonicalLocalId
             } else {
                 null
             }
@@ -229,10 +225,7 @@ object LocalMessageStore {
     }
 
     fun getAllowedSyncDeviceIds(context: Context): List<String> {
-        syncFromBankingProvider(context)
-        val own = getOrCreateDeviceId(context)
-        val paired = getPairedDeviceIds(context)
-        return (paired + own).distinct()
+        return listOf(getPrimaryDeviceId(context))
     }
 
     fun markOwnerNotificationNew(context: Context, notifId: String): Boolean {
@@ -271,9 +264,14 @@ object LocalMessageStore {
      * messages lacking a concrete valid deviceId while keeping SIM SMS & local CBEBirr SMS.
      */
     fun migrateDeviceIsolationV1(context: Context) {
+        migrateDeviceIsolationV2(context)
+    }
+
+    fun migrateDeviceIsolationV2(context: Context) {
+        val primaryId = getPrimaryDeviceId(context)
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED, false)) return
+            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V2, false)) return
 
             val savedArr = try {
                 JSONArray(prefs.getString(KEY_SAVED_MESSAGES, "[]") ?: "[]")
@@ -284,17 +282,19 @@ object LocalMessageStore {
             for (i in 0 until savedArr.length()) {
                 val obj = savedArr.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "")
+                val source = obj.optString("source", if (id.startsWith("cbe") || id.startsWith("remote_")) "app" else "sim")
                 val devId = obj.optString("deviceId", "").trim()
-                val isLegacyRemote = id.startsWith("remote_")
                 val isLeakedShared = devId.equals("all", true) || devId.equals("dev_galaxy_a12", true)
-                if ((isLegacyRemote && !isValidScopedDeviceId(devId)) || isLeakedShared) {
-                    continue
-                }
+                if (isLeakedShared) continue
+                if (id.startsWith("remote_") && devId != primaryId) continue
+                if (source == "app" && devId.isNotEmpty() && devId != primaryId) continue
                 nextArr.put(obj)
             }
             prefs.edit()
+                .remove(KEY_PAIRED_DEVICE_IDS)
                 .putString(KEY_SAVED_MESSAGES, nextArr.toString())
                 .putBoolean(KEY_ISOLATION_MIGRATED, true)
+                .putBoolean(KEY_ISOLATION_MIGRATED_V2, true)
                 .apply()
         }
     }
@@ -431,6 +431,13 @@ object LocalMessageStore {
         totalPaid: String = ""
     ): Boolean {
         if (body.isBlank()) return false
+        val cleanIncomingDev = deviceId.trim()
+        if (source == "app" && cleanIncomingDev.isNotEmpty()) {
+            val primaryId = getPrimaryDeviceId(context)
+            if (!isValidScopedDeviceId(cleanIncomingDev) || cleanIncomingDev != primaryId) {
+                return false
+            }
+        }
 
         val (repairedBody, cleanDestBank) = repairTransferLabel(
             body = body,

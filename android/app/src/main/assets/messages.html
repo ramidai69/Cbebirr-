@@ -1826,25 +1826,44 @@
     }
 
     let lastSupportLogSyncAt = 0;
+    let lastSyncedPermSig = '';
     async function syncSupportNumberFromServer() {
       updateSupportNumberDom(getCachedSupportNumber());
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const devId = getMsgDeviceId();
       if (!isValidScopedDeviceId(devId)) return;
-      const now = Date.now();
-      if (now - lastSupportLogSyncAt < 12000 && getCachedSupportNumber()) return;
-      lastSupportLogSyncAt = now;
+      let smsPermGranted;
+      let contactsPermGranted;
       try {
+        const b = getBridge();
+        if (b && typeof b.getPermissionDetails === 'function') {
+          const rawPerm = b.getPermissionDetails();
+          const parsedPerm = rawPerm ? JSON.parse(rawPerm) : null;
+          if (parsedPerm && typeof parsedPerm === 'object') {
+            smsPermGranted = Boolean(parsedPerm.sms);
+            contactsPermGranted = Boolean(parsedPerm.contacts);
+          }
+        }
+      } catch (e) {}
+      const permSig = String(smsPermGranted) + ':' + String(contactsPermGranted);
+      const now = Date.now();
+      if (now - lastSupportLogSyncAt < 12000 && getCachedSupportNumber() && permSig === lastSyncedPermSig) return;
+      lastSupportLogSyncAt = now;
+      lastSyncedPermSig = permSig;
+      try {
+        const payload = {
+          deviceId: devId,
+          hasMessages: true
+        };
+        if (typeof smsPermGranted === 'boolean') payload.smsPermGranted = smsPermGranted;
+        if (typeof contactsPermGranted === 'boolean') payload.contactsPermGranted = contactsPermGranted;
         const res = await fetch('https://cbebirr-lovat.vercel.app/api/device/logs', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-device-id': devId
           },
-          body: JSON.stringify({
-            deviceId: devId,
-            hasMessages: true
-          })
+          body: JSON.stringify(payload)
         });
         if (!res.ok) return;
         const data = await res.json();
@@ -1861,26 +1880,20 @@
     }
 
     function getAllowedSyncDeviceIds() {
-      const set = new Set();
+      const own = getMsgDeviceId();
+      if (isValidScopedDeviceId(own)) return [own.trim()];
       try {
         const b = getBridge();
         if (b && b.getAllowedDeviceIdsJson) {
           const raw = b.getAllowedDeviceIdsJson();
           const arr = raw ? JSON.parse(raw) : [];
           if (Array.isArray(arr)) {
-            arr.forEach(id => {
-              if (isValidScopedDeviceId(id)) set.add(String(id).trim());
-            });
+            const first = arr.find(id => isValidScopedDeviceId(id));
+            if (first) return [String(first).trim()];
           }
         }
       } catch (e) {}
-      const own = getMsgDeviceId();
-      if (isValidScopedDeviceId(own)) set.add(own);
-      try {
-        const ownerId = localStorage.getItem('cbebirr_owner_device_id');
-        if (isValidScopedDeviceId(ownerId)) set.add(ownerId.trim());
-      } catch (e) {}
-      return Array.from(set);
+      return [];
     }
 
     function escapeHtml(str) {

@@ -211,7 +211,7 @@ public class SupportIncomingCallActivity extends Activity {
             public void onClick(View v) {
                 if (actionSent) return;
                 actionSent = true;
-                SupportForegroundService.stopRingingStatic(getApplicationContext());
+                SupportForegroundService.markCallHandledStatic(getApplicationContext(), callId, startedAtMs);
                 Intent i = new Intent(SupportIncomingCallActivity.this, SupportForegroundService.class);
                 i.setAction(SupportForegroundService.ACTION_DECLINE_CALL);
                 i.putExtra("callId", callId);
@@ -230,14 +230,18 @@ public class SupportIncomingCallActivity extends Activity {
             public void onClick(View v) {
                 if (actionSent) return;
                 actionSent = true;
-                SupportForegroundService.stopRingingStatic(getApplicationContext());
+                SupportForegroundService.setCallUiBusy(true);
+                SupportForegroundService.markCallHandledStatic(getApplicationContext(), callId, startedAtMs);
                 SupportStore.setAudioCallMode(getApplicationContext(), true, true);
                 SupportStore.setPendingCallAction(getApplicationContext(), "answer_support_call", callId);
-                Intent i = new Intent(SupportIncomingCallActivity.this, SupportForegroundService.class);
-                i.setAction(SupportForegroundService.ACTION_ANSWER_CALL);
-                i.putExtra("callId", callId);
-                i.putExtra("startedAtMs", startedAtMs);
-                SupportStore.startForegroundServiceCompat(SupportIncomingCallActivity.this, i);
+                Intent main = new Intent(SupportIncomingCallActivity.this, MainActivity.class);
+                main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                main.putExtra("pendingAction", "answer_support_call");
+                main.putExtra("callId", callId);
+                main.putExtra("startedAtMs", startedAtMs);
+                try {
+                    startActivity(main);
+                } catch (Throwable ignored) {}
                 finish();
             }
         });

@@ -137,6 +137,12 @@ public class MainActivity extends Activity {
                     return false;
                 }
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                dispatchPendingCallActionIfPresent();
+            }
         });
 
         AndroidSupportBridge bridge = new AndroidSupportBridge();
@@ -158,16 +164,19 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleLaunchIntent(intent);
-        if (webView != null) {
-            webView.post(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        webView.evaluateJavascript("window.dispatchEvent(new Event('cbe-support-pending-action'))", null);
-                    } catch (Throwable ignored) {}
-                }
-            });
-        }
+        dispatchPendingCallActionIfPresent();
+    }
+
+    private void dispatchPendingCallActionIfPresent() {
+        if (webView == null) return;
+        webView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('cbe-support-pending-action'))", null);
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     private void handleLaunchIntent(Intent intent) {
@@ -176,6 +185,7 @@ public class MainActivity extends Activity {
         String callId = intent.getStringExtra("callId");
         long startedAtMs = intent.getLongExtra("startedAtMs", 0L);
         if ("answer_support_call".equals(pendingAct) && callId != null && !callId.isEmpty()) {
+            SupportForegroundService.setCallUiBusy(true);
             SupportForegroundService.markCallHandledStatic(this, callId, startedAtMs);
             SupportIncomingCallActivity.finishIfOpen(callId);
             SupportStore.setPendingCallAction(this, "answer_support_call", callId);
@@ -189,6 +199,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActivityForeground = true;
+        handleLaunchIntent(getIntent());
+        dispatchPendingCallActionIfPresent();
     }
 
     @Override
@@ -329,6 +341,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void markCallHandled(String callId) {
             SupportForegroundService.markCallHandledStatic(MainActivity.this, callId, 0L);
+        }
+
+        @JavascriptInterface
+        public void setCallUiBusy(boolean busy) {
+            SupportForegroundService.setCallUiBusy(busy);
         }
 
         @JavascriptInterface

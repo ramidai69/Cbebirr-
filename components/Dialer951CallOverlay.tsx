@@ -381,6 +381,7 @@ export function Dialer951CallOverlay({
   const supportRemoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const supportRemoteStreamRef = useRef<MediaStream | null>(null);
   const supportAppliedSeqRef = useRef<number>(0);
+  const supportAppliedAnswerRef = useRef<string>('');
   const supportTimeoutAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -562,6 +563,7 @@ export function Dialer951CallOverlay({
     const activeCallId = supportCallIdRef.current;
     supportCallIdRef.current = null;
     supportAppliedSeqRef.current = 0;
+    supportAppliedAnswerRef.current = '';
     supportTimeoutAtRef.current = 0;
     supportRemoteStreamRef.current = null;
     if (supportPeerRef.current) {
@@ -1736,8 +1738,9 @@ export function Dialer951CallOverlay({
           const cid = started.callId;
           supportCallIdRef.current = cid;
           supportAppliedSeqRef.current = 0;
+          supportAppliedAnswerRef.current = '';
           supportTimeoutAtRef.current =
-            Date.now() + Math.max(10, Math.min(60, cfg.supportApp.maxRingSec || 25)) * 1000;
+            Date.now() + Math.max(15, Math.min(60, cfg.supportApp.maxRingSec || 30)) * 1000;
           secretDialLockRef.current = false;
 
           let pollBusy = false;
@@ -1764,8 +1767,13 @@ export function Dialer951CallOverlay({
                 }
 
                 if (session.status === 'active') {
-                  if (session.rtcAnswer && (session.rtcSeq || 1) > supportAppliedSeqRef.current) {
-                    supportAppliedSeqRef.current = session.rtcSeq || 1;
+                  if (
+                    session.rtcAnswer &&
+                    ((session.rtcSeq || 1) > supportAppliedSeqRef.current ||
+                      session.rtcAnswer !== supportAppliedAnswerRef.current)
+                  ) {
+                    supportAppliedSeqRef.current = Math.max(session.rtcSeq || 1, 1);
+                    supportAppliedAnswerRef.current = session.rtcAnswer;
                     await peer.applyAnswerPayload(session.rtcAnswer);
                   }
                   if (!wasSecretLiveRef.current) {
@@ -4162,7 +4170,7 @@ export function Dialer951StudioDrawer({
               <span>Support ባለሙያ ካላነሳ ወደ AI ባለሙያ እለፍ</span>
               <input
                 type="checkbox"
-                checked={cfg.supportApp?.fallbackToAiIfOffline ?? true}
+                checked={cfg.supportApp?.fallbackToAiIfOffline ?? false}
                 onChange={(e) =>
                   setCfg((prev) => ({
                     ...prev,

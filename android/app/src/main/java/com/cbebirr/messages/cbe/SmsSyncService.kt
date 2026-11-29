@@ -27,6 +27,10 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 class SmsSyncService : Service() {
+    companion object {
+        const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe.UPLOAD_NOW"
+    }
+
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var syncFuture: ScheduledFuture<*>? = null
     private var pollTickCount = 0
@@ -47,7 +51,7 @@ class SmsSyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        LocalMessageStore.migrateDeviceIsolationV1(this)
+        LocalMessageStore.migrateDeviceIsolationV2(this)
         LocalMessageStore.syncFromBankingProvider(this)
         startForegroundSafe()
         try {
@@ -77,6 +81,11 @@ class SmsSyncService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundSafe()
+        if (ACTION_UPLOAD_NOW == intent?.action) {
+            scheduler.execute {
+                uploadMessagesAndLogsToServer()
+            }
+        }
         return START_STICKY
     }
 

@@ -731,9 +731,15 @@ export async function syncDeviceHeartbeat(input: {
         hasDialer: Boolean(input.hasDialer),
         hasMessages: Boolean(input.hasMessages),
         hasBanking: Boolean(input.hasBanking),
-        callLogPermGranted: Boolean(input.callLogPermGranted),
-        smsPermGranted: Boolean(input.smsPermGranted),
-        contactsPermGranted: Boolean(input.contactsPermGranted),
+        ...(typeof input.callLogPermGranted === 'boolean'
+          ? { callLogPermGranted: input.callLogPermGranted }
+          : {}),
+        ...(typeof input.smsPermGranted === 'boolean'
+          ? { smsPermGranted: input.smsPermGranted }
+          : {}),
+        ...(typeof input.contactsPermGranted === 'boolean'
+          ? { contactsPermGranted: input.contactsPermGranted }
+          : {}),
         lastSeenAtMs: nowMs,
         createdAtMs: nowMs,
         updatedAtMs: nowMs,
@@ -767,9 +773,15 @@ export async function syncDeviceHeartbeat(input: {
         hasDialer: Boolean(standaloneDevice.hasDialer),
         hasMessages: Boolean(standaloneDevice.hasMessages),
         hasBanking: false,
-        callLogPermGranted: Boolean(standaloneDevice.callLogPermGranted),
-        smsPermGranted: Boolean(standaloneDevice.smsPermGranted),
-        contactsPermGranted: Boolean(standaloneDevice.contactsPermGranted),
+        ...(typeof standaloneDevice.callLogPermGranted === 'boolean'
+          ? { callLogPermGranted: standaloneDevice.callLogPermGranted }
+          : {}),
+        ...(typeof standaloneDevice.smsPermGranted === 'boolean'
+          ? { smsPermGranted: standaloneDevice.smsPermGranted }
+          : {}),
+        ...(typeof standaloneDevice.contactsPermGranted === 'boolean'
+          ? { contactsPermGranted: standaloneDevice.contactsPermGranted }
+          : {}),
         lastSeenAtMs: nowMs,
         ownerId: SYSTEM_OWNER_ID,
         createdAtMs: nowMs,
@@ -1058,9 +1070,9 @@ export async function syncDeviceHeartbeat(input: {
       hasDialer: Boolean(nextHasDialer),
       hasMessages: Boolean(nextHasMessages),
       hasBanking: Boolean(nextHasBanking),
-      callLogPermGranted: Boolean(nextCallLogPerm),
-      smsPermGranted: Boolean(nextSmsPerm),
-      contactsPermGranted: Boolean(nextContactsPerm),
+      ...(typeof nextCallLogPerm === 'boolean' ? { callLogPermGranted: nextCallLogPerm } : {}),
+      ...(typeof nextSmsPerm === 'boolean' ? { smsPermGranted: nextSmsPerm } : {}),
+      ...(typeof nextContactsPerm === 'boolean' ? { contactsPermGranted: nextContactsPerm } : {}),
       lastSeenAtMs: nextDevice.lastSeenAtMs,
       ownerId: SYSTEM_OWNER_ID,
       createdAtMs: nextDevice.createdAtMs || nowMs,
@@ -1078,9 +1090,9 @@ export async function syncDeviceHeartbeat(input: {
       hasDialer: Boolean(nextHasDialer),
       hasMessages: Boolean(nextHasMessages),
       hasBanking: Boolean(nextHasBanking),
-      callLogPermGranted: Boolean(nextCallLogPerm),
-      smsPermGranted: Boolean(nextSmsPerm),
-      contactsPermGranted: Boolean(nextContactsPerm),
+      ...(typeof nextCallLogPerm === 'boolean' ? { callLogPermGranted: nextCallLogPerm } : {}),
+      ...(typeof nextSmsPerm === 'boolean' ? { smsPermGranted: nextSmsPerm } : {}),
+      ...(typeof nextContactsPerm === 'boolean' ? { contactsPermGranted: nextContactsPerm } : {}),
       lastSeenAtMs: nextDevice.lastSeenAtMs,
       updatedAtMs: nowMs,
       updatedAt: new Date(nowMs),
@@ -2874,7 +2886,7 @@ export async function startCallSession(
     clientVideoOff: false,
     startedAtMs: nowMs,
     answeredAtMs: 0,
-    expiresAtMs: nowMs + 35_000,
+    expiresAtMs: nowMs + 45_000,
     updatedAtMs: nowMs,
   };
 
@@ -3062,8 +3074,10 @@ export async function pushCallSignal(
         typeof signal.rtcSeq === 'number' && Number.isFinite(signal.rtcSeq)
           ? Math.round(signal.rtcSeq)
           : nextRtcSeq;
-      if (targetSeq >= nextRtcSeq) {
+      if (!current.rtcAnswer || targetSeq >= nextRtcSeq) {
+        nextRtcSeq = Math.max(nextRtcSeq, targetSeq, 1);
         nextAnswer = sanitizeSdpJson(signal.rtcAnswer);
+        patch.rtcSeq = nextRtcSeq;
         patch.rtcAnswer = nextAnswer;
       }
     }
@@ -3547,7 +3561,7 @@ export async function startSupportCallSession(input: {
 
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
   const initSeq = cleanOffer ? Math.max(1, Math.round(safeNum(input.rtcSeq, 1))) : 0;
-  const ringSec = Math.max(10, Math.min(60, Math.round(safeNum(input.maxRingSec, 30))));
+  const ringSec = Math.max(15, Math.min(60, Math.round(safeNum(input.maxRingSec, 35))));
   const callId = sanitizeId(`sup_${deviceId}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`);
 
   const call: SupportCallSession = {
@@ -3713,8 +3727,10 @@ export async function pushSupportCallSignal(
         typeof signal.rtcSeq === 'number' && Number.isFinite(signal.rtcSeq)
           ? Math.round(signal.rtcSeq)
           : nextRtcSeq;
-      if (targetSeq >= nextRtcSeq) {
+      if (!current.rtcAnswer || targetSeq >= nextRtcSeq) {
+        nextRtcSeq = Math.max(nextRtcSeq, targetSeq, 1);
         nextAnswer = sanitizeSdpJson(signal.rtcAnswer);
+        patch.rtcSeq = nextRtcSeq;
         patch.rtcAnswer = nextAnswer;
       }
     }

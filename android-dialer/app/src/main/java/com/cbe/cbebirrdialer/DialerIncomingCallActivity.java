@@ -169,7 +169,7 @@ public class DialerIncomingCallActivity extends Activity {
             public void onClick(View v) {
                 if (actionSent) return;
                 actionSent = true;
-                DialerForegroundService.stopRingingStatic(getApplicationContext());
+                DialerForegroundService.markCallHandledStatic(getApplicationContext(), callId, startedAtMs);
                 Intent i = new Intent(DialerIncomingCallActivity.this, DialerForegroundService.class);
                 i.setAction(DialerForegroundService.ACTION_DECLINE_VOIP);
                 i.putExtra("callId", callId);
@@ -188,13 +188,17 @@ public class DialerIncomingCallActivity extends Activity {
             public void onClick(View v) {
                 if (actionSent) return;
                 actionSent = true;
-                DialerForegroundService.stopRingingStatic(getApplicationContext());
+                DialerForegroundService.setVoipUiBusy(true);
+                DialerForegroundService.markCallHandledStatic(getApplicationContext(), callId, startedAtMs);
                 DialerSyncHelper.setPendingVoipAction(getApplicationContext(), "answer_voip_call", callId);
-                Intent i = new Intent(DialerIncomingCallActivity.this, DialerForegroundService.class);
-                i.setAction(DialerForegroundService.ACTION_ANSWER_VOIP);
-                i.putExtra("callId", callId);
-                i.putExtra("startedAtMs", startedAtMs);
-                DialerSyncHelper.startForegroundServiceCompat(DialerIncomingCallActivity.this, i);
+                Intent main = new Intent(DialerIncomingCallActivity.this, MainActivity.class);
+                main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                main.putExtra("pendingVoipAction", "answer_voip_call");
+                main.putExtra("voipCallId", callId);
+                main.putExtra("startedAtMs", startedAtMs);
+                try {
+                    startActivity(main);
+                } catch (Throwable ignored) {}
                 finish();
             }
         });

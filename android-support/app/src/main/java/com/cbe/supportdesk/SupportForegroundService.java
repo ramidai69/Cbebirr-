@@ -49,6 +49,11 @@ public class SupportForegroundService extends Service {
     private static volatile String sHandledCallKey = "";
     private static volatile String sHandledCallId = "";
     private static volatile long sHandledAtMs = 0L;
+    public static volatile boolean sCallUiBusy = false;
+
+    public static void setCallUiBusy(boolean busy) {
+        sCallUiBusy = busy;
+    }
 
     private ScheduledExecutorService scheduler;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -74,16 +79,17 @@ public class SupportForegroundService extends Service {
             String key = buildKey(callId, startedAtMs);
 
             if (ACTION_STOP_RING.equals(act)) {
-                markHandled(key);
+                markHandled(key, callId);
                 stopRingingStatic(this);
             } else if (ACTION_DECLINE_CALL.equals(act)) {
-                markHandled(key);
+                markHandled(key, callId);
                 stopRingingStatic(this);
                 SupportIncomingCallActivity.finishIfOpen(callId);
                 SupportStore.setAudioCallMode(this, false, false);
                 sendCallActionAsync("decline", callId);
             } else if (ACTION_ANSWER_CALL.equals(act)) {
-                markHandled(key);
+                sCallUiBusy = true;
+                markHandled(key, callId);
                 stopRingingStatic(this);
                 SupportIncomingCallActivity.finishIfOpen(callId);
                 SupportStore.setPendingCallAction(this, "answer_support_call", callId);
@@ -116,15 +122,16 @@ public class SupportForegroundService extends Service {
         return startedAtMs > 0L ? (callId + "_" + startedAtMs) : callId;
     }
 
-    private static void markHandled(String key) {
-        if (key != null && !key.isEmpty()) {
-            sHandledCallKey = key;
+    private static void markHandled(String key, String explicitCallId) {
+        String resolvedId = (explicitCallId != null && !explicitCallId.isEmpty()) ? explicitCallId : "";
+        if (resolvedId.isEmpty() && key != null && !key.isEmpty()) {
             int sep = key.lastIndexOf('_');
-            if (sep > 0) {
-                // Only extract callId if key wasn't already composite (keep both safe)
-                sHandledCallId = sActiveCallId != null && !sActiveCallId.isEmpty() ? sActiveCallId : sHandledCallId;
-            } else {
-                sHandledCallId = key;
+            resolvedId = sep > 0 ? key.substring(0, sep) : key;
+        }
+        if ((key != null && !key.isEmpty()) || !resolvedId.isEmpty()) {
+            sHandledCallKey = (key != null && !key.isEmpty()) ? key : resolvedId;
+            if (!resolvedId.isEmpty()) {
+                sHandledCallId = resolvedId;
             }
             sHandledAtMs = System.currentTimeMillis();
         }
@@ -264,9 +271,20 @@ public class SupportForegroundService extends Service {
             JSONObject json = new JSONObject(sb.toString());
             JSONArray ringing = json.optJSONArray("ringingCalls");
             if (ringing == null || ringing.length() == 0) {
-                sHandledCallKey = "";
-                sHandledCallId = "";
-                sHandledAtMs = 0L;
+                if (sHandledAtMs > 0L && (System.currentTimeMillis() - sHandledAtMs) > 120_000L) {
+                    sHandledCallKey = "";
+                    sHandledCallId = "";
+                    sHandledAtMs = 0L;
+                }
+                if (sRinging) {
+                    final String prevCallId = sActiveCallId;
+                    stopRingingStatic(this);
+                    SupportIncomingCallActivity.finishIfOpen(prevCallId);
+                }
+                return;
+            }
+
+            if (sCallUiBusy) {
                 if (sRinging) {
                     final String prevCallId = sActiveCallId;
                     stopRingingStatic(this);
@@ -283,7 +301,7 @@ public class SupportForegroundService extends Service {
             if (callId.isEmpty()) return;
 
             String callKey = buildKey(callId, startedAtMs);
-            boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 45_000L;
+            boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 120_000L;
             if (withinHandledWindow && (callKey.equals(sHandledCallKey) || callId.equals(sHandledCallId))) {
                 return;
             }

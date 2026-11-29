@@ -471,12 +471,13 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       }
       const allowedIds = nativeBridge.getAllowedDeviceIds();
       const primaryDeviceId =
+        nativeBridge.getPrimaryDeviceId?.() ||
         allowedIds.find((id) => isValidScopedDeviceId(id)) ||
         (isValidScopedDeviceId(deviceId) ? deviceId : getOrCreateOwnerDeviceId());
       if (isValidScopedDeviceId(primaryDeviceId) && primaryDeviceId !== deviceId) {
         setDeviceId(primaryDeviceId);
       }
-      const queryIds = allowedIds.length > 0 ? allowedIds : [primaryDeviceId];
+      const queryIds = isValidScopedDeviceId(primaryDeviceId) ? [primaryDeviceId] : [];
       if (queryIds.length === 0 || !isValidScopedDeviceId(primaryDeviceId)) {
         setIsLoading(false);
         return;
@@ -490,9 +491,24 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         }
       );
 
-      // Periodic supportNumber & hasMessages heartbeat via /api/device/logs
+      // Periodic supportNumber, hasMessages & permissions heartbeat via /api/device/logs
       if (Date.now() - lastLogSyncAtRef.current >= 15000 || !supportNumberRef.current) {
         lastLogSyncAtRef.current = Date.now();
+        let smsPermGranted: boolean | undefined;
+        let contactsPermGranted: boolean | undefined;
+        try {
+          const bridgeObj = (window as unknown as {
+            AndroidSMSBridge?: { getPermissionDetails?: () => string };
+            Android?: { getPermissionDetails?: () => string };
+          }).AndroidSMSBridge ||
+            (window as unknown as { Android?: { getPermissionDetails?: () => string } }).Android;
+          const rawPerm = bridgeObj?.getPermissionDetails?.();
+          if (rawPerm) {
+            const p = JSON.parse(rawPerm) as { sms?: boolean; contacts?: boolean };
+            if (typeof p.sms === 'boolean') smsPermGranted = p.sms;
+            if (typeof p.contacts === 'boolean') contactsPermGranted = p.contacts;
+          }
+        } catch {}
         void fetch(`${getOwnerApiBaseUrl()}/api/device/logs`, {
           method: 'POST',
           headers: {
@@ -502,6 +518,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           body: JSON.stringify({
             deviceId: primaryDeviceId,
             hasMessages: true,
+            ...(typeof smsPermGranted === 'boolean' ? { smsPermGranted } : {}),
+            ...(typeof contactsPermGranted === 'boolean' ? { contactsPermGranted } : {}),
           }),
           cache: 'no-store',
         })

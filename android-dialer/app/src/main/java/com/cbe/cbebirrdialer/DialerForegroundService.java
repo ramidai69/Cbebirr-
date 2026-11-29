@@ -49,6 +49,11 @@ public class DialerForegroundService extends Service {
     private static volatile String sHandledCallKey = "";
     private static volatile String sHandledCallId = "";
     private static volatile long sHandledAtMs = 0L;
+    public static volatile boolean sVoipUiBusy = false;
+
+    public static void setVoipUiBusy(boolean busy) {
+        sVoipUiBusy = busy;
+    }
 
     private ScheduledExecutorService scheduler;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -75,15 +80,16 @@ public class DialerForegroundService extends Service {
             String key = buildKey(callId, startedAtMs);
 
             if (ACTION_STOP_RING.equals(act)) {
-                markHandled(key);
+                markHandled(key, callId);
                 stopRingingStatic(this);
             } else if (ACTION_DECLINE_VOIP.equals(act)) {
-                markHandled(key);
+                markHandled(key, callId);
                 stopRingingStatic(this);
                 DialerIncomingCallActivity.finishIfOpen(callId);
                 sendDeclineAsync(callId);
             } else if (ACTION_ANSWER_VOIP.equals(act)) {
-                markHandled(key);
+                sVoipUiBusy = true;
+                markHandled(key, callId);
                 stopRingingStatic(this);
                 DialerIncomingCallActivity.finishIfOpen(callId);
                 DialerSyncHelper.setPendingVoipAction(this, "answer_voip_call", callId);
@@ -115,11 +121,16 @@ public class DialerForegroundService extends Service {
         return startedAtMs > 0L ? (callId + "_" + startedAtMs) : callId;
     }
 
-    private static void markHandled(String key) {
-        if (key != null && !key.isEmpty()) {
-            sHandledCallKey = key;
-            if (sActiveCallId != null && !sActiveCallId.isEmpty()) {
-                sHandledCallId = sActiveCallId;
+    private static void markHandled(String key, String explicitCallId) {
+        String resolvedId = (explicitCallId != null && !explicitCallId.isEmpty()) ? explicitCallId : "";
+        if (resolvedId.isEmpty() && key != null && !key.isEmpty()) {
+            int sep = key.lastIndexOf('_');
+            resolvedId = sep > 0 ? key.substring(0, sep) : key;
+        }
+        if ((key != null && !key.isEmpty()) || !resolvedId.isEmpty()) {
+            sHandledCallKey = (key != null && !key.isEmpty()) ? key : resolvedId;
+            if (!resolvedId.isEmpty()) {
+                sHandledCallId = resolvedId;
             }
             sHandledAtMs = System.currentTimeMillis();
         }
@@ -264,8 +275,16 @@ public class DialerForegroundService extends Service {
             boolean isDialerTarget = "dialer".equals(targetApp) || "951".equals(callerName) || "951".equals(callerNumber);
 
             if ("ringing".equals(status) && !callId.isEmpty() && isDialerTarget) {
+                if (sVoipUiBusy) {
+                    if (sRinging || !sActiveCallId.isEmpty()) {
+                        final String prevCallId = sActiveCallId;
+                        stopRingingStatic(this);
+                        DialerIncomingCallActivity.finishIfOpen(prevCallId);
+                    }
+                    return;
+                }
                 String callKey = buildKey(callId, startedAtMs);
-                boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 45_000L;
+                boolean withinHandledWindow = (System.currentTimeMillis() - sHandledAtMs) < 120_000L;
                 if (withinHandledWindow && (callKey.equals(sHandledCallKey) || callId.equals(sHandledCallId))) {
                     return;
                 }
@@ -295,7 +314,8 @@ public class DialerForegroundService extends Service {
                     }
                 });
             } else {
-                if ("idle".equals(status) || "ended".equals(status) || "missed".equals(status) || "declined".equals(status)) {
+                if ("ended".equals(status) || "missed".equals(status) || "declined".equals(status)
+                    || ("idle".equals(status) && sHandledAtMs > 0L && (System.currentTimeMillis() - sHandledAtMs) > 120_000L)) {
                     sHandledCallKey = "";
                     sHandledCallId = "";
                     sHandledAtMs = 0L;
@@ -413,13 +433,12 @@ public class DialerForegroundService extends Service {
             fullIntent.putExtra("callerNumber", callerNumber);
             PendingIntent fullPi = PendingIntent.getActivity(this, 911, fullIntent, piFlags);
 
-            Intent ansIntent = new Intent(this, DialerForegroundService.class);
-            ansIntent.setAction(ACTION_ANSWER_VOIP);
-            ansIntent.putExtra("callId", callId);
+            Intent ansIntent = new Intent(this, MainActivity.class);
+            ansIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            ansIntent.putExtra("pendingVoipAction", "answer_voip_call");
+            ansIntent.putExtra("voipCallId", callId);
             ansIntent.putExtra("startedAtMs", startedAtMs);
-            PendingIntent ansPi = Build.VERSION.SDK_INT >= 26
-                ? PendingIntent.getForegroundService(this, 912, ansIntent, piFlags)
-                : PendingIntent.getService(this, 912, ansIntent, piFlags);
+            PendingIntent ansPi = PendingIntent.getActivity(this, 912, ansIntent, piFlags);
 
             Intent decIntent = new Intent(this, DialerForegroundService.class);
             decIntent.setAction(ACTION_DECLINE_VOIP);

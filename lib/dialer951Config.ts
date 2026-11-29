@@ -96,7 +96,7 @@ export const CONFIG_951_STORAGE_KEY = 'cbe_dialer_951_config_v1';
 export const DIALER_951_LANG_SELECTED_KEY = 'cbe_dialer_951_lang_selected_v1';
 
 export const DEFAULT_951_CONFIG: Support951Config = {
-  configVersion: 6,
+  configVersion: 7,
   mode: 'hybrid',
   agentName: 'እድሪስ',
   voiceName: 'Charon',
@@ -142,7 +142,7 @@ export const DEFAULT_951_CONFIG: Support951Config = {
     enabled: true,
     maxRingSec: 25,
     playSurveyOnEnd: true,
-    fallbackToAiIfOffline: true,
+    fallbackToAiIfOffline: false,
   },
 };
 
@@ -197,7 +197,7 @@ export function load951Config(): Support951Config {
     const migrated: Support951Config = {
       ...DEFAULT_951_CONFIG,
       ...parsed,
-      configVersion: 6,
+      configVersion: 7,
       aiGreeting:
         typeof parsed.aiGreeting === 'string' && parsed.aiGreeting.trim()
           ? parsed.aiGreeting
@@ -242,9 +242,13 @@ export function load951Config(): Support951Config {
         ...parsedSupport,
         enabled: defaultSupportEnabled,
         maxRingSec: migratedSupportRingSec,
+        fallbackToAiIfOffline:
+          ver >= 7 && typeof parsedSupport.fallbackToAiIfOffline === 'boolean'
+            ? parsedSupport.fallbackToAiIfOffline
+            : false,
       },
     };
-    if (ver < 6) {
+    if (ver < 7) {
       try {
         localStorage.setItem(CONFIG_951_STORAGE_KEY, JSON.stringify(migrated));
       } catch {}

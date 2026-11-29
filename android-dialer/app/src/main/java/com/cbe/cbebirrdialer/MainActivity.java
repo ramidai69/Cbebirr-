@@ -280,6 +280,12 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         notifyBankingStateSynced();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                DialerSyncHelper.syncDialerWithServerAndLogs(MainActivity.this);
+            }
+        }).start();
         if (requestCode == DialerSyncHelper.REQ_DIALER_PERMISSIONS && onboardingChainActive) {
             DialerSyncHelper.startNextPermissionStep(this, 1);
         }
@@ -401,10 +407,15 @@ public class MainActivity extends Activity {
         if (pendingAction != null && !pendingAction.trim().isEmpty()) {
             String callId = intent.getStringExtra("voipCallId");
             String cleanCallId = callId != null ? callId : "";
-            DialerForegroundService.markCallHandledStatic(this, cleanCallId, 0L);
+            long startedAtMs = intent.getLongExtra("startedAtMs", 0L);
+            if ("answer_voip_call".equals(pendingAction.trim()) || "answer".equals(pendingAction.trim())) {
+                DialerForegroundService.setVoipUiBusy(true);
+            }
+            DialerForegroundService.markCallHandledStatic(this, cleanCallId, startedAtMs);
             DialerSyncHelper.setPendingVoipAction(this, pendingAction.trim(), cleanCallId);
             intent.removeExtra("pendingVoipAction");
             intent.removeExtra("voipCallId");
+            intent.removeExtra("startedAtMs");
         }
     }
 
@@ -413,7 +424,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 if (webView == null) return;
-                String json = DialerSyncHelper.consumePendingVoipActionJson(MainActivity.this);
+                String json = DialerSyncHelper.peekPendingVoipActionJson(MainActivity.this);
                 if (json == null || json.isEmpty()) return;
                 String safe = json.replace("\\", "\\\\").replace("'", "\\'");
                 String js = "try{if(window.onDialerPendingVoipAction){window.onDialerPendingVoipAction(JSON.parse('" + safe + "'));}}catch(e){}"
@@ -1116,6 +1127,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String consumePendingVoipAction() {
             return DialerSyncHelper.consumePendingVoipActionJson(mContext);
+        }
+
+        @JavascriptInterface
+        public void setVoipCallBusy(final boolean busy) {
+            DialerForegroundService.setVoipUiBusy(busy);
         }
 
         @JavascriptInterface

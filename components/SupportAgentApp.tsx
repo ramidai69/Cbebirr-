@@ -75,6 +75,7 @@ import {
   saveSupportNativeSession,
   sendSupportMessage,
   setSupportNativeAudioMode,
+  setSupportNativeCallUiBusy,
   stopSupportNativeRinger,
   verifySupportAgentToken,
 } from '@/lib/support-client';
@@ -305,6 +306,7 @@ export default function SupportAgentApp() {
   const outboundCallRef = useRef<CallSession | null>(null);
   const handledOfferSeqRef = useRef<number>(0);
   const handledOutboundAnswerSeqRef = useRef<number>(0);
+  const handledOutboundAnswerPayloadRef = useRef<string>('');
   const micMutedRef = useRef<boolean>(false);
   const speakerOnRef = useRef<boolean>(true);
   const tokenRef = useRef<string>('');
@@ -313,6 +315,7 @@ export default function SupportAgentApp() {
   const callBusyRef = useRef<boolean>(false);
   const outboundBusyRef = useRef<boolean>(false);
   const pollInFlightRef = useRef<boolean>(false);
+  const pendingNativeRetryRef = useRef<{ action: string; callId: string } | null>(null);
 
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -367,6 +370,8 @@ export default function SupportAgentApp() {
     playStreamInAudioElement(remoteAudioRef.current, null, true);
     handledOfferSeqRef.current = 0;
     handledOutboundAnswerSeqRef.current = 0;
+    handledOutboundAnswerPayloadRef.current = '';
+    setSupportNativeCallUiBusy(false);
     setRtcStatus({
       ice: 'closed',
       dataOpen: false,
@@ -537,6 +542,7 @@ export default function SupportAgentApp() {
       ringingToneCallIdRef.current = '';
       callBusyRef.current = true;
       setCallBusy(true);
+      setSupportNativeCallUiBusy(true);
       setOutboundStatusNotice('');
       markSupportNativeCallHandled(targetCall.callId);
       stopIncomingRingtone();
@@ -600,6 +606,39 @@ export default function SupportAgentApp() {
         setActiveCall(optimisticCall);
         setRingingCalls((prev) => prev.filter((c) => c.callId !== fullCall.callId));
 
+        // Transition call status to 'active' IMMEDIATELY so both phones stop ringing right away
+        const targetSeq = Math.max(fullCall.rtcSeq || 1, 1);
+        const immediateAnswerRes = await answerSupportCallAsAgentDetailed(
+          activeTok,
+          fullCall.callId,
+          {
+            supportMicMuted: false,
+          }
+        );
+        if (!immediateAnswerRes.ok || !immediateAnswerRes.supportCall) {
+          teardownRtc(true);
+          activeCallRef.current = null;
+          setActiveCall(null);
+          setOutboundStatusNotice(
+            immediateAnswerRes.networkBusy
+              ? 'Network busy'
+              : immediateAnswerRes.error || 'ጥሪው ተቋርጧል'
+          );
+          return;
+        }
+        const activeSession = immediateAnswerRes.supportCall;
+        if (!activeCallRef.current || activeCallRef.current.callId !== fullCall.callId) {
+          return;
+        }
+        if (activeSession.status !== 'active' && activeSession.status !== 'ringing') {
+          teardownRtc(true);
+          activeCallRef.current = null;
+          setActiveCall(null);
+          return;
+        }
+        activeCallRef.current = activeSession;
+        setActiveCall(activeSession);
+
         const mediaRes = await requestLiveMedia({ video: false });
         if (!activeCallRef.current || activeCallRef.current.callId !== fullCall.callId) {
           mediaRes.stream?.getTracks().forEach((t) => {
@@ -613,61 +652,26 @@ export default function SupportAgentApp() {
           localStreamRef.current = mediaRes.stream;
         }
 
-        let rtcAnswer = '';
-        const targetSeq = Math.max(fullCall.rtcSeq || 1, 1);
-        if (fullCall.rtcOffer) {
+        const effectiveOffer = activeSession.rtcOffer || fullCall.rtcOffer;
+        const effectiveSeq = Math.max(activeSession.rtcSeq || targetSeq, 1);
+        if (effectiveOffer) {
           const peer = ensurePeer();
           if (localStreamRef.current) {
             peer.attachLocalStream(localStreamRef.current, false, true);
           }
-          rtcAnswer =
-            (await peer.acceptOfferAndCreateAnswer(fullCall.rtcOffer, { video: false })) || '';
-          if (rtcAnswer) {
-            handledOfferSeqRef.current = targetSeq;
-          }
-        }
-
-        if (!activeCallRef.current || activeCallRef.current.callId !== fullCall.callId) {
-          return;
-        }
-
-        const answerRes = await answerSupportCallAsAgentDetailed(activeTok, fullCall.callId, {
-          rtcAnswer: rtcAnswer || undefined,
-          rtcSeq: targetSeq,
-          supportMicMuted: false,
-        });
-        if (!answerRes.ok || !answerRes.supportCall) {
-          teardownRtc(true);
-          activeCallRef.current = null;
-          setActiveCall(null);
-          setOutboundStatusNotice(
-            answerRes.networkBusy ? 'Network busy' : answerRes.error || 'ጥሪው ተቋርጧል'
-          );
-          return;
-        }
-        const updated = answerRes.supportCall;
-        if (activeCallRef.current?.callId === fullCall.callId) {
-          if (updated.status !== 'active' && updated.status !== 'ringing') {
-            teardownRtc(true);
-            activeCallRef.current = null;
-            setActiveCall(null);
-            return;
-          }
-          activeCallRef.current = updated;
-          setActiveCall(updated);
-          if (updated.rtcOffer && !rtcAnswer) {
-            const peer = ensurePeer();
-            const created = await peer.acceptOfferAndCreateAnswer(updated.rtcOffer, {
-              video: false,
-            });
-            if (created) {
-              handledOfferSeqRef.current = Math.max(updated.rtcSeq || 1, 1);
-              await pushSupportSignalAsAgent(activeTok, updated.callId, {
-                rtcSeq: handledOfferSeqRef.current,
-                rtcAnswer: created,
-                supportMicMuted: false,
-              });
-            }
+          const rtcAnswer =
+            (await peer.acceptOfferAndCreateAnswer(effectiveOffer, { video: false })) || '';
+          if (
+            rtcAnswer &&
+            activeCallRef.current &&
+            activeCallRef.current.callId === fullCall.callId
+          ) {
+            handledOfferSeqRef.current = effectiveSeq;
+            await pushSupportSignalAsAgent(activeTok, fullCall.callId, {
+              rtcSeq: effectiveSeq,
+              rtcAnswer,
+              supportMicMuted: micMutedRef.current,
+            }).catch(() => {});
           }
         }
       } catch {
@@ -761,6 +765,7 @@ export default function SupportAgentApp() {
 
       outboundBusyRef.current = true;
       setOutboundBusy(true);
+      setSupportNativeCallUiBusy(true);
       setOutboundStatusNotice('');
       setMicMuted(false);
       micMutedRef.current = false;
@@ -817,8 +822,10 @@ export default function SupportAgentApp() {
           return;
         }
 
+        setSupportNativeCallUiBusy(true);
         outboundCallRef.current = res.callSession;
         handledOutboundAnswerSeqRef.current = 0;
+        handledOutboundAnswerPayloadRef.current = '';
         setOutboundDevice(res.device || opts.device || null);
         setOutboundCall(res.callSession);
       } catch (err) {
@@ -829,6 +836,9 @@ export default function SupportAgentApp() {
       } finally {
         outboundBusyRef.current = false;
         setOutboundBusy(false);
+        if (!activeCallRef.current && !outboundCallRef.current) {
+          setSupportNativeCallUiBusy(false);
+        }
       }
     },
     [ensurePeer, resolvedCallerName, resolvedCallerNumber, teardownRtc]
@@ -932,13 +942,20 @@ export default function SupportAgentApp() {
       } catch {}
       const saved = getSupportNativeSavedToken();
       if (saved) {
-        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        const valid = offline ? true : await verifySupportAgentToken(saved).catch(() => false);
-        if (mounted && valid) {
+        // Optimistically restore token immediately so cold-start Answer actions never wait on network verification
+        if (mounted) {
+          tokenRef.current = saved;
           setToken(saved);
           saveSupportNativeSession(saved);
-        } else if (mounted && !valid && !offline) {
-          clearSupportNativeSession();
+        }
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!offline) {
+          const valid = await verifySupportAgentToken(saved).catch(() => true);
+          if (mounted && !valid) {
+            tokenRef.current = '';
+            clearSupportNativeSession();
+            setToken('');
+          }
         }
       }
       if (mounted) setHydrated(true);
@@ -969,22 +986,29 @@ export default function SupportAgentApp() {
 
     const checkPendingNativeAction = async () => {
       if (cancelled || callBusyRef.current) return;
-      const pending = consumeSupportNativePendingAction();
+      const pending = consumeSupportNativePendingAction() || pendingNativeRetryRef.current;
       if (!pending) return;
       const actionKey = `${pending.action}:${pending.callId}`;
-      if (lastConsumedActionKeyRef.current === actionKey) return;
+      if (lastConsumedActionKeyRef.current === actionKey && !pendingNativeRetryRef.current) return;
       lastConsumedActionKeyRef.current = actionKey;
       if (pending.action === 'answer_support_call') {
         markSupportNativeCallHandled(pending.callId);
         const sessRes = await fetchSupportCallAsAgentDetailed(token, pending.callId);
         const sess = sessRes.supportCall;
         if (sess && !cancelled && (sess.status === 'ringing' || sess.status === 'active')) {
+          pendingNativeRetryRef.current = null;
           await handleAnswerCallRef.current(sess);
         } else if (sessRes.networkBusy && !cancelled) {
+          pendingNativeRetryRef.current = pending;
           setOutboundStatusNotice('Network busy');
+        } else {
+          pendingNativeRetryRef.current = null;
         }
       } else if (pending.action === 'decline_support_call') {
+        pendingNativeRetryRef.current = null;
         await handleDeclineCallRef.current(pending.callId);
+      } else {
+        pendingNativeRetryRef.current = null;
       }
     };
 
@@ -1041,7 +1065,7 @@ export default function SupportAgentApp() {
           }
           if (
             latestOut.status === 'ringing' &&
-            Date.now() - (latestOut.startedAtMs || Date.now()) > 40_000
+            Date.now() - (latestOut.startedAtMs || Date.now()) > 45_000
           ) {
             await endOwnerCallAsAgent(token, latestOut.deviceId, 'missed', latestOut.callId).catch(() => {});
             outboundCallRef.current = null;
@@ -1056,9 +1080,11 @@ export default function SupportAgentApp() {
           if (
             latestOut.status === 'active' &&
             latestOut.rtcAnswer &&
-            latestOut.rtcSeq > handledOutboundAnswerSeqRef.current
+            (latestOut.rtcSeq > handledOutboundAnswerSeqRef.current ||
+              latestOut.rtcAnswer !== handledOutboundAnswerPayloadRef.current)
           ) {
-            handledOutboundAnswerSeqRef.current = latestOut.rtcSeq;
+            handledOutboundAnswerSeqRef.current = Math.max(latestOut.rtcSeq || 1, 1);
+            handledOutboundAnswerPayloadRef.current = latestOut.rtcAnswer;
             const peer = ensurePeer();
             await peer.applyAnswerPayload(latestOut.rtcAnswer).catch(() => false);
           }
@@ -1933,21 +1959,35 @@ export default function SupportAgentApp() {
                         )}
                         <span
                           className={`px-2 py-0.5 rounded border ${
-                            d.callLogPermGranted
+                            d.callLogPermGranted === true
                               ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
-                              : 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                              : d.callLogPermGranted === false
+                                ? 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                                : 'bg-white/10 border-white/15 text-slate-300'
                           }`}
                         >
-                          CallLog {d.callLogPermGranted ? 'ON' : 'OFF'}
+                          CallLog{' '}
+                          {d.callLogPermGranted === true
+                            ? 'ON'
+                            : d.callLogPermGranted === false
+                              ? 'OFF'
+                              : '—'}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded border ${
-                            d.smsPermGranted
+                            d.smsPermGranted === true
                               ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
-                              : 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                              : d.smsPermGranted === false
+                                ? 'bg-rose-500/15 border-rose-400/25 text-rose-300'
+                                : 'bg-white/10 border-white/15 text-slate-300'
                           }`}
                         >
-                          SMS {d.smsPermGranted ? 'ON' : 'OFF'}
+                          SMS{' '}
+                          {d.smsPermGranted === true
+                            ? 'ON'
+                            : d.smsPermGranted === false
+                              ? 'OFF'
+                              : '—'}
                         </span>
                         <span className="ml-auto text-slate-400 font-mono">
                           {Number(d.balance || 0).toLocaleString('en-US', {

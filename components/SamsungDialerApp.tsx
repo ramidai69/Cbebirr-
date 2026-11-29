@@ -1526,6 +1526,7 @@ export default function SamsungDialerApp() {
     stopIncomingRingtone();
     const bridge = getDialerBridge();
     try {
+      bridge?.setVoipCallBusy?.(false);
       bridge?.stopVoipRinger?.();
       bridge?.setVoipCallAudioMode?.(false, false);
     } catch {}
@@ -1651,6 +1652,7 @@ export default function SamsungDialerApp() {
     stopIncomingRingtone();
     try {
       const bridge = getDialerBridge();
+      bridge?.setVoipCallBusy?.(true);
       bridge?.markVoipCallHandled?.(cur.callId || '');
       bridge?.stopVoipRinger?.();
       bridge?.setVoipCallAudioMode?.(true, incoming951SpeakerOnRef.current);
@@ -1681,6 +1683,45 @@ export default function SamsungDialerApp() {
       incoming951CallRef.current = optimisticActive;
       setIncoming951Call(optimisticActive);
 
+      // Immediately transition call session to 'active' so caller & foreground poller stop ringing right away
+      const ansRes = await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': devId,
+        },
+        body: JSON.stringify({
+          action: 'answer',
+          deviceId: devId,
+          callId: cur.callId,
+          callMode: 'audio',
+          startedAtMs: cur.startedAtMs,
+          micMuted: false,
+        }),
+      });
+      if (!ansRes.ok) {
+        incoming951CallRef.current = null;
+        teardownIncoming951Rtc(true);
+        setIncoming951Call(null);
+        setIncoming951ElapsedSec(0);
+        flashIncoming951Notice(ansRes.status >= 502 ? 'Network busy' : 'Call unavailable');
+        return;
+      }
+      const ansData = await ansRes.json();
+      const activeSess = (ansData?.callSession || optimisticActive) as CallSession;
+      if (!incoming951CallRef.current || incoming951CallRef.current.callId !== cur.callId) {
+        return;
+      }
+      incoming951CallRef.current = activeSess;
+      setIncoming951Call(activeSess);
+
+      const logNumber = (cur.callerNumber || cur.callerName || '951').trim();
+      const logName =
+        cur.callerName && cur.callerName !== logNumber
+          ? cur.callerName
+          : 'CBE Customer Support';
+      recordRecentEntry(logNumber, logName, 'incoming');
+
       const media = await requestLiveMedia({ video: false });
       if (!incoming951CallRef.current || incoming951CallRef.current.callId !== cur.callId) {
         media.stream?.getTracks().forEach((t) => {
@@ -1696,55 +1737,30 @@ export default function SamsungDialerApp() {
         peer.attachLocalStream(media.stream, false, true);
       }
 
-      let rtcAnswer = '';
-      if (cur.rtcOffer) {
-        const ans = await peer.acceptOfferAndCreateAnswer(cur.rtcOffer, { video: false });
-        if (ans) {
-          rtcAnswer = ans;
-          incoming951HandledOfferSeqRef.current = cur.rtcSeq || 1;
+      const effectiveOffer = activeSess.rtcOffer || cur.rtcOffer;
+      const effectiveSeq = Math.max(activeSess.rtcSeq || cur.rtcSeq || 1, 1);
+      if (effectiveOffer) {
+        const ans = await peer.acceptOfferAndCreateAnswer(effectiveOffer, { video: false });
+        if (ans && incoming951CallRef.current && incoming951CallRef.current.callId === cur.callId) {
+          incoming951HandledOfferSeqRef.current = effectiveSeq;
+          await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-device-id': devId,
+            },
+            body: JSON.stringify({
+              action: 'signal',
+              role: 'client',
+              deviceId: devId,
+              callId: cur.callId,
+              rtcAnswer: ans,
+              rtcSeq: effectiveSeq,
+              micMuted: incoming951MutedRef.current,
+            }),
+          }).catch(() => {});
         }
       }
-
-      if (!incoming951CallRef.current || incoming951CallRef.current.callId !== cur.callId) {
-        return;
-      }
-
-      const res = await fetch(`${getOwnerApiBaseUrl()}/api/owner/call`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-device-id': devId,
-        },
-        body: JSON.stringify({
-          action: 'answer',
-          deviceId: devId,
-          callId: cur.callId,
-          callMode: 'audio',
-          startedAtMs: cur.startedAtMs,
-          ...(rtcAnswer ? { rtcAnswer, rtcSeq: cur.rtcSeq || 1 } : {}),
-          micMuted: false,
-        }),
-      });
-      if (!res.ok) {
-        incoming951CallRef.current = null;
-        teardownIncoming951Rtc(true);
-        setIncoming951Call(null);
-        setIncoming951ElapsedSec(0);
-        flashIncoming951Notice(res.status >= 502 ? 'Network busy' : 'Call unavailable');
-        return;
-      }
-      const data = await res.json();
-      if (data?.callSession) {
-        const updated = data.callSession as CallSession;
-        incoming951CallRef.current = updated;
-        setIncoming951Call(updated);
-      }
-      const logNumber = (cur.callerNumber || cur.callerName || '951').trim();
-      const logName =
-        cur.callerName && cur.callerName !== logNumber
-          ? cur.callerName
-          : 'CBE Customer Support';
-      recordRecentEntry(logNumber, logName, 'incoming');
     } catch {
       incoming951CallRef.current = null;
       teardownIncoming951Rtc(true);
@@ -1818,9 +1834,13 @@ export default function SamsungDialerApp() {
       if (!payload || !payload.action) return;
       const act = String(payload.action).toLowerCase().trim();
       const cid = String(payload.callId || '').trim();
+      try {
+        getDialerBridge()?.consumePendingVoipAction?.();
+      } catch {}
       if (act === 'answer' || act === 'answer_voip_call') {
         incoming951AutoAnswerCallIdRef.current = cid || '__any__';
         try {
+          getDialerBridge()?.setVoipCallBusy?.(true);
           getDialerBridge()?.markVoipCallHandled?.(cid);
           getDialerBridge()?.stopVoipRinger?.();
         } catch {}

@@ -51,12 +51,27 @@ class MainActivity : AppCompatActivity() {
         continueStartupPermissionFlow()
     }
 
+    private fun triggerImmediatePermissionSync() {
+        try {
+            val i = Intent(this, SmsSyncService::class.java).apply {
+                action = SmsSyncService.ACTION_UPLOAD_NOW
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this, i)
+            } else {
+                startService(i)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private val smsRoleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { _ ->
         permissionFlowRunning = false
         continueStartupPermissionFlow()
         triggerSystemSmsMirrorSync()
+        triggerImmediatePermissionSync()
         refreshWebViewMessages()
     }
 
@@ -67,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         continueStartupPermissionFlow()
         refreshWebViewMessages()
         ensureBackgroundSyncService()
+        triggerImmediatePermissionSync()
     }
 
     private val contactsPermLauncher = registerForActivityResult(
@@ -80,6 +96,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         refreshWebViewMessages()
+        triggerImmediatePermissionSync()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -93,7 +110,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         NotificationHelper.ensureChannels(this)
-        LocalMessageStore.migrateDeviceIsolationV1(this)
+        LocalMessageStore.migrateDeviceIsolationV2(this)
         syncExecutor.execute {
             LocalMessageStore.syncFromBankingProvider(this)
         }

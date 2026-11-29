@@ -110,6 +110,7 @@ interface AndroidSupportBridge {
   stopRinger?: () => void;
   markCallHandled?: (callId: string) => void;
   setAudioCallMode?: (active: boolean, speakerOn: boolean) => void;
+  setCallUiBusy?: (busy: boolean) => void;
   requestOverlayAndBattery?: () => void;
 }
 
@@ -120,6 +121,13 @@ function getSupportNativeBridge(): AndroidSupportBridge | null {
     Android?: AndroidSupportBridge;
   };
   return w.AndroidSupport || w.Android || null;
+}
+
+export function setSupportNativeCallUiBusy(busy: boolean): void {
+  try {
+    const bridge = getSupportNativeBridge();
+    bridge?.setCallUiBusy?.(busy);
+  } catch {}
 }
 
 export function saveSupportNativeSession(token: string): void {

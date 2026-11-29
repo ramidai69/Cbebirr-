@@ -87,7 +87,7 @@ public final class SupportStore {
             .remove(KEY_PENDING_CALL_ID)
             .remove(KEY_PENDING_AT_MS)
             .apply();
-        if (atMs > 0L && (System.currentTimeMillis() - atMs) > 60_000L) {
+        if (atMs > 0L && (System.currentTimeMillis() - atMs) > 90_000L) {
             return "";
         }
         try {
