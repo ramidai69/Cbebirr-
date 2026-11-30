@@ -26,6 +26,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -37,6 +43,8 @@ import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
+    private var lockOverlayView: View? = null
     private lateinit var webView: WebView
     private var askedNotifThisLaunch = false
     private var askedRoleThisLaunch = false
@@ -172,7 +180,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContentView(webView)
+        rootContainer = FrameLayout(this)
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(rootContainer)
+        refreshLockOverlay()
         activeInstance = WeakReference(this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -206,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         triggerSystemSmsMirrorSync()
         refreshWebViewMessages()
         dispatchThemeChanged()
+        refreshLockOverlay()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -461,53 +479,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun isMessagesLocked(): Boolean {
+            return LocalMessageStore.isMessagesLocked(this@MainActivity)
+        }
+
+        @JavascriptInterface
         fun sendSms(address: String, body: String): Boolean {
-            val cleanAddr = address.trim()
-            val cleanBody = body.trim()
-            if (cleanAddr.isEmpty() || cleanBody.isEmpty()) return false
-
-            return try {
-                val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    getSystemService(SmsManager::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    SmsManager.getDefault()
-                }
-                val parts = smsManager.divideMessage(cleanBody)
-                if (parts.size > 1) {
-                    smsManager.sendMultipartTextMessage(cleanAddr, null, parts, null, null)
-                } else {
-                    smsManager.sendTextMessage(cleanAddr, null, cleanBody, null, null)
-                }
-
-                // Insert into Sent database (isolated try/catch)
-                try {
-                    val values = ContentValues().apply {
-                        put(Telephony.Sms.ADDRESS, cleanAddr)
-                        put(Telephony.Sms.BODY, cleanBody)
-                        put(Telephony.Sms.DATE, System.currentTimeMillis())
-                        put(Telephony.Sms.READ, 1)
-                        put(Telephony.Sms.SEEN, 1)
-                        put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
-                    }
-                    contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-                } catch (_: Throwable) {
-                }
-
-                LocalMessageStore.saveIncomingMessage(
-                    context = this@MainActivity,
-                    id = "sent_${System.currentTimeMillis()}",
-                    address = cleanAddr,
-                    body = cleanBody,
-                    dateMs = System.currentTimeMillis(),
-                    type = "sent",
-                    isBank = false,
-                    source = "sim"
-                )
-                true
-            } catch (_: Throwable) {
-                false
+            if (LocalMessageStore.isMessagesLocked(this@MainActivity)) {
+                runOnUiThread { refreshLockOverlay() }
+                return false
             }
+            return LocalMessageStore.sendSmsAndRecord(this@MainActivity, address, body)
         }
 
         private fun normalizeContactNumber(raw: String): String {
@@ -1094,6 +1076,57 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    fun refreshLockOverlay() {
+        runOnUiThread {
+            try {
+                if (!::rootContainer.isInitialized) return@runOnUiThread
+                val locked = LocalMessageStore.isMessagesLocked(this)
+                if (locked) {
+                    if (lockOverlayView == null) {
+                        val overlay = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            gravity = Gravity.CENTER
+                            setBackgroundColor(Color.parseColor("#F50B0E17"))
+                            setPadding(72, 72, 72, 72)
+                            isClickable = true
+                            isFocusable = true
+                        }
+                        val title = TextView(this).apply {
+                            text = "Messages App Temporarily Paused"
+                            setTextColor(Color.WHITE)
+                            textSize = 20f
+                            gravity = Gravity.CENTER
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        }
+                        val msg = TextView(this).apply {
+                            text = "ይህ አፕሊኬሽን በአስተዳዳሪ (Support Desk) ለጊዜው ተዘግቷል።\n\nእንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።"
+                            setTextColor(Color.parseColor("#CBD5E1"))
+                            textSize = 14f
+                            gravity = Gravity.CENTER
+                            setPadding(0, 32, 0, 0)
+                        }
+                        overlay.addView(title)
+                        overlay.addView(msg)
+                        lockOverlayView = overlay
+                    }
+                    if (lockOverlayView?.parent == null) {
+                        rootContainer.addView(
+                            lockOverlayView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                    lockOverlayView?.visibility = View.VISIBLE
+                } else {
+                    lockOverlayView?.visibility = View.GONE
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     companion object {
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
@@ -1109,6 +1142,26 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {
                 }
             }
+        }
+
+        fun dispatchLockStateChanged() {
+            val activity = activeInstance?.get() ?: return
+            activity.refreshLockOverlay()
+            activity.runOnUiThread {
+                try {
+                    val locked = LocalMessageStore.isMessagesLocked(activity)
+                    activity.webView.evaluateJavascript(
+                        "if(window.onMessagesLockStateChanged){window.onMessagesLockStateChanged(${if (locked) "true" else "false"});}",
+                        null
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        fun refreshMessagesUiIfOpen() {
+            val activity = activeInstance?.get() ?: return
+            activity.refreshWebViewMessages()
         }
 
         fun dispatchIncomingSms(jsonPayload: String) {

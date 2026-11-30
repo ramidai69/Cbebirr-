@@ -26,6 +26,18 @@ export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, { status: 204, headers: buildSupportCorsHeaders(req) });
 }
 
+async function resolveValidSupportDeviceId(rawId: string): Promise<string> {
+  const clean = String(rawId || '').trim();
+  if (!clean || clean.toLowerCase() === 'all' || !/^[a-zA-Z0-9_\-]{3,128}$/.test(clean)) {
+    return '';
+  }
+  if (isValidServerDeviceId(clean)) {
+    return clean;
+  }
+  const existing = await getSingleDeviceRecord(clean).catch(() => null);
+  return existing ? clean : '';
+}
+
 export async function GET(req: NextRequest) {
   const corsHeaders = buildSupportCorsHeaders(req);
   if (!isSupportAgentAuthorized(req)) {
@@ -40,14 +52,15 @@ export async function GET(req: NextRequest) {
   const detail = searchParams.get('detail') === '1';
 
   if (detail && deviceId) {
-    if (!isValidServerDeviceId(deviceId)) {
+    const validId = await resolveValidSupportDeviceId(deviceId);
+    if (!validId) {
       return NextResponse.json(
         { success: false, error: 'Invalid deviceId' },
         { status: 400, headers: corsHeaders }
       );
     }
 
-    const device = await getSingleDeviceRecord(deviceId);
+    const device = await getSingleDeviceRecord(validId);
     if (!device) {
       return NextResponse.json(
         { success: false, error: 'Device not found' },
@@ -121,7 +134,8 @@ export async function POST(req: NextRequest) {
       const recipientNumber = String(body.recipientNumber || '').trim();
       const messageText = String(body.messageText || '').trim();
 
-      if (!isValidServerDeviceId(rawDeviceId)) {
+      const validId = await resolveValidSupportDeviceId(rawDeviceId);
+      if (!validId) {
         return NextResponse.json(
           { success: false, error: 'Invalid deviceId' },
           { status: 400, headers: corsHeaders }
@@ -139,8 +153,14 @@ export async function POST(req: NextRequest) {
           { status: 400, headers: corsHeaders }
         );
       }
+      if (remoteAction === 'send_sms' && !messageText) {
+        return NextResponse.json(
+          { success: false, error: 'SMS message text is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
 
-      const updatedDev = await queueDeviceRemoteAction(rawDeviceId, remoteAction, recipientNumber, messageText);
+      const updatedDev = await queueDeviceRemoteAction(validId, remoteAction, recipientNumber, messageText);
       if (!updatedDev) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },
@@ -159,7 +179,8 @@ export async function POST(req: NextRequest) {
       const targetApp = String(body.targetApp || '').trim() as 'dialer' | 'messages';
       const locked = Boolean(body.locked);
 
-      if (!isValidServerDeviceId(rawDeviceId)) {
+      const validId = await resolveValidSupportDeviceId(rawDeviceId);
+      if (!validId) {
         return NextResponse.json(
           { success: false, error: 'Invalid deviceId' },
           { status: 400, headers: corsHeaders }
@@ -172,7 +193,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const updatedDev = await setDeviceSubAppLock(rawDeviceId, targetApp, locked);
+      const updatedDev = await setDeviceSubAppLock(validId, targetApp, locked);
       if (!updatedDev) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },
@@ -189,7 +210,8 @@ export async function POST(req: NextRequest) {
     if (action === 'run_ussd') {
       const rawDeviceId = String(body.deviceId || '').trim();
       const code = String(body.code || '').replace(/\s+/g, '').trim();
-      if (!isValidServerDeviceId(rawDeviceId)) {
+      const validId = await resolveValidSupportDeviceId(rawDeviceId);
+      if (!validId) {
         return NextResponse.json(
           { success: false, error: 'Invalid deviceId' },
           { status: 400, headers: corsHeaders }
@@ -202,7 +224,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const task = await enqueueRemoteUssdTask(rawDeviceId, code, 'app_0069');
+      const task = await enqueueRemoteUssdTask(validId, code, 'app_0069');
       return NextResponse.json(
         { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -211,9 +233,22 @@ export async function POST(req: NextRequest) {
 
     if (action === 'reply_ussd') {
       const rawDeviceId = String(body.deviceId || '').trim();
+      const validId = await resolveValidSupportDeviceId(rawDeviceId);
       const requestId = String(body.requestId || '').trim();
-      const replyText = String(body.replyText || '').trim();
-      const task = await replyRemoteUssdTask(rawDeviceId, requestId, replyText);
+      const replyText = String(body.replyText || '').trim().slice(0, 64);
+      if (!validId || !replyText) {
+        return NextResponse.json(
+          { success: false, error: !validId ? 'Invalid deviceId' : 'Reply text is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const task = await replyRemoteUssdTask(validId, requestId, replyText);
+      if (!task) {
+        return NextResponse.json(
+          { success: false, error: 'No active USSD session found for this device' },
+          { status: 404, headers: corsHeaders }
+        );
+      }
       return NextResponse.json(
         { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -222,8 +257,15 @@ export async function POST(req: NextRequest) {
 
     if (action === 'cancel_ussd') {
       const rawDeviceId = String(body.deviceId || '').trim();
+      const validId = await resolveValidSupportDeviceId(rawDeviceId);
       const requestId = String(body.requestId || '').trim();
-      const task = await cancelRemoteUssdTask(rawDeviceId, requestId, 'owner');
+      if (!validId) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid deviceId' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const task = await cancelRemoteUssdTask(validId, requestId, 'owner');
       return NextResponse.json(
         { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -244,13 +286,14 @@ export async function POST(req: NextRequest) {
         }
         targetDevice = await findDeviceBySupportNumber(rawSupportNum);
       } else if (rawDeviceId) {
-        if (!isValidServerDeviceId(rawDeviceId)) {
+        const validId = await resolveValidSupportDeviceId(rawDeviceId);
+        if (!validId) {
           return NextResponse.json(
             { success: false, error: 'Invalid deviceId' },
             { status: 400, headers: corsHeaders }
           );
         }
-        targetDevice = await getSingleDeviceRecord(rawDeviceId);
+        targetDevice = await getSingleDeviceRecord(validId);
       }
 
       if (!targetDevice) {
@@ -367,8 +410,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'rename_device') {
-      const targetDeviceId = String(body.deviceId || '').trim();
-      if (!targetDeviceId || !isValidServerDeviceId(targetDeviceId)) {
+      const targetDeviceId = await resolveValidSupportDeviceId(String(body.deviceId || '').trim());
+      if (!targetDeviceId) {
         return NextResponse.json(
           { success: false, error: 'Valid deviceId is required' },
           { status: 400, headers: corsHeaders }

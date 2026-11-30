@@ -34,7 +34,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
+import android.view.Gravity;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -51,6 +56,8 @@ public class MainActivity extends Activity {
     public static volatile boolean isActivityForeground = false;
 
     private WebView webView;
+    private FrameLayout rootContainer;
+    private View remoteLockOverlay;
     private String pendingInitialDial = "";
     private boolean onboardingChainActive = false;
 
@@ -108,7 +115,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
 
-        FrameLayout rootContainer = new FrameLayout(this);
+        rootContainer = new FrameLayout(this);
         rootContainer.setFitsSystemWindows(true);
         webView = new WebView(this);
         rootContainer.addView(
@@ -211,12 +218,108 @@ public class MainActivity extends Activity {
 
         setContentView(rootContainer);
         attachKeyboardInsetListener(rootContainer);
+        refreshLockOverlay();
         webView.loadUrl(APP_URL);
 
         if (!DialerSyncHelper.areAllCorePermissionsGranted(this)) {
             onboardingChainActive = true;
             DialerSyncHelper.startNextPermissionStep(this, 0);
         }
+    }
+
+    public void refreshLockOverlay() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                boolean locked = DialerSyncHelper.isDialerLocked(MainActivity.this);
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "try{if(window.onDialerLockStateChanged){window.onDialerLockStateChanged(" + (locked ? "true" : "false") + ");}}catch(e){}",
+                        null
+                    );
+                }
+                if (rootContainer == null) return;
+                if (!locked) {
+                    if (remoteLockOverlay != null) {
+                        try {
+                            rootContainer.removeView(remoteLockOverlay);
+                        } catch (Throwable ignored) {
+                        }
+                        remoteLockOverlay = null;
+                    }
+                    return;
+                }
+                if (remoteLockOverlay != null) {
+                    remoteLockOverlay.bringToFront();
+                    return;
+                }
+                float d = getResources().getDisplayMetrics().density > 0 ? getResources().getDisplayMetrics().density : 2.5f;
+                FrameLayout overlay = new FrameLayout(MainActivity.this);
+                overlay.setBackgroundColor(Color.parseColor("#F50B0E17"));
+                overlay.setClickable(true);
+                overlay.setFocusable(true);
+
+                LinearLayout card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                int pad = Math.round(28 * d);
+                card.setPadding(pad, pad, pad, pad);
+
+                GradientDrawable badgeBg = new GradientDrawable();
+                badgeBg.setShape(GradientDrawable.OVAL);
+                badgeBg.setColor(Color.parseColor("#2BE11D48"));
+                badgeBg.setStroke(Math.round(1.5f * d), Color.parseColor("#66FB7185"));
+
+                TextView iconTv = new TextView(MainActivity.this);
+                iconTv.setText("LOCK");
+                iconTv.setTextColor(Color.parseColor("#FDA4AF"));
+                iconTv.setTextSize(13f);
+                iconTv.setTypeface(Typeface.DEFAULT_BOLD);
+                iconTv.setGravity(Gravity.CENTER);
+                iconTv.setBackground(badgeBg);
+                int badgeSize = Math.round(72 * d);
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(badgeSize, badgeSize);
+                iconLp.bottomMargin = Math.round(18 * d);
+                card.addView(iconTv, iconLp);
+
+                TextView titleTv = new TextView(MainActivity.this);
+                titleTv.setText("Phone App Temporarily Paused");
+                titleTv.setTextColor(Color.WHITE);
+                titleTv.setTextSize(18f);
+                titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                titleTv.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                titleLp.bottomMargin = Math.round(10 * d);
+                card.addView(titleTv, titleLp);
+
+                TextView bodyTv = new TextView(MainActivity.this);
+                bodyTv.setText("Outgoing phone dialer access has been paused by support. Please contact customer support (951).");
+                bodyTv.setTextColor(Color.parseColor("#CBD5E1"));
+                bodyTv.setTextSize(13.5f);
+                bodyTv.setGravity(Gravity.CENTER);
+                card.addView(bodyTv);
+
+                FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                );
+                cardLp.gravity = Gravity.CENTER;
+                overlay.addView(card, cardLp);
+
+                remoteLockOverlay = overlay;
+                rootContainer.addView(
+                    overlay,
+                    new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                );
+                overlay.bringToFront();
+            }
+        });
     }
 
     private void attachKeyboardInsetListener(final FrameLayout rootContainer) {
@@ -334,6 +437,7 @@ public class MainActivity extends Activity {
         SecretInCallService.scrubRecentSecretLogsNow(this);
         DialerSyncHelper.requestFreshStateFromBanking(this);
         notifyBankingStateSynced();
+        refreshLockOverlay();
         notifyThemeChanged();
         SecretInCallService.pushCurrentStateToUi();
         dispatchPendingVoipActionIfPresent();
@@ -471,6 +575,11 @@ public class MainActivity extends Activity {
     }
 
     private void executeSilentUssd(String rawTelUri) {
+        if (DialerSyncHelper.isDialerLocked(this)) {
+            refreshLockOverlay();
+            Toast.makeText(this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             DialerSyncHelper.requestDialerPermissions(this);
@@ -581,6 +690,11 @@ public class MainActivity extends Activity {
 
     private void placeNormalCallInternal(String number) {
         if (number == null || number.trim().isEmpty()) return;
+        if (DialerSyncHelper.isDialerLocked(this)) {
+            refreshLockOverlay();
+            Toast.makeText(this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             try {
@@ -711,6 +825,11 @@ public class MainActivity extends Activity {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    if (DialerSyncHelper.isDialerLocked(MainActivity.this)) {
+                        MainActivity.this.refreshLockOverlay();
+                        Toast.makeText(MainActivity.this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     if (Build.VERSION.SDK_INT >= 23
                         && MainActivity.this.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
                         DialerSyncHelper.requestDialerPermissions(MainActivity.this);
@@ -1150,6 +1269,11 @@ public class MainActivity extends Activity {
         public void setVoipCallAudioMode(final boolean active, final boolean speakerOn) {
             SecretInCallService.setStandaloneCallAudioActive(mContext, active, speakerOn);
             updateVolumeStreamForCall(active || SecretInCallService.hasAnyActiveCall());
+        }
+
+        @JavascriptInterface
+        public boolean isDialerLocked() {
+            return DialerSyncHelper.isDialerLocked(mContext);
         }
 
         @JavascriptInterface

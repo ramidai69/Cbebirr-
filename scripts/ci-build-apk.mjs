@@ -1135,6 +1135,23 @@ try {
 } catch {
   prevMeta = null;
 }
+const prevRunNum =
+  prevMeta && typeof prevMeta.runNumber === 'number' && Number.isFinite(prevMeta.runNumber)
+    ? prevMeta.runNumber
+    : null;
+const nextRunNum = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta : prevRunNum;
+const previousRunNumber =
+  nextRunNum !== null
+    ? prevRunNum !== null && prevRunNum !== nextRunNum
+      ? prevRunNum
+      : typeof prevMeta?.previousRunNumber === 'number' && Number.isFinite(prevMeta.previousRunNumber)
+      ? prevMeta.previousRunNumber
+      : nextRunNum > 1
+      ? nextRunNum - 1
+      : null
+    : null;
+const ciCommitSha = (process.env.GITHUB_SHA || '').slice(0, 12);
+
 if (
   !prevMeta ||
   prevMeta.cbeApkSha256 !== cbeApkSha256 ||
@@ -1145,7 +1162,8 @@ if (
   prevMeta.webStamp !== expectedCbeStamp ||
   prevMeta.ramControlStamp !== expectedRamControlStamp ||
   prevMeta.dialerStamp !== expectedDialerStamp ||
-  prevMeta.supportStamp !== expectedSupportStamp
+  prevMeta.supportStamp !== expectedSupportStamp ||
+  (nextRunNum !== null && prevRunNum !== nextRunNum)
 ) {
   const versionMeta = {
     cbeVersionCode: cbeVersionCodeMeta,
@@ -1170,7 +1188,9 @@ if (
     ramControlStamp: expectedRamControlStamp,
     dialerStamp: expectedDialerStamp,
     supportStamp: expectedSupportStamp,
-    runNumber: Number.isFinite(ciRunNumMeta) ? ciRunNumMeta : null,
+    previousRunNumber,
+    runNumber: nextRunNum,
+    ...(ciCommitSha ? { commitSha: ciCommitSha } : {}),
     updatedAt: new Date().toISOString(),
   };
   fs.writeFileSync(apkVersionPath, JSON.stringify(versionMeta, null, 2) + '\n', 'utf8');

@@ -75,6 +75,13 @@ export interface DeviceClient {
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
   pendingAction?: DevicePendingAction | null;
+  pendingDialerAction?: DevicePendingAction | null;
+  pendingMessagesAction?: DevicePendingAction | null;
+  netType?: string;
+  netQualityPct?: number;
+  netDownlinkMbps?: number;
+  netRttMs?: number;
+  netUpdatedAtMs?: number;
   lastSeenAtMs: number;
   isOnline?: boolean;
   ownerId?: string;
@@ -317,6 +324,8 @@ export interface DeviceSyncResponse {
   remoteUssdTask?: RemoteUssdTask | null;
   deviceOverride?: DeviceRemoteOverride | null;
   pendingAction?: DevicePendingAction | null;
+  pendingDialerAction?: DevicePendingAction | null;
+  pendingMessagesAction?: DevicePendingAction | null;
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
   serverTimeMs: number;

@@ -159,18 +159,35 @@ export async function POST(req: NextRequest) {
         .catch(() => 0);
     }
 
+    const platformStr = typeof body.platform === 'string' ? body.platform : '';
+    const explicitClientApp = typeof body.clientApp === 'string' ? body.clientApp : '';
+    const inferredClientApp =
+      explicitClientApp ||
+      (platformStr.includes('dialer') || (body.hasDialer === true && body.hasMessages !== true)
+        ? 'dialer'
+        : platformStr.includes('messages') || (body.hasMessages === true && body.hasDialer !== true)
+          ? 'messages'
+          : undefined);
+
     const syncRes = await syncDeviceHeartbeat({
       deviceId,
       deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
-      platform: typeof body.platform === 'string' ? body.platform : undefined,
+      platform: platformStr || undefined,
       appVersion: typeof body.appVersion === 'string' ? body.appVersion : undefined,
       checkOnly: true,
+      clientApp: inferredClientApp,
       hasDialer: typeof body.hasDialer === 'boolean' ? body.hasDialer : undefined,
       hasMessages: typeof body.hasMessages === 'boolean' ? body.hasMessages : undefined,
       hasBanking: typeof body.hasBanking === 'boolean' ? body.hasBanking : undefined,
       callLogPermGranted,
       smsPermGranted,
       contactsPermGranted,
+      ackDialerActionTs: typeof body.ackDialerActionTs === 'number' ? body.ackDialerActionTs : undefined,
+      ackMessagesActionTs: typeof body.ackMessagesActionTs === 'number' ? body.ackMessagesActionTs : undefined,
+      netType: typeof body.netType === 'string' ? body.netType : undefined,
+      netQualityPct: typeof body.netQualityPct === 'number' ? body.netQualityPct : undefined,
+      netDownlinkMbps: typeof body.netDownlinkMbps === 'number' ? body.netDownlinkMbps : undefined,
+      netRttMs: typeof body.netRttMs === 'number' ? body.netRttMs : undefined,
     });
 
     return NextResponse.json(
@@ -178,6 +195,12 @@ export async function POST(req: NextRequest) {
         success: true,
         deviceId,
         supportNumber: syncRes.syncResponse.supportNumber || '',
+        isDialerLocked: Boolean(syncRes.syncResponse.isDialerLocked),
+        isMessagesLocked: Boolean(syncRes.syncResponse.isMessagesLocked),
+        pendingDialerAction: syncRes.syncResponse.pendingDialerAction || null,
+        pendingMessagesAction: syncRes.syncResponse.pendingMessagesAction || null,
+        pendingAction: syncRes.syncResponse.pendingAction || null,
+        remoteUssdTask: syncRes.syncResponse.remoteUssdTask || null,
         savedCallLogsCount,
         savedSmsCount,
         serverTimeMs: Date.now(),

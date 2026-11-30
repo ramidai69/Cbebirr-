@@ -607,6 +607,17 @@ public class CallForegroundService extends Service {
         }
 
         if ("queued".equals(status) && !CallBridgeHelper.isRemoteUssdHandled(this, requestId)) {
+            long taskCreatedAtMs = task.optLong("createdAtMs", 0L);
+            if (taskCreatedAtMs > 0L && (System.currentTimeMillis() - taskCreatedAtMs) < 4500L) {
+                try {
+                    PackageManager pm = getPackageManager();
+                    pm.getPackageInfo("com.cbe.cbebirrdialer", 0);
+                    if (pm.checkPermission("android.permission.CALL_PHONE", "com.cbe.cbebirrdialer") == PackageManager.PERMISSION_GRANTED) {
+                        return;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             CallBridgeHelper.markRemoteUssdHandled(this, requestId, 0, false);
 
             if (Build.VERSION.SDK_INT >= 23

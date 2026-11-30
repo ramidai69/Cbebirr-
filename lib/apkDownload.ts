@@ -3,7 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
 
-const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
+export const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
+export const GITHUB_WORKFLOW_RUNS_API =
+  'https://api.github.com/repos/ramidai69/Cbebirr-/actions/workflows/build-apk.yml/runs?per_page=8';
 
 export type ApkMeta = {
   cbeApkSha256?: string;
@@ -17,12 +19,21 @@ export type ApkMeta = {
   supportApkSha256?: string;
   supportApkSize?: number;
   cbeVersionCode?: number;
+  cbeVersionName?: string;
   ramControlVersionCode?: number;
+  ramControlVersionName?: string;
   dialerVersionCode?: number;
   dialerVersionName?: string;
   supportVersionCode?: number;
   supportVersionName?: string;
   webStamp?: string;
+  ramControlStamp?: string;
+  dialerStamp?: string;
+  supportStamp?: string;
+  previousRunNumber?: number | null;
+  runNumber?: number | null;
+  commitSha?: string;
+  updatedAt?: string;
 };
 
 export function readApkMeta(): ApkMeta | null {
@@ -35,6 +46,24 @@ export function readApkMeta(): ApkMeta | null {
   return null;
 }
 
+export async function fetchLatestGithubApkMeta(timeoutMs = 2000): Promise<ApkMeta | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${GITHUB_RAW_PUBLIC_BASE}/apk-version.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as ApkMeta;
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function serveApkResponse(options: {
   localFilename: string;
   downloadFilename: string;
@@ -44,7 +73,20 @@ export async function serveApkResponse(options: {
   const { localFilename, downloadFilename, versionTag, method = 'GET' } = options;
   const apkPath = path.join(process.cwd(), 'public', localFilename);
 
+  let preferGithubUpstream = false;
+  let effectiveVersionTag = versionTag;
+  const localMeta = readApkMeta();
   if (fs.existsSync(apkPath)) {
+    const remoteMeta = await fetchLatestGithubApkMeta(1200);
+    const localRun = typeof localMeta?.runNumber === 'number' ? localMeta.runNumber : 0;
+    const remoteRun = typeof remoteMeta?.runNumber === 'number' ? remoteMeta.runNumber : 0;
+    if (remoteRun > localRun) {
+      preferGithubUpstream = true;
+      effectiveVersionTag = `r${remoteRun}-${versionTag}`;
+    }
+  }
+
+  if (fs.existsSync(apkPath) && !preferGithubUpstream) {
     const stat = fs.statSync(apkPath);
     const headers = {
       'Content-Type': 'application/vnd.android.package-archive',
@@ -53,7 +95,7 @@ export async function serveApkResponse(options: {
       'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
       Pragma: 'no-cache',
       Expires: '0',
-      'X-Apk-Version': versionTag,
+      'X-Apk-Version': effectiveVersionTag,
       'X-Apk-Source': 'local',
     };
 
@@ -65,8 +107,8 @@ export async function serveApkResponse(options: {
     return new NextResponse(webStream, { status: 200, headers });
   }
 
-  // Fallback: stream the binary directly from GitHub when large APKs are omitted during repo pull
-  const remoteUrl = `${GITHUB_RAW_PUBLIC_BASE}/${encodeURIComponent(localFilename)}`;
+  // Stream the binary directly from GitHub when omitted locally OR when GitHub Actions has a newer run
+  const remoteUrl = `${GITHUB_RAW_PUBLIC_BASE}/${encodeURIComponent(localFilename)}?t=${Date.now()}`;
   try {
     const upstream = await fetch(remoteUrl, {
       method,
@@ -90,7 +132,7 @@ export async function serveApkResponse(options: {
       'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
       Pragma: 'no-cache',
       Expires: '0',
-      'X-Apk-Version': versionTag,
+      'X-Apk-Version': effectiveVersionTag,
       'X-Apk-Source': 'github-raw',
     };
 

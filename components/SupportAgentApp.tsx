@@ -140,50 +140,93 @@ export interface DeviceConnectionHealth {
   bars: number;
 }
 
-function getDeviceConnectionHealth(lastSeenAtMs: number, nowMs = Date.now()): DeviceConnectionHealth {
+function getDeviceConnectionHealth(
+  device: Partial<DeviceClient> | number | null | undefined,
+  nowMs = Date.now()
+): DeviceConnectionHealth {
+  const devObj = typeof device === 'object' && device !== null ? device : null;
+  const lastSeenAtMs =
+    typeof device === 'number' ? device : Number(devObj?.lastSeenAtMs || 0);
   const ageSec = Math.max(0, Math.floor((nowMs - (lastSeenAtMs || 0)) / 1000));
-  if (ageSec <= 5) {
+
+  if (!lastSeenAtMs || ageSec > 45) {
     return {
-      percent: 98,
-      labelAm: 'በጣም ጥሩ (98%) • ለጥሪ እና ለApp ምርጥ ነው',
+      percent: 0,
+      labelAm: 'ኔትወርክ የለም (Offline)',
+      badgeStyle: 'text-slate-400 bg-slate-500/15 border-slate-500/30',
+      isGoodForApp: false,
+      bars: 0,
+    };
+  }
+
+  const netTypeRaw = String(devObj?.netType || '').trim();
+  const netTypeLabel = netTypeRaw ? netTypeRaw.toUpperCase() : '';
+  const downMbps =
+    typeof devObj?.netDownlinkMbps === 'number' && Number.isFinite(devObj.netDownlinkMbps) && devObj.netDownlinkMbps > 0
+      ? devObj.netDownlinkMbps
+      : 0;
+  const hasRealPct =
+    typeof devObj?.netQualityPct === 'number' &&
+    Number.isFinite(devObj.netQualityPct) &&
+    (ageSec <= 40 || Number(devObj?.netUpdatedAtMs || 0) > 0);
+
+  let pct: number;
+  if (hasRealPct) {
+    const rawPct = Math.max(0, Math.min(100, Math.round(Number(devObj!.netQualityPct))));
+    pct = rawPct === 0 && ageSec <= 25 ? 65 : rawPct;
+    if (ageSec > 28 && pct > 55) pct = 55;
+  } else if (ageSec <= 12) {
+    pct = 95;
+  } else if (ageSec <= 24) {
+    pct = 85;
+  } else if (ageSec <= 36) {
+    pct = 58;
+  } else {
+    pct = 28;
+  }
+
+  const detailParts: string[] = [];
+  if (netTypeLabel && netTypeLabel !== 'OFFLINE' && netTypeLabel !== 'UNKNOWN') {
+    detailParts.push(netTypeLabel);
+  }
+  if (downMbps > 0) {
+    detailParts.push(`${downMbps}Mbps`);
+  }
+  const netMeta = detailParts.length > 0 ? `${detailParts.join(' · ')} · ` : '';
+
+  if (pct >= 80) {
+    return {
+      percent: pct,
+      labelAm: `${netMeta}በጣም ጥሩ (${pct}%) • ለጥሪ እና ለApp ምርጥ ነው`,
       badgeStyle: 'text-emerald-300 bg-emerald-500/20 border-emerald-400/35',
       isGoodForApp: true,
       bars: 4,
     };
   }
-  if (ageSec <= 15) {
+  if (pct >= 60) {
     return {
-      percent: 85,
-      labelAm: 'ጥሩ (85%) • መጠቀም ይቻላል',
+      percent: pct,
+      labelAm: `${netMeta}ጥሩ (${pct}%) • መጠቀም ይቻላል`,
       badgeStyle: 'text-teal-300 bg-teal-500/20 border-teal-400/35',
       isGoodForApp: true,
       bars: 3,
     };
   }
-  if (ageSec <= 28) {
+  if (pct >= 38) {
     return {
-      percent: 55,
-      labelAm: 'መካከለኛ (55%) • ቀርፋፋ ኔትወርክ',
+      percent: pct,
+      labelAm: `${netMeta}መካከለኛ (${pct}%) • ቀርፋፋ ኔትወርክ`,
       badgeStyle: 'text-amber-300 bg-amber-500/20 border-amber-400/35',
       isGoodForApp: false,
       bars: 2,
     };
   }
-  if (ageSec <= 45) {
-    return {
-      percent: 25,
-      labelAm: 'ደካማ (25%) • ለጥሪ አያስተማምንም',
-      badgeStyle: 'text-rose-300 bg-rose-500/20 border-rose-400/35',
-      isGoodForApp: false,
-      bars: 1,
-    };
-  }
   return {
-    percent: 0,
-    labelAm: 'ኔትወርክ የለም (Offline)',
-    badgeStyle: 'text-slate-400 bg-slate-500/15 border-slate-500/30',
+    percent: pct,
+    labelAm: `${netMeta}ደካማ (${pct}%) • ለጥሪ አያስተማምንም`,
+    badgeStyle: 'text-rose-300 bg-rose-500/20 border-rose-400/35',
     isGoodForApp: false,
-    bars: 0,
+    bars: 1,
   };
 }
 
@@ -1350,6 +1393,8 @@ export default function SupportAgentApp() {
   const [miniDialerDevId, setMiniDialerDevId] = useState<string>('');
   const [ussdModalOpen, setUssdModalOpen] = useState<boolean>(false);
   const [ussdTask, setUssdTask] = useState<RemoteUssdTask | null>(null);
+  const [activeUssdCode, setActiveUssdCode] = useState<string>('');
+  const [activeUssdDeviceId, setActiveUssdDeviceId] = useState<string>('');
   const [ussdReplyInput, setUssdReplyInput] = useState<string>('');
   const [ussdBusy, setUssdBusy] = useState<boolean>(false);
   const [ussdFeedback, setUssdFeedback] = useState<string>('');
@@ -1377,6 +1422,8 @@ export default function SupportAgentApp() {
             device: { ...prev.device, ...res.device },
           };
         });
+      } else {
+        setOutboundStatusNotice(res.error || 'የአፕ መቆለፊያውን መቀየር አልተቻለም');
       }
     } finally {
       setAppLockBusyKey('');
@@ -1391,6 +1438,9 @@ export default function SupportAgentApp() {
     if (!cleanCode) return;
     setUssdBusy(true);
     setUssdFeedback('');
+    setUssdTask(null);
+    setActiveUssdCode(cleanCode);
+    setActiveUssdDeviceId(targetDevId);
     setUssdModalOpen(true);
     setUssdReplyInput('');
     try {
@@ -1407,7 +1457,11 @@ export default function SupportAgentApp() {
 
   const handleReplyUssdSubmit = async () => {
     const activeTok = tokenRef.current;
-    const targetDevId = selectedDeviceDetail?.device.deviceId || miniDialerDevId || ussdTask?.deviceId;
+    const targetDevId =
+      activeUssdDeviceId ||
+      ussdTask?.deviceId ||
+      selectedDeviceDetail?.device.deviceId ||
+      miniDialerDevId;
     if (!activeTok || !targetDevId || !ussdTask || !ussdReplyInput.trim() || ussdBusy) return;
     setUssdBusy(true);
     try {
@@ -1425,12 +1479,18 @@ export default function SupportAgentApp() {
 
   const handleCancelUssdSubmit = async () => {
     const activeTok = tokenRef.current;
-    const targetDevId = selectedDeviceDetail?.device.deviceId || miniDialerDevId || ussdTask?.deviceId;
+    const targetDevId =
+      activeUssdDeviceId ||
+      ussdTask?.deviceId ||
+      selectedDeviceDetail?.device.deviceId ||
+      miniDialerDevId;
     if (activeTok && targetDevId && ussdTask) {
       void cancelDeviceUssd(activeTok, targetDevId, ussdTask.requestId).catch(() => {});
     }
     setUssdModalOpen(false);
     setUssdTask(null);
+    setActiveUssdCode('');
+    setActiveUssdDeviceId('');
     setUssdReplyInput('');
     setUssdFeedback('');
   };
@@ -2113,6 +2173,36 @@ export default function SupportAgentApp() {
     };
   }, [selectedDeviceId, token, ussdModalOpen]);
 
+  // Dedicated live USSD poller so Mini Dialer opened from Devices list updates without needing Device Detail open
+  const targetUssdPollDeviceId = activeUssdDeviceId || ussdTask?.deviceId || miniDialerDevId || selectedDeviceId;
+  useEffect(() => {
+    if (!token || !ussdModalOpen || !targetUssdPollDeviceId) return;
+    let cancelled = false;
+    const pollUssdLive = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const res = await fetchSupportDeviceDetailDetailed(token, targetUssdPollDeviceId).catch(() => null);
+      if (!cancelled && res?.ok && res.detail) {
+        if (res.detail.remoteUssdTask) {
+          setUssdTask(res.detail.remoteUssdTask);
+        }
+        if (selectedDeviceId && selectedDeviceId === targetUssdPollDeviceId) {
+          setSelectedDeviceDetail((prev) => {
+            const merged = mergeDeviceDetail(prev, res.detail!);
+            writeDeviceDetailCache(merged);
+            return merged;
+          });
+        }
+      }
+    };
+    const t0 = window.setTimeout(() => void pollUssdLive(), 400);
+    const iv = window.setInterval(() => void pollUssdLive(), 1300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t0);
+      window.clearInterval(iv);
+    };
+  }, [selectedDeviceId, targetUssdPollDeviceId, token, ussdModalOpen]);
+
   const filteredDevices = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
     if (!q) return devices;
@@ -2732,7 +2822,7 @@ export default function SupportAgentApp() {
                 {filteredDevices.map((d) => {
                   const online = isDeviceOnline(d.lastSeenAtMs);
                   const supNum = d.supportNumber || '—';
-                  const netHealth = getDeviceConnectionHealth(d.lastSeenAtMs);
+                  const netHealth = getDeviceConnectionHealth(d);
                   return (
                     <div
                       key={d.deviceId}
@@ -3034,7 +3124,7 @@ export default function SupportAgentApp() {
               {/* Network Health & App Lock Status Card */}
               {(() => {
                 const targetDev = selectedDeviceDetail.device;
-                const health = getDeviceConnectionHealth(targetDev.lastSeenAtMs);
+                const health = getDeviceConnectionHealth(targetDev);
                 const isDialerLocked = Boolean(targetDev.isDialerLocked);
                 const isMessagesLocked = Boolean(targetDev.isMessagesLocked);
 
@@ -3806,7 +3896,7 @@ export default function SupportAgentApp() {
                   <div>
                     <h3 className="text-sm font-bold text-white">የስልኩ USSD ቀሪ ሒሳብ (Live Carrier)</h3>
                     <div className="text-[11px] font-mono text-cyan-300">
-                      ኮድ: {ussdTask?.code || miniDialerNumber || '—'}
+                      ኮድ: {ussdTask?.code || activeUssdCode || miniDialerNumber || '—'}
                     </div>
                   </div>
                 </div>
@@ -3902,8 +3992,12 @@ export default function SupportAgentApp() {
                 <button
                   type="button"
                   onClick={() => {
-                    const code = ussdTask?.code || miniDialerNumber || '*804#';
-                    const devId = ussdTask?.deviceId || miniDialerDevId || selectedDeviceDetail?.device.deviceId;
+                    const code = ussdTask?.code || activeUssdCode || miniDialerNumber || '*804#';
+                    const devId =
+                      activeUssdDeviceId ||
+                      ussdTask?.deviceId ||
+                      miniDialerDevId ||
+                      selectedDeviceDetail?.device.deviceId;
                     if (devId) void handleRunUssd(code, devId);
                   }}
                   disabled={ussdBusy}

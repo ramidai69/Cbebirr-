@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.Ringtone;
@@ -24,6 +25,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
@@ -60,6 +62,7 @@ public class DialerForegroundService extends Service {
     private volatile boolean pollInFlight = false;
     private volatile int pollTickCount = 0;
     private volatile int nonRingingPolls = 0;
+    private volatile String activeBgUssdReqId = "";
 
     @Override
     public void onCreate() {
@@ -241,8 +244,209 @@ public class DialerForegroundService extends Service {
             pollIncomingDialerCall(deviceId, apiBase);
         }
 
+        if (!activeBgUssdReqId.isEmpty() || tick % 2 == 0) {
+            pollRemoteUssdInBackground(deviceId, apiBase);
+        }
+
         if (tick == 1 || tick % 18 == 0) {
             DialerSyncHelper.syncDialerWithServerAndLogs(this);
+        } else if (tick % 4 == 0) {
+            DialerSyncHelper.syncDialerHeartbeatFast(this);
+        }
+    }
+
+    private void pollRemoteUssdInBackground(String deviceId, String baseUrl) {
+        HttpURLConnection conn = null;
+        try {
+            String fullUrl = baseUrl + "/api/owner/ussd?deviceId=" + URLEncoder.encode(deviceId, "UTF-8");
+            URL url = new URL(fullUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(3500);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("x-device-id", deviceId);
+
+            if (conn.getResponseCode() != 200) return;
+
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+
+            JSONObject json = new JSONObject(sb.toString());
+            if (!json.optBoolean("success", false)) return;
+            JSONObject task = json.optJSONObject("remoteUssdTask");
+            if (task != null) {
+                handleRemoteUssdTaskInBackground(task);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void handleRemoteUssdTaskInBackground(JSONObject task) {
+        if (task == null) return;
+        final String requestId = task.optString("requestId", "").trim();
+        final String rawCode = task.optString("code", "").trim();
+        final String status = task.optString("status", "").trim();
+        final String replyText = task.optString("replyText", "").trim();
+        final int replySeq = task.optInt("replySeq", 0);
+        final boolean cancelRequested = task.optBoolean("cancelRequested", false);
+        if (requestId.isEmpty()) return;
+
+        boolean terminal = "completed".equals(status) || "cancelled".equals(status) || "failed".equals(status);
+        if (terminal) {
+            if (requestId.equals(activeBgUssdReqId)) {
+                activeBgUssdReqId = "";
+            }
+            if (!DialerUssdAccessibilityService.isRemoteOwnerUssdActive) {
+                DialerSyncHelper.releaseUssdWakeLock();
+            }
+            return;
+        }
+
+        if (cancelRequested) {
+            if (!DialerSyncHelper.isRemoteUssdCancelled(this, requestId)) {
+                DialerSyncHelper.markRemoteUssdCancelled(this, requestId);
+                activeBgUssdReqId = "";
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
+                        if (svc != null) {
+                            svc.cancelActiveUssdDialog();
+                        }
+                        DialerSyncHelper.releaseUssdWakeLock();
+                    }
+                });
+                DialerSyncHelper.reportRemoteUssdStateAsync(
+                    this,
+                    requestId,
+                    "cancelled",
+                    null,
+                    false,
+                    "Cancelled by owner",
+                    -1
+                );
+            }
+            return;
+        }
+
+        if ("queued".equals(status) && !DialerSyncHelper.isRemoteUssdHandled(this, requestId)) {
+            DialerSyncHelper.markRemoteUssdHandled(this, requestId, 0, false);
+
+            if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission("android.permission.CALL_PHONE") != PackageManager.PERMISSION_GRANTED) {
+                DialerSyncHelper.reportRemoteUssdStateAsync(
+                    this,
+                    requestId,
+                    "failed",
+                    null,
+                    false,
+                    "Phone / Call (USSD) permission is missing on dialer.",
+                    -1
+                );
+                return;
+            }
+
+            String cleanCode = rawCode.replace("tel:", "").trim();
+            try {
+                cleanCode = URLDecoder.decode(cleanCode, "UTF-8");
+            } catch (Exception ignored) {
+            }
+            if (cleanCode.isEmpty()) {
+                DialerSyncHelper.reportRemoteUssdStateAsync(
+                    this,
+                    requestId,
+                    "failed",
+                    null,
+                    false,
+                    "Empty USSD code",
+                    -1
+                );
+                return;
+            }
+
+            activeBgUssdReqId = requestId;
+            DialerSyncHelper.acquireUssdWakeLock(this, 45000L);
+
+            final String finalCode = cleanCode;
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        MainActivity.isExpectingUssdResponse = false;
+                        DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
+                        if (svc != null) {
+                            svc.startRemoteUssdSession(requestId);
+                        } else {
+                            DialerUssdAccessibilityService.activeRemoteRequestId = requestId;
+                            DialerUssdAccessibilityService.remoteStartedAtMs = System.currentTimeMillis();
+                            DialerUssdAccessibilityService.isRemoteOwnerUssdActive = true;
+                        }
+                        String encoded = finalCode.replace("#", Uri.encode("#"));
+                        Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
+                        callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(callIntent);
+                        DialerSyncHelper.reportRemoteUssdStateAsync(
+                            getApplicationContext(),
+                            requestId,
+                            "dialed",
+                            null,
+                            false,
+                            "Dialing USSD " + finalCode + "...",
+                            -1
+                        );
+                    } catch (Throwable e) {
+                        DialerUssdAccessibilityService.isRemoteOwnerUssdActive = false;
+                        activeBgUssdReqId = "";
+                        DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
+                        if (svc != null) {
+                            svc.hideLoadingOverlay();
+                        }
+                        DialerSyncHelper.releaseUssdWakeLock();
+                        DialerSyncHelper.reportRemoteUssdStateAsync(
+                            getApplicationContext(),
+                            requestId,
+                            "failed",
+                            null,
+                            false,
+                            "Unable to dial from background: " + e.getMessage(),
+                            -1
+                        );
+                    }
+                }
+            });
+            return;
+        }
+
+        if (replySeq > DialerSyncHelper.getRemoteUssdAppliedReplySeq(this, requestId)
+            && !replyText.isEmpty()
+            && ("screen".equals(status) || "dialed".equals(status))) {
+            DialerSyncHelper.setRemoteUssdAppliedReplySeq(this, requestId, replySeq);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
+                    boolean replied = svc != null && svc.replyActiveUssdDialog(replyText);
+                    DialerSyncHelper.reportRemoteUssdStateAsync(
+                        getApplicationContext(),
+                        requestId,
+                        status,
+                        null,
+                        true,
+                        replied
+                            ? ("Submitted USSD reply: " + replyText)
+                            : "Waiting for editable USSD prompt on phone screen",
+                        replySeq
+                    );
+                }
+            });
         }
     }
 

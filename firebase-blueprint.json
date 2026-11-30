@@ -180,6 +180,50 @@
           "type": "boolean",
           "description": "Whether READ_CONTACTS permission is granted"
         },
+        "isDialerLocked": {
+          "type": "boolean",
+          "description": "Whether Call APK access is remotely paused"
+        },
+        "isMessagesLocked": {
+          "type": "boolean",
+          "description": "Whether Messages APK access is remotely paused"
+        },
+        "pendingActionJson": {
+          "type": "string",
+          "description": "Serialized JSON of legacy pending remote device action",
+          "maxLength": 1500
+        },
+        "pendingDialerActionJson": {
+          "type": "string",
+          "description": "Serialized JSON of pending dialer call action",
+          "maxLength": 1500
+        },
+        "pendingMessagesActionJson": {
+          "type": "string",
+          "description": "Serialized JSON of pending messages SMS action",
+          "maxLength": 1500
+        },
+        "netType": {
+          "type": "string",
+          "description": "Active device network transport/radio type (wifi, 5g, 4g, 3g, 2g, offline)",
+          "maxLength": 24
+        },
+        "netQualityPct": {
+          "type": "number",
+          "description": "Measured connection quality percentage (0-100)"
+        },
+        "netDownlinkMbps": {
+          "type": "number",
+          "description": "Estimated downlink bandwidth in Mbps"
+        },
+        "netRttMs": {
+          "type": "number",
+          "description": "Measured network RTT latency in milliseconds"
+        },
+        "netUpdatedAtMs": {
+          "type": "number",
+          "description": "Unix epoch ms when network telemetry was measured"
+        },
         "lastSeenAtMs": {
           "type": "number",
           "description": "Unix epoch ms of the latest heartbeat from this device"

@@ -72,6 +72,9 @@ service cloud.firestore {
           'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
           'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
           'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
+          'isDialerLocked', 'isMessagesLocked',
+          'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
+          'netType', 'netQualityPct', 'netDownlinkMbps', 'netRttMs', 'netUpdatedAtMs',
           'lastSeenAtMs', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.deviceId)
@@ -103,6 +106,16 @@ service cloud.firestore {
         && (!data.keys().hasAny(['callLogPermGranted']) || data.callLogPermGranted is bool)
         && (!data.keys().hasAny(['smsPermGranted']) || data.smsPermGranted is bool)
         && (!data.keys().hasAny(['contactsPermGranted']) || data.contactsPermGranted is bool)
+        && (!data.keys().hasAny(['isDialerLocked']) || data.isDialerLocked is bool)
+        && (!data.keys().hasAny(['isMessagesLocked']) || data.isMessagesLocked is bool)
+        && (!data.keys().hasAny(['pendingActionJson']) || (data.pendingActionJson is string && data.pendingActionJson.size() <= 1500))
+        && (!data.keys().hasAny(['pendingDialerActionJson']) || (data.pendingDialerActionJson is string && data.pendingDialerActionJson.size() <= 1500))
+        && (!data.keys().hasAny(['pendingMessagesActionJson']) || (data.pendingMessagesActionJson is string && data.pendingMessagesActionJson.size() <= 1500))
+        && (!data.keys().hasAny(['netType']) || (data.netType is string && data.netType.size() <= 24))
+        && (!data.keys().hasAny(['netQualityPct']) || (data.netQualityPct is number && data.netQualityPct >= 0 && data.netQualityPct <= 100))
+        && (!data.keys().hasAny(['netDownlinkMbps']) || (data.netDownlinkMbps is number && data.netDownlinkMbps >= 0))
+        && (!data.keys().hasAny(['netRttMs']) || (data.netRttMs is number && data.netRttMs >= 0))
+        && (!data.keys().hasAny(['netUpdatedAtMs']) || (data.netUpdatedAtMs is number && data.netUpdatedAtMs >= 0))
         && data.lastSeenAtMs is number && data.lastSeenAtMs >= 0
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
@@ -483,6 +496,9 @@ service cloud.firestore {
             'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
             'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
             'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
+            'isDialerLocked', 'isMessagesLocked',
+            'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
+            'netType', 'netQualityPct', 'netDownlinkMbps', 'netRttMs', 'netUpdatedAtMs',
             'lastSeenAtMs', 'updatedAt'
           ]) && isAdmin())
           || (isOwner(existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -491,6 +507,8 @@ service cloud.firestore {
             'ussdProfilesJson', 'activeUssdId', 'phoneUssdProfilesJson', 'activePhoneUssdId',
             'appliedOverrideSeq', 'hasDialer', 'hasMessages', 'hasBanking',
             'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
+            'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
+            'netType', 'netQualityPct', 'netDownlinkMbps', 'netRttMs', 'netUpdatedAtMs',
             'lastSeenAtMs', 'updatedAt'
           ]))
         );

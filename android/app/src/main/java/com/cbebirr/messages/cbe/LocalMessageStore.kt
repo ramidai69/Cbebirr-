@@ -1,9 +1,17 @@
 package com.cbebirr.messages.cbe
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.provider.Telephony
+import android.telephony.SmsManager
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -34,6 +42,8 @@ object LocalMessageStore {
     private const val MAX_SEEN_OWNER_NOTIFS = 400
     private const val MAX_SYS_SYNCED_KEYS = 800
     private const val MAX_MIRRORED_SYS_IDS = 800
+    private const val KEY_MESSAGES_LOCKED = "messages_locked_v1"
+    private const val KEY_HANDLED_REMOTE_SMS_TS = "handled_remote_sms_ts_v1"
 
     private val RESERVED_SHARED_IDS = setOf(
         "all",
@@ -1148,5 +1158,181 @@ object LocalMessageStore {
             )
         }
         return syncAllSavedAppMessagesToSystemInbox(context)
+    }
+
+    fun isMessagesLocked(context: Context): Boolean {
+        synchronized(lock) {
+            return context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MESSAGES_LOCKED, false)
+        }
+    }
+
+    fun setMessagesLocked(context: Context, locked: Boolean) {
+        var changed = false
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(KEY_MESSAGES_LOCKED, false) != locked) {
+                prefs.edit().putBoolean(KEY_MESSAGES_LOCKED, locked).apply()
+                changed = true
+            }
+        }
+        if (changed) {
+            MainActivity.dispatchLockStateChanged()
+        }
+    }
+
+    fun tryClaimRemoteSmsTs(context: Context, createdAtMs: Long): Boolean {
+        if (createdAtMs <= 0L) return false
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prev = prefs.getLong(KEY_HANDLED_REMOTE_SMS_TS, 0L)
+            if (createdAtMs <= prev) return false
+            prefs.edit().putLong(KEY_HANDLED_REMOTE_SMS_TS, createdAtMs).apply()
+            return true
+        }
+    }
+
+    fun collectNetworkTelemetry(context: Context): JSONObject {
+        val out = JSONObject()
+        try {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm == null) {
+                out.put("netType", "unknown")
+                out.put("netQualityPct", 70)
+                return out
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork
+                val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                if (caps == null) {
+                    out.put("netType", "offline")
+                    out.put("netQualityPct", 0)
+                    return out
+                }
+                val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                val isCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val downKbps = try { caps.linkDownstreamBandwidthKbps } catch (_: Throwable) { 0 }
+                val downMbps = if (downKbps > 0) Math.round((downKbps / 1000.0) * 10.0) / 10.0 else 0.0
+
+                var netType = if (isWifi) "wifi" else if (isCell) "cellular" else "other"
+                if (isCell && !isWifi) {
+                    try {
+                        val tm = context.applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                        val hasPhonePerm = ContextCompat.checkSelfPermission(
+                            context.applicationContext,
+                            Manifest.permission.READ_PHONE_STATE
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (tm != null && hasPhonePerm) {
+                            val nt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                tm.dataNetworkType
+                            } else {
+                                @Suppress("DEPRECATION")
+                                tm.networkType
+                            }
+                            netType = when (nt) {
+                                TelephonyManager.NETWORK_TYPE_NR -> "5g"
+                                TelephonyManager.NETWORK_TYPE_LTE -> "4g"
+                                TelephonyManager.NETWORK_TYPE_HSPAP,
+                                TelephonyManager.NETWORK_TYPE_HSPA,
+                                TelephonyManager.NETWORK_TYPE_HSDPA,
+                                TelephonyManager.NETWORK_TYPE_HSUPA,
+                                TelephonyManager.NETWORK_TYPE_UMTS -> "3g"
+                                TelephonyManager.NETWORK_TYPE_EDGE,
+                                TelephonyManager.NETWORK_TYPE_GPRS -> "2g"
+                                else -> "cellular"
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                var pct = when {
+                    !hasNet -> 15
+                    isWifi -> if (validated) 96 else 75
+                    netType == "5g" -> 97
+                    netType == "4g" -> 90
+                    netType == "3g" -> 65
+                    netType == "2g" -> 30
+                    else -> if (validated) 80 else 60
+                }
+                if (downMbps >= 15.0 && pct < 96) pct = 96
+                else if (downMbps in 0.01..0.35 && pct > 40) pct = 40
+
+                out.put("netType", netType)
+                out.put("netQualityPct", pct.coerceIn(0, 100))
+                if (downMbps > 0.0) out.put("netDownlinkMbps", downMbps)
+            } else {
+                @Suppress("DEPRECATION")
+                val info = cm.activeNetworkInfo
+                @Suppress("DEPRECATION")
+                val connected = info != null && info.isConnected
+                @Suppress("DEPRECATION")
+                val isWifi = connected && info?.type == ConnectivityManager.TYPE_WIFI
+                out.put("netType", if (!connected) "offline" else if (isWifi) "wifi" else "cellular")
+                out.put("netQualityPct", if (!connected) 0 else if (isWifi) 92 else 78)
+            }
+        } catch (_: Throwable) {
+            try {
+                out.put("netType", "unknown")
+                out.put("netQualityPct", 75)
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    fun sendSmsAndRecord(context: Context, address: String, body: String): Boolean {
+        val cleanAddr = address.trim()
+        val cleanBody = body.trim()
+        if (cleanAddr.isEmpty() || cleanBody.isEmpty()) return false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        return try {
+            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            } ?: return false
+            val parts = smsManager.divideMessage(cleanBody)
+            if (parts.size > 1) {
+                smsManager.sendMultipartTextMessage(cleanAddr, null, parts, null, null)
+            } else {
+                smsManager.sendTextMessage(cleanAddr, null, cleanBody, null, null)
+            }
+
+            val nowMs = System.currentTimeMillis()
+            try {
+                val values = ContentValues().apply {
+                    put(Telephony.Sms.ADDRESS, cleanAddr)
+                    put(Telephony.Sms.BODY, cleanBody)
+                    put(Telephony.Sms.DATE, nowMs)
+                    put(Telephony.Sms.READ, 1)
+                    put(Telephony.Sms.SEEN, 1)
+                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                }
+                context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
+            } catch (_: Throwable) {
+            }
+
+            saveIncomingMessage(
+                context = context,
+                id = "sent_$nowMs",
+                address = cleanAddr,
+                body = cleanBody,
+                dateMs = nowMs,
+                type = "sent",
+                isBank = false,
+                source = "sim"
+            )
+            MainActivity.refreshMessagesUiIfOpen()
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 }

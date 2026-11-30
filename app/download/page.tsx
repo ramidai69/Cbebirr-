@@ -6,15 +6,18 @@ import {
   ArrowRight,
   Bell,
   CheckCircle2,
+  Clock,
   Cpu,
   Download,
   Headphones,
   Loader2,
   MessageSquare,
   Phone,
+  RefreshCw,
   Shield,
   ShieldCheck,
   Smartphone,
+  Sparkles,
 } from 'lucide-react';
 
 interface ApkVersionMeta {
@@ -28,8 +31,32 @@ interface ApkVersionMeta {
   dialerApkSize?: number;
   supportVersionName?: string;
   supportApkSize?: number;
+  previousRunNumber?: number | null;
   runNumber?: number | null;
+  commitSha?: string;
   updatedAt?: string;
+}
+
+interface ApkStatusResponse {
+  meta?: ApkVersionMeta;
+  currentRunNumber?: number | null;
+  previousRunNumber?: number | null;
+  updatedAt?: string | null;
+  source?: 'github' | 'local';
+  activeWorkflowRun?: {
+    runNumber: number;
+    status: string;
+    createdAt?: string;
+    updatedAt?: string;
+    htmlUrl?: string;
+  } | null;
+  latestCompletedRun?: {
+    runNumber: number;
+    createdAt?: string;
+    updatedAt?: string;
+    htmlUrl?: string;
+  } | null;
+  checkedAt?: number;
 }
 
 type AndroidTierKey = '7-9' | '10-11' | '12' | '13' | '14' | '15+';
@@ -132,11 +159,65 @@ function formatMb(bytes: number | undefined, fallback: string): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB .apk`;
 }
 
+function formatUpdatedTime(iso?: string | null): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+async function fetchApkStatusPayload(): Promise<ApkStatusResponse | null> {
+  try {
+    const statusRes = await fetch(`/api/apk-status?t=${Date.now()}`, { cache: 'no-store' });
+    if (statusRes.ok) {
+      return (await statusRes.json()) as ApkStatusResponse;
+    }
+  } catch {}
+  try {
+    const fallbackRes = await fetch(`/apk-version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (fallbackRes.ok) {
+      const data = (await fallbackRes.json()) as ApkVersionMeta;
+      return {
+        meta: data,
+        currentRunNumber: data.runNumber ?? null,
+        previousRunNumber: data.previousRunNumber ?? null,
+        updatedAt: data.updatedAt ?? null,
+        source: 'local',
+      };
+    }
+  } catch {}
+  return null;
+}
+
 export default function DownloadPage() {
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [apkMeta, setApkMeta] = useState<ApkVersionMeta | null>(null);
+  const [apkStatus, setApkStatus] = useState<ApkStatusResponse | null>(null);
+  const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
   const [selectedTier, setSelectedTier] = useState<AndroidTierKey>('14');
   const [detectedOs, setDetectedOs] = useState<string | null>(null);
+
+  const handleRefreshStatus = React.useCallback(async () => {
+    setIsRefreshingStatus(true);
+    try {
+      const statusData = await fetchApkStatusPayload();
+      if (statusData) {
+        setApkStatus(statusData);
+        if (statusData.meta) setApkMeta(statusData.meta);
+      }
+    } finally {
+      setIsRefreshingStatus(false);
+    }
+  }, []);
 
   useEffect(() => {
     const detected = detectVisitorAndroidTier();
@@ -144,18 +225,40 @@ export default function DownloadPage() {
       setSelectedTier(detected.tier);
       setDetectedOs(detected.detectedLabel);
     });
-
     let active = true;
-    fetch(`/apk-version.json?t=${Date.now()}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ApkVersionMeta | null) => {
-        if (active && data) setApkMeta(data);
-      })
-      .catch(() => {});
+    void fetchApkStatusPayload().then((statusData) => {
+      if (!active || !statusData) return;
+      setApkStatus(statusData);
+      if (statusData.meta) setApkMeta(statusData.meta);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  const activeRunNumber = apkStatus?.activeWorkflowRun?.runNumber ?? null;
+  useEffect(() => {
+    if (!activeRunNumber) return;
+    let active = true;
+    const timer = setInterval(() => {
+      void fetchApkStatusPayload().then((statusData) => {
+        if (!active || !statusData) return;
+        setApkStatus(statusData);
+        if (statusData.meta) setApkMeta(statusData.meta);
+      });
+    }, 12000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [activeRunNumber]);
+
+  const currentRunNumber = apkStatus?.currentRunNumber ?? apkMeta?.runNumber ?? null;
+  const previousRunNumber =
+    apkStatus?.previousRunNumber ??
+    apkMeta?.previousRunNumber ??
+    (currentRunNumber !== null && currentRunNumber > 1 ? currentRunNumber - 1 : null);
+  const updatedTimeLabel = formatUpdatedTime(apkStatus?.updatedAt ?? apkMeta?.updatedAt);
 
   const activeTierInfo =
     ANDROID_TIERS.find((t) => t.key === selectedTier) || ANDROID_TIERS[4];
@@ -194,8 +297,67 @@ export default function DownloadPage() {
   return (
     <div className="h-full w-full overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain bg-[#f4f5f8] text-[#1c1b1f] flex flex-col items-center p-3 sm:p-6">
       <div className="w-full max-w-lg my-auto shrink-0 bg-white rounded-3xl shadow-xl overflow-hidden border border-slate-200/80 flex flex-col">
+        {/* Top Live Update Tracker Strip (Always shows current GitHub Workflow Update #) */}
+        <div className="bg-[#0f172a] text-white px-4 py-3 border-b border-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs sm:text-sm font-extrabold tracking-tight text-white">
+                    {currentRunNumber !== null ? `Update #${currentRunNumber}` : 'Checking Update...'}
+                  </span>
+                  {currentRunNumber !== null && previousRunNumber !== null && (
+                    <span className="text-[10.5px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 px-2 py-0.5 rounded-md tabular-nums">
+                      #{previousRunNumber} → #{currentRunNumber}
+                    </span>
+                  )}
+                  {apkStatus?.source === 'github' && (
+                    <span className="text-[9.5px] font-bold bg-sky-500/25 text-sky-200 border border-sky-400/35 px-1.5 py-0.5 rounded-md">
+                      GitHub Latest
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10.5px] text-slate-300 truncate mt-0.5">
+                  {currentRunNumber !== null
+                    ? `GitHub Build #${currentRunNumber} ለሁሉም APKs ዝግጁ ነው${updatedTimeLabel ? ` • ${updatedTimeLabel}` : ''}`
+                    : 'የመጨረሻውን የGitHub Update ቁጥር በመጫን ላይ...'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRefreshStatus()}
+              disabled={isRefreshingStatus}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+              title="Refresh GitHub Update status"
+              aria-label="Refresh update status"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingStatus ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          {apkStatus?.activeWorkflowRun && (
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-amber-500/15 border border-amber-400/35 px-3 py-1.5 text-[11px] text-amber-200">
+              <div className="flex items-center gap-1.5 font-semibold min-w-0">
+                <Clock className="w-3.5 h-3.5 text-amber-300 animate-pulse shrink-0" />
+                <span className="truncate">
+                  {currentRunNumber !== null
+                    ? `#${currentRunNumber} → #${apkStatus.activeWorkflowRun.runNumber} በGitHub ላይ በመገንባት ላይ ነው...`
+                    : `GitHub Workflow #${apkStatus.activeWorkflowRun.runNumber} በመገንባት ላይ ነው...`}
+                </span>
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">
+                {apkStatus.activeWorkflowRun.status === 'queued' ? 'Queued' : 'Building'}
+              </span>
+            </div>
+          )}
+        </div>
+
         {/* Header with Dual App Branding */}
-        <div className="bg-gradient-to-br from-[#7a1c7d] via-[#8b278e] to-[#1c65e3] px-6 py-7 text-white text-center flex flex-col items-center relative">
+        <div className="bg-gradient-to-br from-[#7a1c7d] via-[#8b278e] to-[#1c65e3] px-6 py-6 text-white text-center flex flex-col items-center relative">
           <div className="flex items-center gap-3 mb-3">
             <div className="w-14 h-14 rounded-2xl overflow-hidden bg-white shadow-md flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -299,6 +461,11 @@ export default function DownloadPage() {
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
                     <span>CBEBirr Plus Banking APK</span>
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-slate-900 text-emerald-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
                     {apkMeta?.cbeVersionName && (
                       <span className="text-[10px] bg-[#7a1c7d] text-white px-2 py-0.5 rounded-full font-bold">
                         v{apkMeta.cbeVersionName}
@@ -359,9 +526,14 @@ export default function DownloadPage() {
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
                     <span>CBE Messages APK</span>
-                    {apkMeta?.runNumber != null && (
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-slate-900 text-emerald-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
+                    {currentRunNumber !== null && (
                       <span className="text-[10px] bg-blue-700 text-white px-2 py-0.5 rounded-full font-bold">
-                        v1.2.{apkMeta.runNumber}
+                        v1.2.{currentRunNumber}
                       </span>
                     )}
                     <span className="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full font-bold">
@@ -435,6 +607,11 @@ export default function DownloadPage() {
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
                     <span>Phone Dialer (*847#) APK</span>
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-slate-900 text-emerald-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
                     {apkMeta?.dialerVersionName && (
                       <span className="text-[10px] bg-emerald-700 text-white px-2 py-0.5 rounded-full font-bold">
                         v{apkMeta.dialerVersionName}
@@ -506,6 +683,11 @@ export default function DownloadPage() {
                 <div>
                   <h2 className="text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
                     <span>CBE Support Desk (951) APK</span>
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
                     {apkMeta?.supportVersionName && (
                       <span className="text-[10px] bg-emerald-700 text-emerald-100 px-2 py-0.5 rounded-full font-bold">
                         v{apkMeta.supportVersionName}
@@ -582,9 +764,14 @@ export default function DownloadPage() {
                 <div>
                   <h2 className="text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
                     <span>Ram control APK</span>
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
                     {(apkMeta?.ramControlVersionName || apkMeta?.cbeVersionName) && (
                       <span className="text-[10px] bg-[#2b5278] text-sky-200 px-2 py-0.5 rounded-full font-bold">
-                        v{apkMeta.ramControlVersionName || apkMeta.cbeVersionName}
+                        v{apkMeta?.ramControlVersionName || apkMeta?.cbeVersionName}
                       </span>
                     )}
                     <span className="text-[10px] bg-emerald-600/90 text-white px-2 py-0.5 rounded-full font-bold">

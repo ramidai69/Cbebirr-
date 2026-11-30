@@ -39,6 +39,7 @@ import {
   Bell,
   Pin,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import { SmsMessage, ConversationSummary, MASTER_API_KEY, BANK_API_KEYS } from '@/lib/sms-types';
 import { nativeBridge } from '@/lib/nativeBridge';
@@ -138,6 +139,45 @@ function triggerSystemNotification(title: string, body: string) {
   } catch {}
 }
 
+function getBrowserNetworkTelemetry(): {
+  netType: string;
+  netQualityPct: number;
+  netDownlinkMbps?: number;
+  netRttMs?: number;
+} {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { netType: 'offline', netQualityPct: 0 };
+    }
+    const navAny = navigator as unknown as {
+      connection?: { effectiveType?: string; type?: string; downlink?: number; rtt?: number };
+      mozConnection?: { effectiveType?: string; type?: string; downlink?: number; rtt?: number };
+      webkitConnection?: { effectiveType?: string; type?: string; downlink?: number; rtt?: number };
+    };
+    const conn = navAny?.connection || navAny?.mozConnection || navAny?.webkitConnection;
+    if (!conn) return { netType: 'online', netQualityPct: 85 };
+    const eff = String(conn.effectiveType || '').toLowerCase();
+    const typeRaw = String(conn.type || '').toLowerCase();
+    const downlink = Number(conn.downlink || 0);
+    const rtt = Number(conn.rtt || 0);
+    const netType = typeRaw === 'wifi' || typeRaw === 'ethernet' ? typeRaw : eff || typeRaw || 'online';
+    let pct = 82;
+    if (typeRaw === 'wifi' || eff === '4g') pct = 92;
+    else if (eff === '3g') pct = 64;
+    else if (eff === '2g' || eff === 'slow-2g') pct = 28;
+    if (rtt >= 1200 && pct > 45) pct = 45;
+    if (downlink > 0 && downlink < 0.35 && pct > 42) pct = 42;
+    return {
+      netType,
+      netQualityPct: pct,
+      ...(downlink > 0 ? { netDownlinkMbps: Math.round(downlink * 10) / 10 } : {}),
+      ...(rtt > 0 ? { netRttMs: Math.round(rtt) } : {}),
+    };
+  } catch {
+    return { netType: 'online', netQualityPct: 80 };
+  }
+}
+
 export default function SamsungMessagesApp({ onClose, initialConversationId }: SamsungMessagesAppProps) {
   // Navigation / View State
   const [activeTab, setActiveTab] = useState<'conversations' | 'contacts'>('conversations');
@@ -225,6 +265,38 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
   // Hidden Developer Settings ("Hide Setting")
   const [showDevSettings, setShowDevSettings] = useState(false);
+  const [apkUpdateStatus, setApkUpdateStatus] = useState<{
+    currentRunNumber?: number | null;
+    previousRunNumber?: number | null;
+    activeRunNumber?: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!showDevSettings) return;
+    let active = true;
+    fetch(`/api/apk-status?t=${Date.now()}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            currentRunNumber?: number | null;
+            previousRunNumber?: number | null;
+            activeWorkflowRun?: { runNumber?: number } | null;
+          } | null
+        ) => {
+          if (!active || !data) return;
+          setApkUpdateStatus({
+            currentRunNumber: data.currentRunNumber ?? null,
+            previousRunNumber: data.previousRunNumber ?? null,
+            activeRunNumber: data.activeWorkflowRun?.runNumber ?? null,
+          });
+        }
+      )
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showDevSettings]);
 
   // Official CBE Receipt Modal State
   const [activeReceiptModalData, setActiveReceiptModalData] = useState<OfficialReceiptData | null>(null);
@@ -318,6 +390,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const [supportNumber, setSupportNumber] = useState<string>('');
   const supportNumberRef = useRef<string>('');
   const [supportNumberCopied, setSupportNumberCopied] = useState<boolean>(false);
+  const [isMessagesLocked, setIsMessagesLocked] = useState<boolean>(false);
   const lastLogSyncAtRef = useRef<number>(0);
   useEffect(() => {
     supportNumberRef.current = supportNumber;
@@ -406,8 +479,12 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           AndroidSMSBridge?: {
             getPrimaryDeviceId?: () => string;
             getSupportNumber?: () => string;
+            isMessagesLocked?: () => boolean;
           };
         }).AndroidSMSBridge;
+        if (typeof br?.isMessagesLocked === 'function') {
+          setIsMessagesLocked(Boolean(br.isMessagesLocked()));
+        }
         const primary = br?.getPrimaryDeviceId?.();
         const scopedId =
           (primary && isValidScopedDeviceId(primary) ? primary.trim() : '') ||
@@ -428,11 +505,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       syncMessagesThemeFromDevice();
     });
 
-    const w = window as unknown as { onNativeThemeChanged?: () => void };
+    const w = window as unknown as {
+      onNativeThemeChanged?: () => void;
+      onMessagesLockStateChanged?: (locked?: boolean) => void;
+    };
     const prevNativeThemeCb = w.onNativeThemeChanged;
     w.onNativeThemeChanged = () => {
       prevNativeThemeCb?.();
       syncMessagesThemeFromDevice();
+    };
+    w.onMessagesLockStateChanged = (locked?: boolean) => {
+      if (typeof locked === 'boolean') setIsMessagesLocked(locked);
     };
     window.addEventListener('focus', syncMessagesThemeFromDevice);
     window.addEventListener('cbe-phone-theme-changed', syncMessagesThemeFromDevice);
@@ -504,8 +587,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         }
       );
 
-      // Periodic supportNumber, hasMessages & permissions heartbeat via /api/device/logs
-      if (Date.now() - lastLogSyncAtRef.current >= 15000 || !supportNumberRef.current) {
+      // Periodic supportNumber, hasMessages, network telemetry, lock state & permissions heartbeat via /api/device/logs
+      if (Date.now() - lastLogSyncAtRef.current >= 9000 || !supportNumberRef.current) {
         lastLogSyncAtRef.current = Date.now();
         let smsPermGranted: boolean | undefined;
         let contactsPermGranted: boolean | undefined;
@@ -522,6 +605,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             if (typeof p.contacts === 'boolean') contactsPermGranted = p.contacts;
           }
         } catch {}
+        const netTelemetry = getBrowserNetworkTelemetry();
         void fetch(`${getOwnerApiBaseUrl()}/api/device/logs`, {
           method: 'POST',
           headers: {
@@ -530,7 +614,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           },
           body: JSON.stringify({
             deviceId: primaryDeviceId,
+            clientApp: 'messages',
             hasMessages: true,
+            ...netTelemetry,
             ...(typeof smsPermGranted === 'boolean' ? { smsPermGranted } : {}),
             ...(typeof contactsPermGranted === 'boolean' ? { contactsPermGranted } : {}),
           }),
@@ -548,6 +634,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   AndroidSMSBridge?: { saveSupportNumber?: (s: string) => void };
                 }).AndroidSMSBridge?.saveSupportNumber?.(sup);
               } catch {}
+            }
+            if (typeof ld?.isMessagesLocked === 'boolean') {
+              setIsMessagesLocked(ld.isMessagesLocked);
             }
           })
           .catch(() => {});
@@ -966,6 +1055,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
   // Send message inside current conversation
   const handleSendMessage = async () => {
+    if (isMessagesLocked) {
+      showToast('Messages app is currently paused');
+      return;
+    }
     if (!inputText.trim() || !activeConversationId || isSending) return;
     const msgText = inputText.trim();
     setIsSending(true);
@@ -2884,15 +2977,36 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                 </div>
 
                 {/* 5. APK Direct Download Button */}
-                <div className="pt-1">
+                <div className="pt-1 space-y-2">
+                  {apkUpdateStatus?.currentRunNumber != null && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px]">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <span className="text-emerald-300">
+                          Update #{apkUpdateStatus.currentRunNumber}
+                        </span>
+                        {apkUpdateStatus.previousRunNumber != null && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 text-[10px] tabular-nums">
+                            #{apkUpdateStatus.previousRunNumber} → #{apkUpdateStatus.currentRunNumber}
+                          </span>
+                        )}
+                      </div>
+                      {apkUpdateStatus.activeRunNumber ? (
+                        <span className="text-[10px] font-semibold text-amber-300">
+                          Building #{apkUpdateStatus.activeRunNumber}...
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-300">Latest APK</span>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
                       try {
                         showToast('Downloading SamsungMessages.apk...');
-                        let res = await fetch('/SamsungMessages.apk', { cache: 'no-store' });
+                        let res = await fetch('/download/messages', { cache: 'no-store' });
                         if (!res.ok) {
-                          res = await fetch('/download/messages', { cache: 'no-store' });
+                          res = await fetch('/SamsungMessages.apk', { cache: 'no-store' });
                         }
                         if (!res.ok) throw new Error('Fetch status ' + res.status);
                         const ab = await res.arrayBuffer();
@@ -2914,7 +3028,12 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                     className="w-full py-3 bg-[#0381FE] hover:bg-blue-600 active:scale-95 text-white font-bold rounded-2xl flex items-center justify-center gap-2 text-xs shadow-md transition-all cursor-pointer"
                   >
                     <Download className="w-4 h-4 inline" />
-                    <span>Download SamsungMessages.apk (Android)</span>
+                    <span>
+                      Download SamsungMessages.apk (Android)
+                      {apkUpdateStatus?.currentRunNumber != null
+                        ? ` • Update #${apkUpdateStatus.currentRunNumber}`
+                        : ''}
+                    </span>
                   </button>
                 </div>
 
@@ -3149,6 +3268,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           </div>
         )}
       </AnimatePresence>
+      {isMessagesLocked && (
+        <div className="fixed inset-0 z-[95] bg-[#0b0e17]/95 backdrop-blur-sm flex flex-col items-center justify-center p-7 text-center select-none">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center mb-4">
+            <Lock className="w-7 h-7 text-rose-300" />
+          </div>
+          <h2 className="text-lg font-bold text-white">Messages App Temporarily Paused</h2>
+          <p className="text-sm text-slate-300 max-w-xs mt-2 leading-relaxed">
+            ይህ የመልዕክት መተግበሪያ (Messages APK) በአስተዳዳሪ ለጊዜው ተዘግቷል። እንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።
+          </p>
+        </div>
+      )}
     </div>
   );
 }

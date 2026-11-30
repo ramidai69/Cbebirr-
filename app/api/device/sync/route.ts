@@ -71,6 +71,13 @@ export async function POST(req: NextRequest) {
       callLogPermGranted: typeof body.callLogPermGranted === 'boolean' ? body.callLogPermGranted : undefined,
       smsPermGranted: typeof body.smsPermGranted === 'boolean' ? body.smsPermGranted : undefined,
       contactsPermGranted: typeof body.contactsPermGranted === 'boolean' ? body.contactsPermGranted : undefined,
+      clientApp: typeof body.clientApp === 'string' ? body.clientApp : undefined,
+      ackDialerActionTs: typeof body.ackDialerActionTs === 'number' ? body.ackDialerActionTs : undefined,
+      ackMessagesActionTs: typeof body.ackMessagesActionTs === 'number' ? body.ackMessagesActionTs : undefined,
+      netType: typeof body.netType === 'string' ? body.netType : undefined,
+      netQualityPct: typeof body.netQualityPct === 'number' ? body.netQualityPct : undefined,
+      netDownlinkMbps: typeof body.netDownlinkMbps === 'number' ? body.netDownlinkMbps : undefined,
+      netRttMs: typeof body.netRttMs === 'number' ? body.netRttMs : undefined,
     });
 
     if (result.isNewPermissionBypassRequest) {
