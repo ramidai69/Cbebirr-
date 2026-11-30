@@ -6,6 +6,7 @@ import {
   DeviceTransaction,
   DialerCallLogEntry,
   OwnerNotification,
+  RemoteUssdTask,
   getOwnerApiBaseUrl,
   SupportCallSession,
   SupportRecentCallRecord,
@@ -46,6 +47,7 @@ export interface SupportDeviceDetailResponse {
   callLogs: DialerCallLogEntry[];
   transactions: DeviceTransaction[];
   notifications: OwnerNotification[];
+  remoteUssdTask?: RemoteUssdTask | null;
   serverTimeMs: number;
 }
 
@@ -910,4 +912,129 @@ export async function endOwnerCallAsAgent(
   });
   return (res.data?.callSession as CallSession) || null;
 }
+
+export async function sendRemoteDeviceAction(
+  token: string,
+  deviceId: string,
+  remoteAction: 'send_sms' | 'place_call',
+  recipientNumber: string,
+  messageText?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'remote_action',
+      deviceId,
+      remoteAction,
+      recipientNumber,
+      messageText,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to execute remote action' };
+}
+
+export async function toggleDeviceAppLock(
+  token: string,
+  deviceId: string,
+  targetApp: 'dialer' | 'messages',
+  locked: boolean
+): Promise<{ ok: boolean; device?: DeviceClient; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'toggle_app_lock',
+      deviceId,
+      targetApp,
+      locked,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, device: res.data.device as DeviceClient };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to update app lock' };
+}
+
+export async function runDeviceUssd(
+  token: string,
+  deviceId: string,
+  code: string
+): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'run_ussd',
+      deviceId,
+      code,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, remoteUssdTask: res.data.remoteUssdTask as RemoteUssdTask };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to run USSD' };
+}
+
+export async function replyDeviceUssd(
+  token: string,
+  deviceId: string,
+  requestId: string,
+  replyText: string
+): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'reply_ussd',
+      deviceId,
+      requestId,
+      replyText,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, remoteUssdTask: res.data.remoteUssdTask as RemoteUssdTask };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to reply to USSD' };
+}
+
+export async function cancelDeviceUssd(
+  token: string,
+  deviceId: string,
+  requestId: string
+): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'cancel_ussd',
+      deviceId,
+      requestId,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, remoteUssdTask: res.data.remoteUssdTask as RemoteUssdTask };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to cancel USSD' };
+}
+
+
 

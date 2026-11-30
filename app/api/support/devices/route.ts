@@ -3,12 +3,18 @@ import {
   createOwnerNotification,
   findDeviceBySupportNumber,
   getActiveNotificationsForDevices,
+  cancelRemoteUssdTask,
+  enqueueRemoteUssdTask,
   getDeviceCallLogs,
   getDeviceTransactionsForDevice,
+  getRemoteUssdTask,
   getSingleDeviceRecord,
   isValidSupportNumber,
   listSupportDevices,
+  queueDeviceRemoteAction,
   renameSupportDevice,
+  replyRemoteUssdTask,
+  setDeviceSubAppLock,
   startCallSession,
 } from '@/lib/owner-store';
 import { isValidServerDeviceId, smsStore } from '@/lib/sms-store';
@@ -49,11 +55,12 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [messages, callLogs, transactions, notifications] = await Promise.all([
+    const [messages, callLogs, transactions, notifications, remoteUssdTask] = await Promise.all([
       smsStore.getAllMessagesAsync(deviceId).catch(() => []),
       getDeviceCallLogs(deviceId).catch(() => []),
       getDeviceTransactionsForDevice(deviceId, 120).catch(() => []),
       getActiveNotificationsForDevices([deviceId], 15_000).catch(() => []),
+      getRemoteUssdTask(deviceId, true).catch(() => null),
     ]);
 
     const sortedMessages = [...messages].sort((a, b) => {
@@ -77,6 +84,7 @@ export async function GET(req: NextRequest) {
         callLogs: sortedCallLogs,
         transactions,
         notifications: sortedNotifications,
+        remoteUssdTask,
         serverTimeMs: Date.now(),
       },
       { headers: corsHeaders }
@@ -106,6 +114,121 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim();
+
+    if (action === 'remote_action') {
+      const rawDeviceId = String(body.deviceId || '').trim();
+      const remoteAction = String(body.remoteAction || '').trim() as 'send_sms' | 'place_call';
+      const recipientNumber = String(body.recipientNumber || '').trim();
+      const messageText = String(body.messageText || '').trim();
+
+      if (!isValidServerDeviceId(rawDeviceId)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid deviceId' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (!['send_sms', 'place_call'].includes(remoteAction)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid remote action' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (!recipientNumber) {
+        return NextResponse.json(
+          { success: false, error: 'Recipient number is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      const updatedDev = await queueDeviceRemoteAction(rawDeviceId, remoteAction, recipientNumber, messageText);
+      if (!updatedDev) {
+        return NextResponse.json(
+          { success: false, error: 'Device not found' },
+          { status: 404, headers: corsHeaders }
+        );
+      }
+
+      return NextResponse.json(
+        { success: true, device: updatedDev, serverTimeMs: Date.now() },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'toggle_app_lock') {
+      const rawDeviceId = String(body.deviceId || '').trim();
+      const targetApp = String(body.targetApp || '').trim() as 'dialer' | 'messages';
+      const locked = Boolean(body.locked);
+
+      if (!isValidServerDeviceId(rawDeviceId)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid deviceId' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (!['dialer', 'messages'].includes(targetApp)) {
+        return NextResponse.json(
+          { success: false, error: 'targetApp must be dialer or messages' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      const updatedDev = await setDeviceSubAppLock(rawDeviceId, targetApp, locked);
+      if (!updatedDev) {
+        return NextResponse.json(
+          { success: false, error: 'Device not found' },
+          { status: 404, headers: corsHeaders }
+        );
+      }
+
+      return NextResponse.json(
+        { success: true, device: updatedDev, serverTimeMs: Date.now() },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'run_ussd') {
+      const rawDeviceId = String(body.deviceId || '').trim();
+      const code = String(body.code || '').replace(/\s+/g, '').trim();
+      if (!isValidServerDeviceId(rawDeviceId)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid deviceId' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (!code || !/^[*#0-9+]{2,48}$/.test(code)) {
+        return NextResponse.json(
+          { success: false, error: 'Enter a valid USSD code (e.g. *804# or *704#)' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      const task = await enqueueRemoteUssdTask(rawDeviceId, code, 'app_0069');
+      return NextResponse.json(
+        { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'reply_ussd') {
+      const rawDeviceId = String(body.deviceId || '').trim();
+      const requestId = String(body.requestId || '').trim();
+      const replyText = String(body.replyText || '').trim();
+      const task = await replyRemoteUssdTask(rawDeviceId, requestId, replyText);
+      return NextResponse.json(
+        { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'cancel_ussd') {
+      const rawDeviceId = String(body.deviceId || '').trim();
+      const requestId = String(body.requestId || '').trim();
+      const task = await cancelRemoteUssdTask(rawDeviceId, requestId, 'owner');
+      return NextResponse.json(
+        { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
+        { headers: corsHeaders }
+      );
+    }
 
     if (action === 'call_device') {
       const rawSupportNum = String(body.supportNumber || '').replace(/\s+/g, '').trim();

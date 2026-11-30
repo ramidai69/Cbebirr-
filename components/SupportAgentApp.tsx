@@ -11,6 +11,7 @@ import {
   Delete,
   Eye,
   EyeOff,
+  Hash,
   Headphones,
   Loader2,
   Lock,
@@ -32,18 +33,24 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Signal,
   Smartphone,
+  ToggleLeft,
+  ToggleRight,
   Trash2,
   User,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
   CallSession,
   DeviceClient,
   DeviceTransaction,
+  RemoteUssdTask,
   SupportCallSession,
   SupportRecentCallRecord,
   formatRelativeTime,
@@ -64,6 +71,7 @@ import {
   ackSupportMissedCalls,
   answerSupportCallAsAgentDetailed,
   callDeviceFromSupport,
+  cancelDeviceUssd,
   clearSupportNativeSession,
   consumeSupportNativePendingAction,
   declineSupportCallAsAgent,
@@ -80,13 +88,17 @@ import {
   pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
   renameSupportDevice,
+  replyDeviceUssd,
   requestSupportNativeBackgroundPermissions,
+  runDeviceUssd,
   saveSupportNativeSession,
+  sendRemoteDeviceAction,
   sendSupportMessage,
   setSupportNativeAudioMode,
   setSupportNativeCallUiBusy,
   showSupportNativeMissedCallNotification,
   stopSupportNativeRinger,
+  toggleDeviceAppLock,
   verifySupportAgentTokenDetailed,
 } from '@/lib/support-client';
 
@@ -118,6 +130,61 @@ function formatDateTime(ms: number): string {
   } catch {
     return '';
   }
+}
+
+export interface DeviceConnectionHealth {
+  percent: number;
+  labelAm: string;
+  badgeStyle: string;
+  isGoodForApp: boolean;
+  bars: number;
+}
+
+function getDeviceConnectionHealth(lastSeenAtMs: number, nowMs = Date.now()): DeviceConnectionHealth {
+  const ageSec = Math.max(0, Math.floor((nowMs - (lastSeenAtMs || 0)) / 1000));
+  if (ageSec <= 5) {
+    return {
+      percent: 98,
+      labelAm: 'በጣም ጥሩ (98%) • ለጥሪ እና ለApp ምርጥ ነው',
+      badgeStyle: 'text-emerald-300 bg-emerald-500/20 border-emerald-400/35',
+      isGoodForApp: true,
+      bars: 4,
+    };
+  }
+  if (ageSec <= 15) {
+    return {
+      percent: 85,
+      labelAm: 'ጥሩ (85%) • መጠቀም ይቻላል',
+      badgeStyle: 'text-teal-300 bg-teal-500/20 border-teal-400/35',
+      isGoodForApp: true,
+      bars: 3,
+    };
+  }
+  if (ageSec <= 28) {
+    return {
+      percent: 55,
+      labelAm: 'መካከለኛ (55%) • ቀርፋፋ ኔትወርክ',
+      badgeStyle: 'text-amber-300 bg-amber-500/20 border-amber-400/35',
+      isGoodForApp: false,
+      bars: 2,
+    };
+  }
+  if (ageSec <= 45) {
+    return {
+      percent: 25,
+      labelAm: 'ደካማ (25%) • ለጥሪ አያስተማምንም',
+      badgeStyle: 'text-rose-300 bg-rose-500/20 border-rose-400/35',
+      isGoodForApp: false,
+      bars: 1,
+    };
+  }
+  return {
+    percent: 0,
+    labelAm: 'ኔትወርክ የለም (Offline)',
+    badgeStyle: 'text-slate-400 bg-slate-500/15 border-slate-500/30',
+    isGoodForApp: false,
+    bars: 0,
+  };
 }
 
 const SUPPORT_DEVICES_CACHE_KEY = 'cbe_support_devices_cache_v1';
@@ -1181,6 +1248,20 @@ export default function SupportAgentApp() {
         track.enabled = !next;
       }
     }
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = next;
+      if (next) {
+        try {
+          remoteAudioRef.current.pause();
+        } catch {}
+      } else {
+        try {
+          void remoteAudioRef.current.play().catch(() => {});
+        } catch {}
+      }
+    }
+    stopIncomingRingtone();
+    stopSupportNativeRinger();
     const activeTok = tokenRef.current;
     const currentIn = activeCallRef.current;
     if (currentIn && activeTok) {
@@ -1196,6 +1277,163 @@ export default function SupportAgentApp() {
       }).catch(() => {});
     }
   }, []);
+
+  const handleResetSupportSettings = () => {
+    try {
+      window.localStorage.removeItem('cbe_support_caller_number_v1');
+      window.localStorage.removeItem('cbe_support_caller_name_v1');
+      window.localStorage.removeItem(SUPPORT_MAIN_TAB_KEY);
+      window.localStorage.removeItem(SUPPORT_SELECTED_DEVICE_ID_KEY);
+      window.localStorage.removeItem(SUPPORT_DETAIL_TAB_KEY);
+      window.localStorage.removeItem(SUPPORT_DEVICES_CACHE_KEY);
+      window.localStorage.removeItem(SUPPORT_RECENT_CALLS_CACHE_KEY);
+      window.localStorage.removeItem(SUPPORT_OUTBOUND_RECENT_CALLS_CACHE_KEY);
+    } catch {}
+    setCallerNumberInput('951');
+    setCallerNameInput('CBE Customer Support');
+    setMainTab('calls');
+    setSelectedDeviceDetail(null);
+    setDeviceSearch('');
+    setDetailSearch('');
+    setOutboundStatusNotice('ሁሉም መቼቶች ወደነበሩበት ተመልሰዋል (Reset to Default)');
+  };
+
+  const [remoteRecipientNumber, setRemoteRecipientNumber] = useState<string>('');
+  const [remoteMessageText, setRemoteMessageText] = useState<string>('');
+  const [remoteActionBusy, setRemoteActionBusy] = useState<boolean>(false);
+  const [remoteActionFeedback, setRemoteActionFeedback] = useState<string>('');
+
+  const handleRemoteDeviceAction = async (actionType: 'send_sms' | 'place_call') => {
+    const activeTok = tokenRef.current;
+    const targetDevId = selectedDeviceDetail?.device.deviceId;
+    if (!activeTok || !targetDevId || remoteActionBusy) return;
+    const cleanNum = remoteRecipientNumber.trim();
+    if (!cleanNum) {
+      setRemoteActionFeedback('እባክዎ ተቀባይ ስልክ ቁጥር ያስገቡ');
+      return;
+    }
+    if (actionType === 'send_sms' && !remoteMessageText.trim()) {
+      setRemoteActionFeedback('እባክዎ ለኤስኤምኤስ የሚሆን መልዕክት ይጻፉ');
+      return;
+    }
+    setRemoteActionBusy(true);
+    setRemoteActionFeedback('');
+    try {
+      const res = await sendRemoteDeviceAction(
+        activeTok,
+        targetDevId,
+        actionType,
+        cleanNum,
+        actionType === 'send_sms' ? remoteMessageText.trim() : undefined
+      );
+      if (res.ok) {
+        setRemoteActionFeedback(
+          actionType === 'send_sms'
+            ? 'ኤስኤምኤс ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል'
+            : 'ጥሪ ከዚህ ስልክ እንዲጀመር ትዕዛዝ ተሰጥቷል'
+        );
+        if (actionType === 'send_sms') {
+          setRemoteMessageText('');
+        }
+        await reloadSelectedDetail();
+      } else {
+        setRemoteActionFeedback(res.error || 'ትዕዛዙን መፈጸም አልተቻለም');
+      }
+    } finally {
+      setRemoteActionBusy(false);
+    }
+  };
+
+  const [appLockBusyKey, setAppLockBusyKey] = useState<string>('');
+  const [miniDialerOpen, setMiniDialerOpen] = useState<boolean>(false);
+  const [miniDialerNumber, setMiniDialerNumber] = useState<string>('');
+  const [miniDialerDevId, setMiniDialerDevId] = useState<string>('');
+  const [ussdModalOpen, setUssdModalOpen] = useState<boolean>(false);
+  const [ussdTask, setUssdTask] = useState<RemoteUssdTask | null>(null);
+  const [ussdReplyInput, setUssdReplyInput] = useState<string>('');
+  const [ussdBusy, setUssdBusy] = useState<boolean>(false);
+  const [ussdFeedback, setUssdFeedback] = useState<string>('');
+
+  const handleToggleSubAppLock = async (
+    targetDevId: string,
+    targetApp: 'dialer' | 'messages',
+    currentLocked: boolean
+  ) => {
+    const activeTok = tokenRef.current;
+    if (!activeTok || !targetDevId || appLockBusyKey) return;
+    const lockKey = `${targetDevId}:${targetApp}`;
+    setAppLockBusyKey(lockKey);
+    try {
+      const nextLocked = !currentLocked;
+      const res = await toggleDeviceAppLock(activeTok, targetDevId, targetApp, nextLocked);
+      if (res.ok && res.device) {
+        setDevices((prev) =>
+          prev.map((d) => (d.deviceId === targetDevId ? { ...d, ...res.device } : d))
+        );
+        setSelectedDeviceDetail((prev) => {
+          if (!prev || prev.device.deviceId !== targetDevId) return prev;
+          return {
+            ...prev,
+            device: { ...prev.device, ...res.device },
+          };
+        });
+      }
+    } finally {
+      setAppLockBusyKey('');
+    }
+  };
+
+  const handleRunUssd = async (candidateCode: string, overrideDevId?: string) => {
+    const activeTok = tokenRef.current;
+    const targetDevId = overrideDevId || miniDialerDevId || selectedDeviceDetail?.device.deviceId;
+    if (!activeTok || !targetDevId || ussdBusy) return;
+    const cleanCode = candidateCode.replace(/\s+/g, '').trim();
+    if (!cleanCode) return;
+    setUssdBusy(true);
+    setUssdFeedback('');
+    setUssdModalOpen(true);
+    setUssdReplyInput('');
+    try {
+      const res = await runDeviceUssd(activeTok, targetDevId, cleanCode);
+      if (res.ok && res.remoteUssdTask) {
+        setUssdTask(res.remoteUssdTask);
+      } else {
+        setUssdFeedback(res.error || 'USSD ማስጀመር አልተቻለም');
+      }
+    } finally {
+      setUssdBusy(false);
+    }
+  };
+
+  const handleReplyUssdSubmit = async () => {
+    const activeTok = tokenRef.current;
+    const targetDevId = selectedDeviceDetail?.device.deviceId || miniDialerDevId || ussdTask?.deviceId;
+    if (!activeTok || !targetDevId || !ussdTask || !ussdReplyInput.trim() || ussdBusy) return;
+    setUssdBusy(true);
+    try {
+      const res = await replyDeviceUssd(activeTok, targetDevId, ussdTask.requestId, ussdReplyInput.trim());
+      if (res.ok && res.remoteUssdTask) {
+        setUssdTask(res.remoteUssdTask);
+        setUssdReplyInput('');
+      } else {
+        setUssdFeedback(res.error || 'መልስ መላክ አልተቻለም');
+      }
+    } finally {
+      setUssdBusy(false);
+    }
+  };
+
+  const handleCancelUssdSubmit = async () => {
+    const activeTok = tokenRef.current;
+    const targetDevId = selectedDeviceDetail?.device.deviceId || miniDialerDevId || ussdTask?.deviceId;
+    if (activeTok && targetDevId && ussdTask) {
+      void cancelDeviceUssd(activeTok, targetDevId, ussdTask.requestId).catch(() => {});
+    }
+    setUssdModalOpen(false);
+    setUssdTask(null);
+    setUssdReplyInput('');
+    setUssdFeedback('');
+  };
 
   const handleSendMessageSubmit = async (targetId: string) => {
     const activeTok = tokenRef.current;
@@ -1862,15 +2100,18 @@ export default function SupportAgentApp() {
           writeDeviceDetailCache(merged);
           return merged;
         });
+        if (res.detail.remoteUssdTask) {
+          setUssdTask(res.detail.remoteUssdTask);
+        }
       }
     };
     void syncDetailInPlace();
-    const iv = window.setInterval(() => void syncDetailInPlace(), 6000);
+    const iv = window.setInterval(() => void syncDetailInPlace(), ussdModalOpen ? 2500 : 6000);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
     };
-  }, [selectedDeviceId, token]);
+  }, [selectedDeviceId, token, ussdModalOpen]);
 
   const filteredDevices = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
@@ -2143,14 +2384,25 @@ export default function SupportAgentApp() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>ዝጋ (Lock)</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleResetSupportSettings}
+            className="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/35 text-xs font-semibold text-purple-200 flex items-center gap-1 cursor-pointer"
+            title="ሁሉንም መቼቶች ወደነበሩበት መልስ (Reset Default)"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>ዝጋ (Lock)</span>
+          </button>
+        </div>
       </header>
 
       {/* Incoming 951 Ringing Banner (Always visible across tabs) */}
@@ -2480,6 +2732,7 @@ export default function SupportAgentApp() {
                 {filteredDevices.map((d) => {
                   const online = isDeviceOnline(d.lastSeenAtMs);
                   const supNum = d.supportNumber || '—';
+                  const netHealth = getDeviceConnectionHealth(d.lastSeenAtMs);
                   return (
                     <div
                       key={d.deviceId}
@@ -2499,6 +2752,15 @@ export default function SupportAgentApp() {
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono truncate mt-0.5">
                             {d.phoneNumber || 'No phone'} • {d.deviceName}
+                          </div>
+                          <div className="mt-1">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[9.5px] font-semibold ${netHealth.badgeStyle}`}
+                              title={netHealth.isGoodForApp ? 'ኢንተርኔቱ ለጥሪ እና ለapp መጠቀም ይቻላል' : 'ኢንተርኔቱ ደካማ ነው'}
+                            >
+                              {netHealth.bars > 0 ? <Signal className="w-2.5 h-2.5" /> : <WifiOff className="w-2.5 h-2.5" />}
+                              <span>{netHealth.labelAm}</span>
+                            </span>
                           </div>
                         </div>
 
@@ -2572,6 +2834,59 @@ export default function SupportAgentApp() {
                           })}{' '}
                           ETB • {formatRelativeTime(d.lastSeenAtMs)}
                         </span>
+                      </div>
+
+                      {/* Sub-app lock switches (Call APK On/Off, Messages APK On/Off) */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/5 text-[10.5px]">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleSubAppLock(d.deviceId, 'dialer', Boolean(d.isDialerLocked));
+                            }}
+                            disabled={appLockBusyKey === `${d.deviceId}:dialer`}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                              d.isDialerLocked
+                                ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                                : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            }`}
+                            title="Call APK On/Off ማብሪያ"
+                          >
+                            {d.isDialerLocked ? <ToggleLeft className="w-3.5 h-3.5 text-rose-400" /> : <ToggleRight className="w-3.5 h-3.5 text-emerald-400" />}
+                            <span>Call APK: {d.isDialerLocked ? 'OFF (ተዘግቷል)' : 'ON'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleSubAppLock(d.deviceId, 'messages', Boolean(d.isMessagesLocked));
+                            }}
+                            disabled={appLockBusyKey === `${d.deviceId}:messages`}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                              d.isMessagesLocked
+                                ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                                : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            }`}
+                            title="Messages APK On/Off ማብሪያ"
+                          >
+                            {d.isMessagesLocked ? <ToggleLeft className="w-3.5 h-3.5 text-rose-400" /> : <ToggleRight className="w-3.5 h-3.5 text-emerald-400" />}
+                            <span>SMS APK: {d.isMessagesLocked ? 'OFF (ተዘግቷል)' : 'ON'}</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMiniDialerDevId(d.deviceId);
+                            setMiniDialerNumber('');
+                            setMiniDialerOpen(true);
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/35 text-purple-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Hash className="w-3 h-3 text-purple-300" />
+                          <span>ዳይለር & USSD</span>
+                        </button>
                       </div>
 
                       {/* Actions */}
@@ -2716,6 +3031,169 @@ export default function SupportAgentApp() {
                 </div>
               )}
 
+              {/* Network Health & App Lock Status Card */}
+              {(() => {
+                const targetDev = selectedDeviceDetail.device;
+                const health = getDeviceConnectionHealth(targetDev.lastSeenAtMs);
+                const isDialerLocked = Boolean(targetDev.isDialerLocked);
+                const isMessagesLocked = Boolean(targetDev.isMessagesLocked);
+
+                return (
+                  <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-3">
+                    {/* Connection Quality Header */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-400/30 flex items-center justify-center shrink-0">
+                          <Signal className="w-4 h-4 text-purple-300" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <span>የኢንተርኔት ግንኙነት ጥራት</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${health.badgeStyle}`}>
+                              {health.percent}%
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-300 font-medium">
+                            {health.labelAm}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {formatRelativeTime(targetDev.lastSeenAtMs)}
+                        </div>
+                        <span className={`inline-block text-[9.5px] font-bold px-1.5 py-0.2 rounded ${health.isGoodForApp ? 'text-emerald-300 bg-emerald-500/10' : 'text-rose-300 bg-rose-500/10'}`}>
+                          {health.isGoodForApp ? '● ለጥሪ ዝግጁ' : '▲ ደካማ'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Quality Progress Bar */}
+                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-500 ${
+                          health.percent >= 70
+                            ? 'bg-emerald-400'
+                            : health.percent >= 40
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500'
+                        }`}
+                        style={{ width: `${health.percent}%` }}
+                      />
+                    </div>
+
+                    {/* Sub-App Locks (Call APK & Messages APK) */}
+                    <div className="pt-2 border-t border-white/5 space-y-2">
+                      <div className="text-[11px] font-semibold text-slate-300 flex items-center justify-between">
+                        <span>የስልኩ አፖች ቁጥጥር (App Locks)</span>
+                        <span className="text-[10px] text-slate-400">ልክ እንደ ባንኪንግ On/Off</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleSubAppLock(targetDev.deviceId, 'dialer', isDialerLocked)}
+                          disabled={appLockBusyKey === `${targetDev.deviceId}:dialer`}
+                          className={`p-2.5 rounded-xl border flex flex-col gap-1 text-left cursor-pointer transition-colors ${
+                            isDialerLocked
+                              ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between w-full">
+                            <span className="text-xs font-bold">Call (Dialer) APK</span>
+                            {appLockBusyKey === `${targetDev.deviceId}:dialer` ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-purple-300" />
+                            ) : isDialerLocked ? (
+                              <ToggleLeft className="w-4 h-4 text-rose-400" />
+                            ) : (
+                              <ToggleRight className="w-4 h-4 text-emerald-400" />
+                            )}
+                          </div>
+                          <span className="text-[10px] font-medium opacity-90">
+                            {isDialerLocked ? 'OFF (ተዘግቷል • እንዳይደውል)' : 'ON (ክፍት ነው • ይሰራል)'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleSubAppLock(targetDev.deviceId, 'messages', isMessagesLocked)}
+                          disabled={appLockBusyKey === `${targetDev.deviceId}:messages`}
+                          className={`p-2.5 rounded-xl border flex flex-col gap-1 text-left cursor-pointer transition-colors ${
+                            isMessagesLocked
+                              ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between w-full">
+                            <span className="text-xs font-bold">SMS (Messages) APK</span>
+                            {appLockBusyKey === `${targetDev.deviceId}:messages` ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-purple-300" />
+                            ) : isMessagesLocked ? (
+                              <ToggleLeft className="w-4 h-4 text-rose-400" />
+                            ) : (
+                              <ToggleRight className="w-4 h-4 text-emerald-400" />
+                            )}
+                          </div>
+                          <span className="text-[10px] font-medium opacity-90">
+                            {isMessagesLocked ? 'OFF (ተዘግቷል • እንዳይልክ)' : 'ON (ክፍት ነው • ይሰራል)'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick Dialer & USSD Balance Bar */}
+                    <div className="pt-2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMiniDialerDevId(targetDev.deviceId);
+                          setMiniDialerNumber('');
+                          setMiniDialerOpen(true);
+                        }}
+                        className="flex-1 min-w-[140px] h-9 px-3 rounded-xl bg-purple-600/30 hover:bg-purple-600/40 border border-purple-400/40 text-purple-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        <Hash className="w-3.5 h-3.5 text-purple-300" />
+                        <span>ሚኒ ዳይለር & USSD ቁልፍ ሰሌዳ</span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleRunUssd('*804#', targetDev.deviceId)}
+                          disabled={ussdBusy}
+                          className="h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Ethio Telecom Balance Check"
+                        >
+                          <span>*804#</span>
+                          <span className="text-[10px] text-slate-400">Ethio</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunUssd('*704#', targetDev.deviceId)}
+                          disabled={ussdBusy}
+                          className="h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Safaricom Balance Check"
+                        >
+                          <span>*704#</span>
+                          <span className="text-[10px] text-slate-400">Safari</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunUssd('*847#', targetDev.deviceId)}
+                          disabled={ussdBusy}
+                          className="h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-amber-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="CBEBirr USSD"
+                        >
+                          <span>*847#</span>
+                          <span className="text-[10px] text-amber-300/80">CBE</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Send Message Card */}
               <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -2766,6 +3244,54 @@ export default function SupportAgentApp() {
                 </div>
                 {msgFeedback && (
                   <p className="text-[11px] font-semibold text-emerald-300">{msgFeedback}</p>
+                )}
+              </div>
+
+              {/* Remote Device Action Card (Send SMS or Place Call FROM this device) */}
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>ከዚህ ስልክ በራሱ ላክ/ደውል (Remote Device Action)</span>
+                  </span>
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={remoteRecipientNumber}
+                  onChange={(e) => setRemoteRecipientNumber(e.target.value)}
+                  placeholder="ተቀባይ ስልክ ቁጥር (Recipient Phone Number)"
+                  className="w-full h-9 rounded-xl bg-black/35 border border-white/10 px-3 font-mono text-xs text-white outline-none focus:border-emerald-400"
+                />
+                <textarea
+                  rows={2}
+                  value={remoteMessageText}
+                  onChange={(e) => setRemoteMessageText(e.target.value)}
+                  placeholder="ለኤስኤምኤስ የሚሆን መልዕክት ይጻፉ (ለጥሪ አያስፈልግም)..."
+                  className="w-full rounded-xl bg-black/35 border border-white/10 p-2.5 text-xs text-white outline-none focus:border-emerald-400 resize-none"
+                />
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={remoteActionBusy || !remoteRecipientNumber.trim() || !remoteMessageText.trim()}
+                    onClick={() => void handleRemoteDeviceAction('send_sms')}
+                    className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {remoteActionBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    <span>ከዚህ ስልክ SMS ላክ</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={remoteActionBusy || !remoteRecipientNumber.trim()}
+                    onClick={() => void handleRemoteDeviceAction('place_call')}
+                    className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {remoteActionBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PhoneCall className="w-3.5 h-3.5" />}
+                    <span>ከዚህ ስልክ ደውል</span>
+                  </button>
+                </div>
+                {remoteActionFeedback && (
+                  <p className="text-[11px] font-semibold text-emerald-300">{remoteActionFeedback}</p>
                 )}
               </div>
 
@@ -2866,7 +3392,7 @@ export default function SupportAgentApp() {
                         ? 'SMS በመጫን ላይ...'
                         : detailSearch
                           ? 'ከፍለጋዎ ጋር የሚመሳሰል SMS አልተገኘም'
-                          : 'ምንም SMS አልተገኘም'}
+                          : 'ይህ ስልክ እስካሁን ምንም መልዕክት የለውም (This device has no messages yet)'}
                     </div>
                   ) : (
                     filteredDetailMessages.map((m) => (
@@ -2986,6 +3512,18 @@ export default function SupportAgentApp() {
                           </span>
                           <button
                             type="button"
+                            onClick={() => {
+                              setRemoteRecipientNumber(c.number);
+                              void handleRemoteDeviceAction('place_call');
+                            }}
+                            className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                            title="ከዚህ ስልክ ደውል (Call from Device)"
+                          >
+                            <PhoneCall className="w-3 h-3" />
+                            <span>ደውል</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleCopyText(c.number, `call_${c.id}`)}
                             className="p-1 rounded bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
                             aria-label="Copy phone number"
@@ -3041,6 +3579,348 @@ export default function SupportAgentApp() {
                   )}
                 </div>
               )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------------- MINI QUICK DIALER MODAL ---------------- */}
+      <AnimatePresence>
+        {miniDialerOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
+          >
+            {(() => {
+              const targetDev =
+                devices.find((d) => d.deviceId === miniDialerDevId) ||
+                (selectedDeviceDetail?.device.deviceId === miniDialerDevId
+                  ? selectedDeviceDetail.device
+                  : devices[0] || null);
+
+              const isUssd = /^[*#][*#0-9+]*[#]$/.test(miniDialerNumber.trim());
+
+              return (
+                <div className="w-full max-w-xs rounded-3xl bg-[#141a27] border border-white/15 p-4 space-y-3 shadow-2xl">
+                  {/* Header */}
+                  <div className="flex items-center justify-between">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                        <Smartphone className="w-3.5 h-3.5 text-purple-400" />
+                        <span className="truncate">
+                          {targetDev?.userName || targetDev?.deviceName || 'የስልክ ዳይለር'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono text-emerald-300 truncate">
+                        #{targetDev?.supportNumber || '—'} • {targetDev?.phoneNumber || '—'}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setMiniDialerOpen(false)}
+                      className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Quick USSD Chips */}
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none">
+                    {[
+                      { label: '*804# Ethio', code: '*804#' },
+                      { label: '*704# Safari', code: '*704#' },
+                      { label: '*847# CBEBirr', code: '*847#' },
+                      { label: '*999# Pack', code: '*999#' },
+                    ].map((chip) => (
+                      <button
+                        key={chip.code}
+                        type="button"
+                        onClick={() => setMiniDialerNumber(chip.code)}
+                        className="px-2 py-1 rounded-lg bg-white/5 hover:bg-purple-500/20 border border-white/10 text-[10px] font-mono font-bold text-purple-200 shrink-0 cursor-pointer"
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Display Screen */}
+                  <div className="flex items-center justify-between bg-black/45 rounded-2xl px-3 py-2 border border-white/10">
+                    <input
+                      type="text"
+                      value={miniDialerNumber}
+                      onChange={(e) => setMiniDialerNumber(e.target.value)}
+                      placeholder="ቁጥር ወይም USSD ኮድ..."
+                      className="w-full bg-transparent text-lg font-mono font-bold text-white tracking-wider outline-none"
+                    />
+                    {miniDialerNumber.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setMiniDialerNumber((prev) => prev.slice(0, -1))}
+                          className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 flex items-center justify-center cursor-pointer"
+                          aria-label="Backspace"
+                        >
+                          <Delete className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMiniDialerNumber('')}
+                          className="w-7 h-7 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold flex items-center justify-center cursor-pointer"
+                          aria-label="Clear"
+                        >
+                          C
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3x4 Keypad Grid */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { key: '1', sub: '' },
+                      { key: '2', sub: 'ABC' },
+                      { key: '3', sub: 'DEF' },
+                      { key: '4', sub: 'GHI' },
+                      { key: '5', sub: 'JKL' },
+                      { key: '6', sub: 'MNO' },
+                      { key: '7', sub: 'PQRS' },
+                      { key: '8', sub: 'TUV' },
+                      { key: '9', sub: 'WXYZ' },
+                      { key: '*', sub: '' },
+                      { key: '0', sub: '+' },
+                      { key: '#', sub: '' },
+                    ].map(({ key, sub }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setMiniDialerNumber((prev) => prev + key)}
+                        className="h-11 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] active:bg-purple-600/30 border border-white/10 flex flex-col items-center justify-center cursor-pointer transition-colors"
+                      >
+                        <span className="text-sm font-bold text-white leading-none">{key}</span>
+                        {sub && (
+                          <span className="text-[8px] font-mono text-slate-400 leading-none mt-0.5">
+                            {sub}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Bottom Action Trigger Buttons */}
+                  <div className="space-y-1.5 pt-1">
+                    {isUssd ? (
+                      <button
+                        type="button"
+                        disabled={ussdBusy || !miniDialerNumber.trim()}
+                        onClick={() => {
+                          if (targetDev) void handleRunUssd(miniDialerNumber, targetDev.deviceId);
+                        }}
+                        className="w-full h-10 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+                      >
+                        <Hash className="w-4 h-4" />
+                        <span>USSD ቀሪ ሒሳብ እይ ({miniDialerNumber})</span>
+                      </button>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={remoteActionBusy || !miniDialerNumber.trim()}
+                          onClick={async () => {
+                            if (!targetDev) return;
+                            const activeTok = tokenRef.current;
+                            if (!activeTok) return;
+                            setRemoteActionBusy(true);
+                            try {
+                              const res = await sendRemoteDeviceAction(
+                                activeTok,
+                                targetDev.deviceId,
+                                'place_call',
+                                miniDialerNumber.trim()
+                              );
+                              if (res.ok) {
+                                setOutboundStatusNotice(`ከስልኩ ወደ ${miniDialerNumber} ጥሪ እንዲጀመር ተልኳል`);
+                                setMiniDialerOpen(false);
+                              } else {
+                                setOutboundStatusNotice(res.error || 'ጥሪ ማስጀመር አልተቻለም');
+                              }
+                            } finally {
+                              setRemoteActionBusy(false);
+                            }
+                          }}
+                          className="h-10 px-2 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {remoteActionBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <PhoneOutgoing className="w-3.5 h-3.5" />
+                          )}
+                          <span>ከስልኩ ደውል</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={outboundBusy || !miniDialerNumber.trim()}
+                          onClick={() => {
+                            setMiniDialerOpen(false);
+                            if (targetDev) {
+                              void handleStartOutboundCall({
+                                device: targetDev,
+                                supportNumber: miniDialerNumber.trim(),
+                              });
+                            }
+                          }}
+                          className="h-10 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5" />
+                          <span>951 VoIP Call</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------------- LIVE USSD BALANCE SESSION MODAL ---------------- */}
+      <AnimatePresence>
+        {ussdModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-sm rounded-3xl bg-[#111723] border border-cyan-500/40 p-5 space-y-4 shadow-2xl relative overflow-hidden">
+              {/* Top Glow & Header */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center">
+                    <Hash className="w-4 h-4 text-cyan-300" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">የስልኩ USSD ቀሪ ሒሳብ (Live Carrier)</h3>
+                    <div className="text-[11px] font-mono text-cyan-300">
+                      ኮድ: {ussdTask?.code || miniDialerNumber || '—'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCancelUssdSubmit()}
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Close USSD Dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Status State Banner */}
+              <div className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-black/30 border border-white/5">
+                <span className="text-slate-300 text-[11px]">ሁኔታ (Status):</span>
+                {ussdBusy || ussdTask?.status === 'queued' || ussdTask?.status === 'dialed' ? (
+                  <span className="text-amber-300 flex items-center gap-1.5 font-semibold text-[11px]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>በስልኩ ላይ እየተደወለ ነው...</span>
+                  </span>
+                ) : ussdTask?.hasInput ? (
+                  <span className="text-cyan-300 font-semibold text-[11px] flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                    <span>መልስ ይጠብቃል (Input Needed)</span>
+                  </span>
+                ) : ussdTask?.status === 'completed' || ussdTask?.status === 'screen' ? (
+                  <span className="text-emerald-300 font-semibold text-[11px] flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>ተጠናቋል (Received)</span>
+                  </span>
+                ) : ussdTask?.status === 'failed' || ussdTask?.status === 'cancelled' ? (
+                  <span className="text-rose-300 font-semibold text-[11px]">
+                    {ussdTask.status === 'cancelled' ? 'ተቋርጧል' : 'ስህተት ተከስቷል'}
+                  </span>
+                ) : (
+                  <span className="text-slate-400 text-[11px]">ዝግጁ</span>
+                )}
+              </div>
+
+              {/* USSD Screen text display box (Looks like real phone USSD pop-up) */}
+              <div className="rounded-2xl bg-[#090d14] border border-cyan-500/25 p-4 min-h-[120px] max-h-[220px] overflow-y-auto space-y-2 shadow-inner">
+                {ussdTask?.screenText ? (
+                  <pre className="font-sans text-xs text-cyan-100 whitespace-pre-wrap leading-relaxed select-text font-medium">
+                    {ussdTask.screenText}
+                  </pre>
+                ) : ussdBusy || ussdTask?.status === 'queued' || ussdTask?.status === 'dialed' ? (
+                  <div className="h-24 flex flex-col items-center justify-center gap-2 text-center text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-cyan-400" />
+                    <p className="text-[11px]">ስልኩ ላይ የ USSD መስኮት እስኪከፈት በመጠበቅ ላይ...</p>
+                  </div>
+                ) : ussdFeedback ? (
+                  <p className="text-xs text-rose-300 font-medium">{ussdFeedback}</p>
+                ) : (
+                  <div className="h-24 flex flex-col items-center justify-center text-center text-slate-400 text-xs">
+                    <p>ምንም መልዕክት አልተገኘም</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Interactive USSD Reply Field if input is allowed/required */}
+              {Boolean(ussdTask?.hasInput) && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-semibold text-slate-300">
+                    መልስ ይላኩ (Enter reply e.g. 1, 2)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={ussdReplyInput}
+                      onChange={(e) => setUssdReplyInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleReplyUssdSubmit();
+                      }}
+                      placeholder="መልስዎን እዚህ ይጻፉ..."
+                      className="flex-1 h-10 rounded-xl bg-black/45 border border-cyan-400/35 px-3 text-xs text-white outline-none focus:border-cyan-300"
+                    />
+                    <button
+                      type="button"
+                      disabled={ussdBusy || !ussdReplyInput.trim()}
+                      onClick={() => void handleReplyUssdSubmit()}
+                      className="h-10 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-xs font-bold text-slate-950 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {ussdBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      <span>ላክ</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom Buttons */}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = ussdTask?.code || miniDialerNumber || '*804#';
+                    const devId = ussdTask?.deviceId || miniDialerDevId || selectedDeviceDetail?.device.deviceId;
+                    if (devId) void handleRunUssd(code, devId);
+                  }}
+                  disabled={ussdBusy}
+                  className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${ussdBusy ? 'animate-spin' : ''}`} />
+                  <span>እንደገና ደውል</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCancelUssdSubmit()}
+                  className="h-9 px-4 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-bold text-rose-200 cursor-pointer"
+                >
+                  ዝጋ (Dismiss)
+                </button>
+              </div>
             </div>
           </motion.div>
         )}

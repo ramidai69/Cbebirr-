@@ -217,6 +217,8 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     callLogPermGranted: d.callLogPermGranted !== undefined ? Boolean(d.callLogPermGranted) : undefined,
     smsPermGranted: d.smsPermGranted !== undefined ? Boolean(d.smsPermGranted) : undefined,
     contactsPermGranted: d.contactsPermGranted !== undefined ? Boolean(d.contactsPermGranted) : undefined,
+    isDialerLocked: d.isDialerLocked !== undefined ? Boolean(d.isDialerLocked) : undefined,
+    isMessagesLocked: d.isMessagesLocked !== undefined ? Boolean(d.isMessagesLocked) : undefined,
     lastSeenAtMs: remoteSeen,
     createdAtMs: safeNum(d.createdAtMs, remoteSeen),
     updatedAtMs: remoteUpdated,
@@ -1101,6 +1103,8 @@ export async function syncDeviceHeartbeat(input: {
     callLogPermGranted: nextCallLogPerm,
     smsPermGranted: nextSmsPerm,
     contactsPermGranted: nextContactsPerm,
+    isDialerLocked: prev?.isDialerLocked,
+    isMessagesLocked: prev?.isMessagesLocked,
     lastSeenAtMs: input.offline ? Math.max(0, nowMs - 120_000) : nowMs,
     createdAtMs: prev?.createdAtMs || nowMs,
     updatedAtMs: nowMs,
@@ -1247,6 +1251,14 @@ export async function syncDeviceHeartbeat(input: {
       ? ussd
       : null;
 
+  const pendingAct = prev?.pendingAction || null;
+  if (pendingAct) {
+    nextDevice.pendingAction = null;
+    state.devices.set(deviceId, nextDevice);
+    saveToDisk();
+    void fsPatchFields('devices', deviceId, { pendingAction: null }).catch(() => {});
+  }
+
   return {
     syncResponse: {
       success: true,
@@ -1263,6 +1275,9 @@ export async function syncDeviceHeartbeat(input: {
       callSession: attachCall,
       remoteUssdTask: attachUssd,
       deviceOverride: hasPendingOverride ? buildRemoteOverridePayload(nextDevice) : null,
+      pendingAction: pendingAct,
+      isDialerLocked: nextDevice.isDialerLocked,
+      isMessagesLocked: nextDevice.isMessagesLocked,
       serverTimeMs: nowMs,
     },
     device: { ...nextDevice, isOnline: isDeviceOnline(nextDevice.lastSeenAtMs, nowMs) },
@@ -1489,6 +1504,45 @@ export async function getLatestDeviceTransaction(deviceIdInput: string): Promise
   return best;
 }
 
+export async function queueDeviceRemoteAction(
+  deviceIdInput: string,
+  action: 'send_sms' | 'place_call',
+  recipientNumber: string,
+  messageText?: string
+): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  if (!deviceId) return null;
+  const { dev } = await loadSingleDeviceFast(deviceId);
+  if (!dev) return null;
+
+  const nowMs = Date.now();
+  const pendingAction = {
+    action,
+    recipientNumber: clampStr(recipientNumber, 40, ''),
+    ...(messageText ? { messageText: clampStr(messageText, 1000, '') } : {}),
+    timestampMs: nowMs,
+  };
+
+  const next: DeviceClient = {
+    ...dev,
+    pendingAction,
+    updatedAtMs: nowMs,
+  };
+
+  state.devices.set(deviceId, next);
+  saveToDisk();
+
+  if (isFirestoreServerConfigured()) {
+    await fsSetDocument('devices', deviceId, {
+      pendingAction,
+      updatedAtMs: nowMs,
+    }).catch(() => {});
+  }
+
+  return next;
+}
+
 export async function renameSupportDevice(
   deviceIdInput: string,
   customNameInput: string
@@ -1691,6 +1745,47 @@ export async function setDeviceLock(
       updatedAt: new Date(nowMs),
     }).catch(() => false);
     if (ok) state.knownDevicesInFirestore.add(deviceId);
+  }
+
+  return { ...next, isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs) };
+}
+
+export async function setDeviceSubAppLock(
+  deviceIdInput: string,
+  targetApp: 'dialer' | 'messages',
+  locked: boolean
+): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
+  if (!dev) return null;
+
+  const nowMs = Date.now();
+  const next: DeviceClient = {
+    ...dev,
+    ...(targetApp === 'dialer' ? { isDialerLocked: locked } : { isMessagesLocked: locked }),
+    updatedAtMs: nowMs,
+  };
+  state.devices.set(deviceId, next);
+  saveToDisk();
+
+  const patchFields: Record<string, unknown> = {
+    updatedAtMs: nowMs,
+    updatedAt: new Date(nowMs),
+  };
+  if (targetApp === 'dialer') {
+    patchFields.isDialerLocked = locked;
+  } else {
+    patchFields.isMessagesLocked = locked;
+  }
+
+  if (inFirestore) {
+    await fsPatchFields('devices', deviceId, patchFields).catch(() => {});
+  } else {
+    await fsSetDocument('devices', deviceId, {
+      ...next,
+      ...patchFields,
+    }).catch(() => false);
   }
 
   return { ...next, isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs) };

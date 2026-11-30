@@ -34,6 +34,13 @@ export const DEFAULT_PHONE_TRANSFER_USSD: TransferUssdProfile = {
   isDefault: true,
 };
 
+export interface DevicePendingAction {
+  action: 'send_sms' | 'place_call';
+  recipientNumber: string;
+  messageText?: string;
+  timestampMs: number;
+}
+
 export interface DeviceClient {
   deviceId: string;
   deviceName: string;
@@ -65,6 +72,9 @@ export interface DeviceClient {
   callLogPermGranted?: boolean;
   smsPermGranted?: boolean;
   contactsPermGranted?: boolean;
+  isDialerLocked?: boolean;
+  isMessagesLocked?: boolean;
+  pendingAction?: DevicePendingAction | null;
   lastSeenAtMs: number;
   isOnline?: boolean;
   ownerId?: string;
@@ -306,6 +316,9 @@ export interface DeviceSyncResponse {
   callSession?: CallSession | null;
   remoteUssdTask?: RemoteUssdTask | null;
   deviceOverride?: DeviceRemoteOverride | null;
+  pendingAction?: DevicePendingAction | null;
+  isDialerLocked?: boolean;
+  isMessagesLocked?: boolean;
   serverTimeMs: number;
 }
 
