@@ -279,6 +279,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        SupportWebChromeClient.onHostRequestPermissionsResult(this, requestCode);
         notifyBankingStateSynced();
         new Thread(new Runnable() {
             @Override

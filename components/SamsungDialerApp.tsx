@@ -60,7 +60,9 @@ import { CallSession, getOwnerApiBaseUrl } from '@/lib/owner-types';
 import {
   LiveRtcPeer,
   playStreamInAudioElement,
+  prefetchRuntimeIceServers,
   requestLiveMedia,
+  unlockWebRtcAudioPlayback,
 } from '@/lib/live-rtc';
 import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
@@ -1557,6 +1559,10 @@ export default function SamsungDialerApp() {
         } catch {}
         playStreamInAudioElement(incoming951AudioRef.current, stream, false);
       },
+      onRemoteStream: (stream) => {
+        incoming951RemoteStreamRef.current = stream;
+        playStreamInAudioElement(incoming951AudioRef.current, stream, false);
+      },
       onIceFailure: () => {
         onIncoming951IceFailureRef.current();
       },
@@ -1649,6 +1655,7 @@ export default function SamsungDialerApp() {
     incoming951BusyRef.current = true;
     setIncoming951Busy(true);
     setIncoming951Notice('');
+    unlockWebRtcAudioPlayback();
     stopIncomingRingtone();
     try {
       const bridge = getDialerBridge();
@@ -1734,7 +1741,10 @@ export default function SamsungDialerApp() {
       const peer = ensureIncoming951Peer();
       if (media.stream) {
         incoming951LocalStreamRef.current = media.stream;
-        peer.attachLocalStream(media.stream, false, true);
+        peer.attachLocalStream(media.stream, incoming951MutedRef.current, true);
+      }
+      if (!media.hasAudio) {
+        flashIncoming951Notice(media.error || 'Microphone permission missing');
       }
 
       const effectiveOffer = activeSess.rtcOffer || cur.rtcOffer;
@@ -1971,6 +1981,7 @@ export default function SamsungDialerApp() {
         }
 
         missingSessionFails = 0;
+        prefetchRuntimeIceServers();
         incoming951CallRef.current = sess;
         setIncoming951Call(sess);
 
@@ -6367,7 +6378,7 @@ export default function SamsungDialerApp() {
       </AnimatePresence>
 
       {/* Hidden audio element for incoming 951 WebRTC calls */}
-      <audio ref={incoming951AudioRef} autoPlay playsInline className="hidden" />
+      <audio ref={incoming951AudioRef} autoPlay playsInline className="sr-only" />
 
       {/* ==================== INCOMING 951 SUPPORT CALL OVERLAY ==================== */}
       <AnimatePresence>

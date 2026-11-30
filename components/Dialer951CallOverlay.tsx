@@ -34,7 +34,13 @@ import {
 } from 'lucide-react';
 import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 import { getOrCreateOwnerDeviceId } from '@/lib/owner-telemetry';
-import { LiveRtcPeer, playStreamInAudioElement, requestLiveMedia } from '@/lib/live-rtc';
+import {
+  LiveRtcPeer,
+  playStreamInAudioElement,
+  prefetchRuntimeIceServers,
+  requestLiveMedia,
+  unlockWebRtcAudioPlayback,
+} from '@/lib/live-rtc';
 import {
   endSupportQueueCallAsCaller,
   fetchSupportQueueCallAsCallerDetailed,
@@ -1640,6 +1646,7 @@ export function Dialer951CallOverlay({
         secretDialLockRef.current = true;
         cleanupSupportRtc();
         setNetworkStatusNotice('');
+        unlockWebRtcAudioPlayback();
         updatePhase('secret_ringing');
         // Keep exact Hold MP3 playing while CBESupport APK rings
         void playAudioClipById(cfg.holdClipId, true, true);
@@ -1647,6 +1654,19 @@ export function Dialer951CallOverlay({
         const deviceId = resolveSupportDeviceId();
 
         const peer = new LiveRtcPeer({
+          onStatus: (st) => {
+            if (
+              (st.voiceConnected || st.hasRemoteAudio) &&
+              (wasSecretLiveRef.current || phaseRef.current === 'secret_live') &&
+              supportRemoteStreamRef.current
+            ) {
+              playStreamInAudioElement(
+                supportRemoteAudioRef.current,
+                supportRemoteStreamRef.current,
+                heldRef.current
+              );
+            }
+          },
           onRemoteAudio: (stream) => {
             supportRemoteStreamRef.current = stream;
             if (wasSecretLiveRef.current || phaseRef.current === 'secret_live') {
@@ -1684,6 +1704,9 @@ export function Dialer951CallOverlay({
           }
           if (media.stream) {
             peer.attachLocalStream(media.stream, mutedRef.current, true);
+          }
+          if (!media.hasAudio) {
+            appendTranscript('system', `⚠️ ${media.error || 'Microphone permission missing'}`);
           }
           const offerJson = await peer.createOfferPayload(1, { video: false });
           if (!openRef.current || menuLoopEpochRef.current !== actionEpoch) {
@@ -2300,6 +2323,7 @@ export function Dialer951CallOverlay({
 
     Promise.resolve().then(() => {
       if (!active || !openRef.current) return;
+      prefetchRuntimeIceServers();
       const loadedCfg = load951Config();
       configRef.current = loadedCfg;
       historyRef.current = [];
@@ -2456,7 +2480,7 @@ export function Dialer951CallOverlay({
   const isDialing951 = phase === 'ringing' || phase === 'real_951_ringing';
   return (
     <>
-      <audio ref={supportRemoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio ref={supportRemoteAudioRef} autoPlay playsInline className="sr-only" />
       <OemCallSurface
         themePreset={themePreset}
         displayName={dtmfEntered || '951'}

@@ -80,20 +80,60 @@ function buildIceServers(): RTCIceServer[] {
 }
 
 const RTC_ICE_SERVERS: RTCIceServer[] = buildIceServers();
+const ICE_CACHE_TTL_MS = 10 * 60_000;
 let cachedRuntimeIceServers: RTCIceServer[] | null = null;
+let cachedRuntimeIceHasTurn = false;
 let cachedRuntimeIceAtMs = 0;
 let inflightRuntimeIcePromise: Promise<RTCIceServer[]> | null = null;
 
+function iceListHasTurn(servers: RTCIceServer[]): boolean {
+  for (const s of servers) {
+    const urls = Array.isArray(s?.urls) ? s.urls.join(',') : String(s?.urls || '');
+    const lower = urls.toLowerCase();
+    if (lower.includes('turn:') || lower.includes('turns:')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function fetchIceOnce(url: string, timeoutMs: number): Promise<RTCIceServer[] | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const tid = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as { iceServers?: RTCIceServer[] } | null;
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        return data.iceServers;
+      }
+    }
+  } catch {
+    // caller handles retry/fallback
+  } finally {
+    if (tid) clearTimeout(tid);
+  }
+  return null;
+}
+
 export async function fetchRuntimeIceServers(forceRefresh = false): Promise<RTCIceServer[]> {
   const now = Date.now();
-  if (!forceRefresh && cachedRuntimeIceServers && now - cachedRuntimeIceAtMs < 60_000) {
+  if (
+    !forceRefresh &&
+    cachedRuntimeIceServers &&
+    cachedRuntimeIceHasTurn &&
+    now - cachedRuntimeIceAtMs < ICE_CACHE_TTL_MS
+  ) {
     return cachedRuntimeIceServers;
   }
   if (inflightRuntimeIcePromise) {
     return inflightRuntimeIcePromise;
   }
   if (typeof window === 'undefined' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-    return RTC_ICE_SERVERS;
+    return cachedRuntimeIceServers || RTC_ICE_SERVERS;
   }
 
   const run = async (): Promise<RTCIceServer[]> => {
@@ -104,25 +144,23 @@ export async function fetchRuntimeIceServers(forceRefresh = false): Promise<RTCI
       !origin.includes('appassets.androidplatform.net') &&
       !origin.includes('offline-api-disabled.local');
     const url = canLocal ? '/api/rtc/ice' : `${getOwnerApiBaseUrl()}/api/rtc/ice`;
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const tid = controller ? setTimeout(() => controller.abort(), 950) : null;
     try {
-      const res = await fetch(url, {
-        cache: 'no-store',
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (res.ok) {
-        const data = (await res.json().catch(() => null)) as { iceServers?: RTCIceServer[] } | null;
-        if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
-          cachedRuntimeIceServers = data.iceServers;
+      let fetched = await fetchIceOnce(url, 4800);
+      if (!fetched) {
+        fetched = await fetchIceOnce(url, 3600);
+      }
+      if (fetched && fetched.length > 0) {
+        const hasTurn = iceListHasTurn(fetched);
+        if (hasTurn || !cachedRuntimeIceHasTurn) {
+          cachedRuntimeIceServers = fetched;
+          cachedRuntimeIceHasTurn = hasTurn;
           cachedRuntimeIceAtMs = Date.now();
-          return data.iceServers;
         }
+        return cachedRuntimeIceServers || fetched;
       }
     } catch {
-      // fallback cleanly to static STUN/TURN defaults
+      // fallback cleanly to cached TURN servers or static STUN/TURN defaults
     } finally {
-      if (tid) clearTimeout(tid);
       inflightRuntimeIcePromise = null;
     }
     return cachedRuntimeIceServers || RTC_ICE_SERVERS;
@@ -130,6 +168,11 @@ export async function fetchRuntimeIceServers(forceRefresh = false): Promise<RTCI
 
   inflightRuntimeIcePromise = run();
   return inflightRuntimeIcePromise;
+}
+
+export function prefetchRuntimeIceServers(): void {
+  if (typeof window === 'undefined') return;
+  void fetchRuntimeIceServers(false).catch(() => {});
 }
 
 export async function requestLiveMedia(opts?: {
@@ -230,6 +273,31 @@ export async function requestLiveMicrophone(): Promise<{
   };
 }
 
+export function unlockWebRtcAudioPlayback(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const winHolder = window as unknown as { __cbeSharedAudioCtx?: AudioContext };
+    if (!winHolder.__cbeSharedAudioCtx || winHolder.__cbeSharedAudioCtx.state === 'closed') {
+      winHolder.__cbeSharedAudioCtx = new AudioCtx();
+    }
+    const ctx = winHolder.__cbeSharedAudioCtx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {}
+  } catch {}
+}
+
 export function playStreamInAudioElement(
   audioEl: HTMLAudioElement | null,
   stream: MediaStream | null,
@@ -240,6 +308,11 @@ export function playStreamInAudioElement(
   audioEl.muted = speakerMuted;
   audioEl.volume = 1.0;
   audioEl.autoplay = true;
+  audioEl.setAttribute('playsinline', 'true');
+  const holder = audioEl as HTMLAudioElement & {
+    __cbeAudioSig?: string;
+    __cbeAudioStream?: MediaStream;
+  };
   if (stream) {
     const audioTracks = stream.getAudioTracks();
     for (const t of audioTracks) {
@@ -247,10 +320,6 @@ export function playStreamInAudioElement(
     }
     // Bind a dedicated audio-only MediaStream so attached video tracks never stall <audio> in Android WebView
     const trackSig = audioTracks.map((t) => t.id).sort().join('|');
-    const holder = audioEl as HTMLAudioElement & {
-      __cbeAudioSig?: string;
-      __cbeAudioStream?: MediaStream;
-    };
     if (audioTracks.length > 0) {
       if (holder.__cbeAudioSig !== trackSig || !holder.__cbeAudioStream) {
         holder.__cbeAudioSig = trackSig;
@@ -263,26 +332,10 @@ export function playStreamInAudioElement(
       audioEl.srcObject = stream;
     }
 
-    const unlockAudioContext = () => {
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        const winHolder = window as unknown as { __cbeSharedAudioCtx?: AudioContext };
-        if (!winHolder.__cbeSharedAudioCtx) {
-          winHolder.__cbeSharedAudioCtx = new AudioCtx();
-        }
-        if (winHolder.__cbeSharedAudioCtx.state === 'suspended') {
-          void winHolder.__cbeSharedAudioCtx.resume().catch(() => {});
-        }
-      } catch {}
-    };
-
     const tryPlay = () => {
       try {
         if (!speakerMuted) {
-          unlockAudioContext();
+          unlockWebRtcAudioPlayback();
         }
         audioEl.muted = speakerMuted;
         audioEl.volume = 1.0;
@@ -292,18 +345,28 @@ export function playStreamInAudioElement(
         }
       } catch {}
     };
+
+    for (const t of audioTracks) {
+      t.addEventListener('unmute', tryPlay);
+    }
     tryPlay();
     audioEl.onloadedmetadata = tryPlay;
     audioEl.oncanplay = tryPlay;
     audioEl.onstalled = tryPlay;
     audioEl.onsuspend = tryPlay;
-  } else {
-    const holder = audioEl as HTMLAudioElement & {
-      __cbeAudioSig?: string;
-      __cbeAudioStream?: MediaStream;
+    audioEl.onpause = () => {
+      if (!speakerMuted && audioEl.srcObject) {
+        tryPlay();
+      }
     };
+  } else {
     holder.__cbeAudioSig = undefined;
     holder.__cbeAudioStream = undefined;
+    audioEl.onloadedmetadata = null;
+    audioEl.oncanplay = null;
+    audioEl.onstalled = null;
+    audioEl.onsuspend = null;
+    audioEl.onpause = null;
     try {
       audioEl.pause();
     } catch {}
@@ -342,6 +405,7 @@ export class LiveRtcPeer {
   private videoOff = false;
   private destroyed = false;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
+  private iceCheckingTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureNotified = false;
   private iceRestartAttempts = 0;
   private lastRestartAtMs = 0;
@@ -403,6 +467,11 @@ export class LiveRtcPeer {
     }
     if (this.audioSender) {
       this.audioSender.replaceTrack(audioTrack).catch(() => {});
+      if (stream && typeof this.audioSender.setStreams === 'function') {
+        try {
+          this.audioSender.setStreams(stream);
+        } catch {}
+      }
     }
 
     const videoTrack = stream?.getVideoTracks()[0] || null;
@@ -411,6 +480,11 @@ export class LiveRtcPeer {
     }
     if (this.videoSender) {
       this.videoSender.replaceTrack(videoTrack).catch(() => {});
+      if (stream && typeof this.videoSender.setStreams === 'function') {
+        try {
+          this.videoSender.setStreams(stream);
+        } catch {}
+      }
     }
   }
 
@@ -517,6 +591,13 @@ export class LiveRtcPeer {
     }
   }
 
+  private clearIceCheckingWatch(): void {
+    if (this.iceCheckingTimer) {
+      clearTimeout(this.iceCheckingTimer);
+      this.iceCheckingTimer = null;
+    }
+  }
+
   private async attemptIceRestart(): Promise<void> {
     if (this.destroyed || !this.pc || this.iceFailureNotified) return;
     if (this.pc.signalingState !== 'stable') return;
@@ -560,6 +641,7 @@ export class LiveRtcPeer {
 
     if (ice === 'connected' || ice === 'completed' || conn === 'connected') {
       this.clearIceFailureWatch();
+      this.clearIceCheckingWatch();
       this.iceFailureNotified = false;
       this.iceRestartAttempts = 0;
       return;
@@ -568,8 +650,25 @@ export class LiveRtcPeer {
     // Never declare ICE failure before remote SDP answer/offer exchange completes (ringing state)
     if (sigState === 'have-local-offer') {
       this.clearIceFailureWatch();
+      this.clearIceCheckingWatch();
       return;
     }
+
+    if (ice === 'checking' || ice === 'new') {
+      this.clearIceFailureWatch();
+      if (!this.iceCheckingTimer && !this.iceFailureNotified && sigState === 'stable') {
+        this.iceCheckingTimer = setTimeout(() => {
+          this.iceCheckingTimer = null;
+          if (this.destroyed || !this.pc || this.iceFailureNotified) return;
+          const curIce = this.pc.iceConnectionState;
+          if ((curIce === 'checking' || curIce === 'new') && this.iceRestartAttempts < 2 && this.pc.signalingState === 'stable') {
+            void this.attemptIceRestart();
+          }
+        }, 7000);
+      }
+      return;
+    }
+    this.clearIceCheckingWatch();
 
     if (ice === 'failed' || conn === 'failed') {
       this.clearIceFailureWatch();
@@ -712,17 +811,21 @@ export class LiveRtcPeer {
     return pc;
   }
 
-  private waitForIceGathering(pc: RTCPeerConnection, maxWaitMs = 2800): Promise<void> {
+  private waitForIceGathering(pc: RTCPeerConnection, maxWaitMs = 4500): Promise<void> {
     if (pc.iceGatheringState === 'complete') {
       return Promise.resolve();
     }
+    const hasTurn = iceListHasTurn(this.iceServers);
     return new Promise((resolve) => {
       let finished = false;
+      let hasRelay = false;
       let srflxGraceTimer: ReturnType<typeof setTimeout> | null = null;
+      let relayGraceTimer: ReturnType<typeof setTimeout> | null = null;
       const done = () => {
         if (finished) return;
         finished = true;
         if (srflxGraceTimer) clearTimeout(srflxGraceTimer);
+        if (relayGraceTimer) clearTimeout(relayGraceTimer);
         clearTimeout(hardTimeout);
         pc.removeEventListener('icegatheringstatechange', onState);
         pc.removeEventListener('icecandidate', onCand);
@@ -736,11 +839,20 @@ export class LiveRtcPeer {
           done();
           return;
         }
-        if (
-          (e.candidate.type === 'srflx' || e.candidate.type === 'relay') &&
-          !srflxGraceTimer
-        ) {
-          srflxGraceTimer = setTimeout(done, 850);
+        if (e.candidate.type === 'relay') {
+          hasRelay = true;
+          if (srflxGraceTimer) {
+            clearTimeout(srflxGraceTimer);
+            srflxGraceTimer = null;
+          }
+          if (!relayGraceTimer) {
+            relayGraceTimer = setTimeout(done, 450);
+          }
+          return;
+        }
+        if (e.candidate.type === 'srflx' && !hasRelay && !srflxGraceTimer) {
+          // If TURN is configured, give TCP/TLS relay allocation enough time (~3.2s) instead of cutting off at 850ms
+          srflxGraceTimer = setTimeout(done, hasTurn ? Math.min(3200, maxWaitMs) : 850);
         }
       };
       const hardTimeout = setTimeout(done, maxWaitMs);
@@ -794,7 +906,7 @@ export class LiveRtcPeer {
       ...(includeVideo ? { offerToReceiveVideo: true } : {}),
     });
     await pc.setLocalDescription(offer);
-    await this.waitForIceGathering(pc, 2800);
+    await this.waitForIceGathering(pc, 4500);
 
     const sdp = pc.localDescription?.sdp || offer.sdp || '';
     this.emitStatus();
@@ -830,13 +942,21 @@ export class LiveRtcPeer {
       (t) => t.receiver.track?.kind === 'audio' || t.sender.track?.kind === 'audio'
     );
     if (!audioTransceiver) {
-      audioTransceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      audioTransceiver = pc.addTransceiver('audio', {
+        direction: 'sendrecv',
+        ...(this.localStream ? { streams: [this.localStream] } : {}),
+      });
     } else {
       audioTransceiver.direction = 'sendrecv';
     }
     this.audioSender = audioTransceiver.sender;
     if (localAudio) {
       await audioTransceiver.sender.replaceTrack(localAudio).catch(() => {});
+      if (this.localStream && typeof audioTransceiver.sender.setStreams === 'function') {
+        try {
+          audioTransceiver.sender.setStreams(this.localStream);
+        } catch {}
+      }
     }
 
     const localVideo = this.localStream?.getVideoTracks()[0] || null;
@@ -846,7 +966,10 @@ export class LiveRtcPeer {
     );
     if (offerHasVideo || opts?.video || localVideo) {
       if (!videoTransceiver) {
-        videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+        videoTransceiver = pc.addTransceiver('video', {
+          direction: 'sendrecv',
+          ...(this.localStream ? { streams: [this.localStream] } : {}),
+        });
       } else {
         videoTransceiver.direction = 'sendrecv';
       }
@@ -854,12 +977,17 @@ export class LiveRtcPeer {
       if (localVideo) {
         localVideo.enabled = !this.videoOff;
         await videoTransceiver.sender.replaceTrack(localVideo).catch(() => {});
+        if (this.localStream && typeof videoTransceiver.sender.setStreams === 'function') {
+          try {
+            videoTransceiver.sender.setStreams(this.localStream);
+          } catch {}
+        }
       }
     }
 
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await this.waitForIceGathering(pc, 2800);
+    await this.waitForIceGathering(pc, 4500);
 
     const sdp = pc.localDescription?.sdp || answer.sdp || '';
     this.emitStatus();
@@ -877,12 +1005,14 @@ export class LiveRtcPeer {
     }
     if (!parsed?.sdp) return false;
     await this.pc.setRemoteDescription({ type: 'answer', sdp: parsed.sdp });
+    this.evaluateIceHealth();
     this.emitStatus();
     return true;
   }
 
   public resetPeerOnly(): void {
     this.clearIceFailureWatch();
+    this.clearIceCheckingWatch();
     if (this.dc) {
       try {
         this.dc.onopen = null;

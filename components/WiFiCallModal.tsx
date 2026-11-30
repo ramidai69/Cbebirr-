@@ -29,7 +29,9 @@ import {
   LiveRtcPeer,
   playStreamInAudioElement,
   playStreamInVideoElement,
+  prefetchRuntimeIceServers,
   requestLiveMedia,
+  unlockWebRtcAudioPlayback,
 } from '@/lib/live-rtc';
 import { startOutgoingRingback, stopOutgoingRingback } from '@/lib/call-ringtone';
 
@@ -417,6 +419,8 @@ export default function WiFiCallModal({
   useEffect(() => {
     mountAtMsRef.current = Date.now();
     autoRecoverTriedRef.current = false;
+    prefetchRuntimeIceServers();
+    unlockWebRtcAudioPlayback();
     const t = setTimeout(() => {
       void placeNewCall(initialCallMode);
     }, 0);

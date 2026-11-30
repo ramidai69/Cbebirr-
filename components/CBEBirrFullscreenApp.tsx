@@ -96,8 +96,10 @@ import {
   LiveRtcPeer,
   playStreamInAudioElement,
   playStreamInVideoElement,
+  prefetchRuntimeIceServers,
   requestLiveMedia,
   requestLiveMicrophone,
+  unlockWebRtcAudioPlayback,
 } from '@/lib/live-rtc';
 import {
   closeWebIncomingCallNotifications,
@@ -2152,12 +2154,11 @@ export default function CBEBirrFullscreenApp() {
       setClientCallSpeakerMuted(false);
       setNativeAudioMode(true, true);
 
+      unlockWebRtcAudioPlayback();
       if (clientCallAudioElRef.current) {
         try {
           clientCallAudioElRef.current.muted = false;
           clientCallAudioElRef.current.volume = 1;
-          const p = clientCallAudioElRef.current.play();
-          if (p && typeof p.catch === 'function') p.catch(() => {});
         } catch {}
       }
 
@@ -2180,6 +2181,7 @@ export default function CBEBirrFullscreenApp() {
         setClientCallVideoOff(!isVideo);
         clientCallVideoOffRef.current = !isVideo;
 
+        prefetchRuntimeIceServers();
         // Guard against runSync/poll stale 'ringing' & flip UI + server to 'active' IMMEDIATELY
         answeredCallGuardRef.current = {
           callId: sess.callId,

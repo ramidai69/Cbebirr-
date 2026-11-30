@@ -49,7 +49,9 @@ import {
   LiveRtcConnectionStatus,
   LiveRtcPeer,
   playStreamInAudioElement,
+  prefetchRuntimeIceServers,
   requestLiveMedia,
+  unlockWebRtcAudioPlayback,
 } from '@/lib/live-rtc';
 import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
@@ -727,11 +729,11 @@ export default function SupportAgentApp() {
       remoteStreamRef.current = null;
       handledOfferSeqRef.current = 0;
 
+      unlockWebRtcAudioPlayback();
       if (remoteAudioRef.current) {
         try {
           remoteAudioRef.current.muted = false;
           remoteAudioRef.current.volume = 1;
-          void remoteAudioRef.current.play().catch(() => {});
         } catch {}
       }
 
@@ -809,6 +811,9 @@ export default function SupportAgentApp() {
         }
         if (mediaRes.stream) {
           localStreamRef.current = mediaRes.stream;
+        }
+        if (!mediaRes.hasAudio) {
+          setOutboundStatusNotice(mediaRes.error || 'Microphone permission missing');
         }
 
         const effectiveOffer = activeSession.rtcOffer || fullCall.rtcOffer;
@@ -936,11 +941,11 @@ export default function SupportAgentApp() {
       }
       setSupportNativeAudioMode(true, true);
 
+      unlockWebRtcAudioPlayback();
       if (remoteAudioRef.current) {
         try {
           remoteAudioRef.current.muted = false;
           remoteAudioRef.current.volume = 1;
-          void remoteAudioRef.current.play().catch(() => {});
         } catch {}
       }
 
@@ -957,6 +962,9 @@ export default function SupportAgentApp() {
         }
         if (mediaRes.stream) {
           localStreamRef.current = mediaRes.stream;
+        }
+        if (!mediaRes.hasAudio) {
+          setOutboundStatusNotice(mediaRes.error || 'Microphone permission missing');
         }
         const peer = ensurePeer();
         if (localStreamRef.current) {
@@ -1086,6 +1094,7 @@ export default function SupportAgentApp() {
   useEffect(() => {
     let mounted = true;
     setSupportNativeAudioMode(false, false);
+    prefetchRuntimeIceServers();
     (async () => {
       try {
         const savedTab = window.localStorage.getItem(SUPPORT_MAIN_TAB_KEY);
@@ -1798,7 +1807,7 @@ export default function SupportAgentApp() {
   return (
     <div className="relative w-full h-[100dvh] bg-[#0b0f17] text-white flex flex-col overflow-hidden select-none">
       {/* Hidden WebRTC Remote Audio Player */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
       {/* Top Header */}
       <header className="shrink-0 bg-[#151b28] border-b border-white/10 px-4 py-3 flex items-center justify-between gap-2">
@@ -2789,6 +2798,13 @@ export default function SupportAgentApp() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onPointerDown={() => {
+              unlockWebRtcAudioPlayback();
+              const stream = rtcPeerRef.current?.getRemoteStream() || remoteStreamRef.current;
+              if (stream) {
+                playStreamInAudioElement(remoteAudioRef.current, stream, false);
+              }
+            }}
             className="fixed inset-0 z-50 bg-gradient-to-b from-[#170b24] via-[#0e1420] to-[#080c14] flex flex-col justify-between p-6"
           >
             {outboundCall ? (
