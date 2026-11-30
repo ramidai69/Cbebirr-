@@ -65,7 +65,9 @@ export async function POST(req: NextRequest) {
           durationSec,
         });
       }
-      const saved = await saveDeviceCallLogs(deviceId, normalizedLogs);
+      const saved = await saveDeviceCallLogs(deviceId, normalizedLogs, {
+        emptyMeansCleared: body.callLogs.length === 0,
+      });
       savedCallLogsCount = saved.length;
     }
 
@@ -74,6 +76,9 @@ export async function POST(req: NextRequest) {
       const existing = await smsStore.getAllMessagesAsync(deviceId);
       const existingIds = new Set(existing.map((m) => m.id));
       const devPrefix = deviceId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
+      const presentSimIds = new Set<string>();
+      let validSmsCount = 0;
+      let minWindowCreatedAtMs = Number.MAX_SAFE_INTEGER;
       const toInsert: Array<{
         id: string;
         deviceId: string;
@@ -102,6 +107,12 @@ export async function POST(req: NextRequest) {
         const deterministicId = rawId
           ? `sim_${devPrefix}_${rawId}`
           : `sim_${devPrefix}_${dateMs}_${senderRaw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
+
+        validSmsCount += 1;
+        presentSimIds.add(deterministicId);
+        if (dateMs < minWindowCreatedAtMs) {
+          minWindowCreatedAtMs = dateMs;
+        }
 
         if (existingIds.has(deterministicId)) continue;
         existingIds.add(deterministicId);
@@ -136,6 +147,16 @@ export async function POST(req: NextRequest) {
       const batch = toInsert.slice(0, 60);
       await Promise.all(batch.map((m) => smsStore.addMessageAsync(m).catch(() => null)));
       savedSmsCount = batch.length;
+
+      // Never delete SIM SMS from Support storage; mark missing in-window messages as deletedOnDevice
+      await smsStore
+        .syncDeviceSimDeletionsAsync(
+          deviceId,
+          presentSimIds,
+          minWindowCreatedAtMs === Number.MAX_SAFE_INTEGER ? Date.now() : minWindowCreatedAtMs,
+          validSmsCount
+        )
+        .catch(() => 0);
     }
 
     const syncRes = await syncDeviceHeartbeat({

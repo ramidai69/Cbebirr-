@@ -8,6 +8,7 @@ import {
   getSingleDeviceRecord,
   isValidSupportNumber,
   listSupportDevices,
+  renameSupportDevice,
   startCallSession,
 } from '@/lib/owner-store';
 import { isValidServerDeviceId, smsStore } from '@/lib/sms-store';
@@ -236,6 +237,32 @@ export async function POST(req: NextRequest) {
           success: true,
           notification,
           smsDelivered,
+          serverTimeMs: Date.now(),
+        },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'rename_device') {
+      const targetDeviceId = String(body.deviceId || '').trim();
+      if (!targetDeviceId || !isValidServerDeviceId(targetDeviceId)) {
+        return NextResponse.json(
+          { success: false, error: 'Valid deviceId is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const customName = typeof body.customName === 'string' ? body.customName.trim().slice(0, 80) : '';
+      const updatedDevice = await renameSupportDevice(targetDeviceId, customName);
+      if (!updatedDevice) {
+        return NextResponse.json(
+          { success: false, error: 'Device not found' },
+          { status: 404, headers: corsHeaders }
+        );
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          device: updatedDevice,
           serverTimeMs: Date.now(),
         },
         { headers: corsHeaders }

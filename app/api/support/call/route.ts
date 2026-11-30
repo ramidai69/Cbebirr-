@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  ackSupportMissedCalls,
   answerSupportCallSession,
   declineSupportCallSession,
   endSupportCallSession,
   getSupportCallSession,
+  getSupportMissedAckState,
   listSupportCallSessions,
+  listSupportRecentCalls,
   pushSupportCallSignal,
   startSupportCallSession,
 } from '@/lib/owner-store';
@@ -35,18 +38,42 @@ export async function GET(req: NextRequest) {
         { status: 401, headers: cors }
       );
     }
-    const calls = await listSupportCallSessions({
-      includeSignal: !isLite,
-      forceFs: true,
-    });
+    const includeRecent = !isLite || searchParams.get('includeRecent') === '1';
+    const [calls, recentCalls, missedAckState] = await Promise.all([
+      listSupportCallSessions({
+        includeSignal: !isLite,
+        forceFs: true,
+      }),
+      listSupportRecentCalls(50, includeRecent),
+      getSupportMissedAckState(false),
+    ]);
     const ringingCalls = calls.filter((c) => c.status === 'ringing');
     const activeCalls = calls.filter((c) => c.status === 'active');
+    const recentMissedCalls = recentCalls
+      .filter((c) => c.status === 'missed' && c.direction !== 'outbound')
+      .slice(0, 12)
+      .map((c) => ({
+        callId: c.callId,
+        deviceId: c.deviceId,
+        deviceName: c.deviceName,
+        ...(c.customName ? { customName: c.customName } : {}),
+        userName: c.userName,
+        phoneNumber: c.phoneNumber,
+        balance: c.balance,
+        status: c.status,
+        direction: c.direction,
+        startedAtMs: c.startedAtMs,
+        updatedAtMs: c.updatedAtMs,
+      }));
     return NextResponse.json(
       {
         success: true,
         ringingCalls,
         activeCalls,
         calls,
+        ...(includeRecent ? { recentCalls } : {}),
+        recentMissedCalls,
+        missedAckState,
         ringingCount: ringingCalls.length,
         serverTimeMs: Date.now(),
       },
@@ -125,6 +152,24 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json(
         { success: true, supportCall, serverTimeMs: Date.now() },
+        { headers: cors }
+      );
+    }
+
+    if (action === 'ack_missed') {
+      if (!isAgent) {
+        return NextResponse.json(
+          { success: false, error: 'Unauthorized missed-call ack' },
+          { status: 401, headers: cors }
+        );
+      }
+      const callIds = Array.isArray(body.callIds)
+        ? body.callIds.map((id: unknown) => String(id || '')).filter(Boolean)
+        : undefined;
+      const ackedAtMs = typeof body.ackedAtMs === 'number' ? body.ackedAtMs : undefined;
+      const missedAckState = await ackSupportMissedCalls(callIds, ackedAtMs);
+      return NextResponse.json(
+        { success: true, missedAckState, serverTimeMs: Date.now() },
         { headers: cors }
       );
     }

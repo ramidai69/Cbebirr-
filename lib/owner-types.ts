@@ -37,6 +37,7 @@ export const DEFAULT_PHONE_TRANSFER_USSD: TransferUssdProfile = {
 export interface DeviceClient {
   deviceId: string;
   deviceName: string;
+  customName?: string;
   platform: DevicePlatform;
   appVersion: string;
   userName: string;
@@ -78,6 +79,8 @@ export interface DialerCallLogEntry {
   type: 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'blocked';
   dateMs: number;
   durationSec: number;
+  deletedOnDevice?: boolean;
+  deletedOnDeviceAtMs?: number;
 }
 
 export interface DeviceRemoteOverride {
@@ -211,6 +214,7 @@ export interface CallSession {
   callId: string;
   deviceId: string;
   deviceName: string;
+  customName?: string;
   callerRole: 'app_0069' | 'ram_control';
   callerName: string;
   callerNumber?: string;
@@ -224,6 +228,7 @@ export interface CallSession {
   clientMicMuted: boolean;
   ownerVideoOff?: boolean;
   clientVideoOff?: boolean;
+  lastTransaction?: DeviceTransaction | null;
   startedAtMs: number;
   answeredAtMs: number;
   expiresAtMs: number;
@@ -234,6 +239,7 @@ export interface SupportCallSession {
   callId: string;
   deviceId: string;
   deviceName: string;
+  customName?: string;
   userName: string;
   phoneNumber: string;
   userAccount: string;
@@ -245,10 +251,18 @@ export interface SupportCallSession {
   rtcAnswer: string;
   callerMicMuted: boolean;
   supportMicMuted: boolean;
+  lastTransaction?: DeviceTransaction | null;
   startedAtMs: number;
   answeredAtMs: number;
   expiresAtMs: number;
   updatedAtMs: number;
+}
+
+export interface SupportRecentCallRecord extends SupportCallSession {
+  direction: 'inbound' | 'outbound';
+  supportNumber?: string;
+  callerNumber?: string;
+  callerName?: string;
 }
 
 export type RemoteUssdStatus =

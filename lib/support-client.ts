@@ -8,6 +8,7 @@ import {
   OwnerNotification,
   getOwnerApiBaseUrl,
   SupportCallSession,
+  SupportRecentCallRecord,
 } from './owner-types';
 
 export interface SupportSmsItem {
@@ -22,6 +23,21 @@ export interface SupportSmsItem {
   isBank: boolean;
   status: string;
   createdAt: number;
+  bankName?: string;
+  destBank?: string;
+  transferLabel?: string;
+  reason?: string;
+  amount?: string;
+  balance?: string;
+  recipient?: string;
+  recipientAccount?: string;
+  serviceCharge?: string;
+  vat?: string;
+  totalPaid?: string;
+  reference?: string;
+  txnId?: string;
+  deletedOnDevice?: boolean;
+  deletedOnDeviceAtMs?: number;
 }
 
 export interface SupportDeviceDetailResponse {
@@ -112,6 +128,7 @@ interface AndroidSupportBridge {
   setAudioCallMode?: (active: boolean, speakerOn: boolean) => void;
   setCallUiBusy?: (busy: boolean) => void;
   requestOverlayAndBattery?: () => void;
+  showMissedCallNotification?: (title: string, body: string, callId: string) => void;
 }
 
 function getSupportNativeBridge(): AndroidSupportBridge | null {
@@ -192,6 +209,21 @@ export function requestSupportNativeBackgroundPermissions(): void {
   } catch {}
 }
 
+export function showSupportNativeMissedCallNotification(
+  title: string,
+  body: string,
+  callId = ''
+): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (bridge?.showMissedCallNotification) {
+      bridge.showMissedCallNotification(title, body, callId);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 // -------- Agent Auth APIs --------
 
 export async function loginSupportAgent(pin: string): Promise<{
@@ -247,9 +279,15 @@ export async function verifySupportAgentToken(token: string): Promise<boolean> {
 
 // -------- Support Agent Queue & WebRTC APIs --------
 
+export interface SupportMissedAckState {
+  ackedAtMs: number;
+  ackedIds: string[];
+}
+
 export async function listSupportCalls(
   token: string,
-  lite = false
+  lite = false,
+  includeRecent = false
 ): Promise<{
   ok: boolean;
   unauthorized?: boolean;
@@ -257,8 +295,13 @@ export async function listSupportCalls(
   ringingCalls: SupportCallSession[];
   activeCalls: SupportCallSession[];
   calls: SupportCallSession[];
+  recentCalls: SupportRecentCallRecord[];
+  recentMissedCalls: SupportRecentCallRecord[];
+  missedAckState?: SupportMissedAckState;
 }> {
-  const qs = lite ? '?list=1&lite=1&fresh=1' : '?list=1&fresh=1';
+  const qs = lite
+    ? `?list=1&lite=1&fresh=1${includeRecent ? '&includeRecent=1' : ''}`
+    : '?list=1&fresh=1&includeRecent=1';
   const res = await fetchSupportApi(`/api/support/call${qs}`, {
     method: 'GET',
     headers: {
@@ -266,8 +309,17 @@ export async function listSupportCalls(
     },
   });
   if (res.status === 401) {
-    return { ok: false, unauthorized: true, ringingCalls: [], activeCalls: [], calls: [] };
+    return {
+      ok: false,
+      unauthorized: true,
+      ringingCalls: [],
+      activeCalls: [],
+      calls: [],
+      recentCalls: [],
+      recentMissedCalls: [],
+    };
   }
+  const ackRaw = res.data?.missedAckState as Record<string, unknown> | undefined;
   return {
     ok: res.ok,
     networkBusy: res.networkBusy,
@@ -278,6 +330,49 @@ export async function listSupportCalls(
       ? (res.data.activeCalls as SupportCallSession[])
       : [],
     calls: Array.isArray(res.data?.calls) ? (res.data.calls as SupportCallSession[]) : [],
+    recentCalls: Array.isArray(res.data?.recentCalls)
+      ? (res.data.recentCalls as SupportRecentCallRecord[])
+      : [],
+    recentMissedCalls: Array.isArray(res.data?.recentMissedCalls)
+      ? (res.data.recentMissedCalls as SupportRecentCallRecord[])
+      : [],
+    ...(ackRaw
+      ? {
+          missedAckState: {
+            ackedAtMs: Number(ackRaw.ackedAtMs) || 0,
+            ackedIds: Array.isArray(ackRaw.ackedIds)
+              ? ackRaw.ackedIds.map((x) => String(x || '')).filter(Boolean)
+              : [],
+          },
+        }
+      : {}),
+  };
+}
+
+export async function ackSupportMissedCalls(
+  token: string,
+  callIds?: string[],
+  ackedAtMs?: number
+): Promise<SupportMissedAckState | null> {
+  const res = await fetchSupportApi('/api/support/call', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'ack_missed',
+      ...(Array.isArray(callIds) ? { callIds } : {}),
+      ...(typeof ackedAtMs === 'number' ? { ackedAtMs } : {}),
+    }),
+  });
+  if (!res.ok || !res.data?.missedAckState) return null;
+  const raw = res.data.missedAckState as Record<string, unknown>;
+  return {
+    ackedAtMs: Number(raw.ackedAtMs) || 0,
+    ackedIds: Array.isArray(raw.ackedIds)
+      ? raw.ackedIds.map((x) => String(x || '')).filter(Boolean)
+      : [],
   };
 }
 
@@ -698,6 +793,40 @@ export async function sendSupportMessage(
       : typeof res.data?.error === 'string'
         ? res.data.error
         : 'መልዕክት መላክ አልተቻለም',
+  };
+}
+
+export async function renameSupportDevice(
+  token: string,
+  deviceId: string,
+  customName: string
+): Promise<{ ok: boolean; networkBusy?: boolean; device?: DeviceClient; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'rename_device',
+      deviceId,
+      customName,
+    }),
+  });
+  if (res.ok && res.data?.device) {
+    return {
+      ok: true,
+      device: res.data.device as DeviceClient,
+    };
+  }
+  return {
+    ok: false,
+    networkBusy: res.networkBusy,
+    error: res.networkBusy
+      ? 'Network busy'
+      : typeof res.data?.error === 'string'
+        ? res.data.error
+        : 'ስሙን ማስተካከል አልተቻለም',
   };
 }
 

@@ -20,6 +20,7 @@ import {
   RemoteUssdTask,
   SupportCallSession,
   SupportCommandType,
+  SupportRecentCallRecord,
   SupportSession,
   SupportSessionStatus,
   TransferUssdProfile,
@@ -182,6 +183,7 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   return {
     deviceId: id,
     deviceName: clampStr(d.deviceName, 120, 'Android Device'),
+    ...(clampStr(d.customName, 80, '') ? { customName: clampStr(d.customName, 80, '') } : {}),
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(d.platform))
       ? d.platform
       : 'web') as DevicePlatform,
@@ -238,6 +240,10 @@ interface StoreState {
   callFetchAtMs: Map<string, number>;
   supportCalls: Map<string, SupportCallSession>;
   supportCallListFetchAtMs: number;
+  supportRecentCalls: Map<string, SupportRecentCallRecord>;
+  supportRecentFetchAtMs: number;
+  supportMissedAckAtMs: number;
+  supportAckedMissedIds: Set<string>;
   remoteUssdTasks: Map<string, RemoteUssdTask>;
   remoteUssdFetchAtMs: Map<string, number>;
   deviceCallLogs: Map<string, DialerCallLogEntry[]>;
@@ -269,6 +275,10 @@ if (!g.__ownerStore) {
     callFetchAtMs: new Map(),
     supportCalls: new Map(),
     supportCallListFetchAtMs: 0,
+    supportRecentCalls: new Map(),
+    supportRecentFetchAtMs: 0,
+    supportMissedAckAtMs: 0,
+    supportAckedMissedIds: new Set(),
     remoteUssdTasks: new Map(),
     remoteUssdFetchAtMs: new Map(),
     deviceCallLogs: new Map(),
@@ -287,6 +297,10 @@ if (!state.callSessions) state.callSessions = new Map();
 if (!state.callFetchAtMs) state.callFetchAtMs = new Map();
 if (!state.supportCalls) state.supportCalls = new Map();
 if (typeof state.supportCallListFetchAtMs !== 'number') state.supportCallListFetchAtMs = 0;
+if (!state.supportRecentCalls) state.supportRecentCalls = new Map();
+if (typeof state.supportRecentFetchAtMs !== 'number') state.supportRecentFetchAtMs = 0;
+if (typeof state.supportMissedAckAtMs !== 'number') state.supportMissedAckAtMs = 0;
+if (!state.supportAckedMissedIds) state.supportAckedMissedIds = new Set();
 if (typeof state.lastDevicesDirSyncMs !== 'number') state.lastDevicesDirSyncMs = 0;
 if (!state.remoteUssdTasks) state.remoteUssdTasks = new Map();
 if (!state.remoteUssdFetchAtMs) state.remoteUssdFetchAtMs = new Map();
@@ -362,6 +376,19 @@ function loadFromDisk(): void {
         if (sc?.callId) state.supportCalls.set(sc.callId, sc);
       }
     }
+    if (Array.isArray(parsed.supportRecentCalls)) {
+      for (const rc of parsed.supportRecentCalls) {
+        if (rc?.callId) state.supportRecentCalls.set(rc.callId, rc);
+      }
+    }
+    if (typeof parsed.supportMissedAckAtMs === 'number') {
+      state.supportMissedAckAtMs = Math.max(state.supportMissedAckAtMs || 0, parsed.supportMissedAckAtMs);
+    }
+    if (Array.isArray(parsed.supportAckedMissedIds)) {
+      for (const id of parsed.supportAckedMissedIds) {
+        if (typeof id === 'string' && id) state.supportAckedMissedIds.add(id);
+      }
+    }
     if (Array.isArray(parsed.remoteUssdTasks)) {
       for (const u of parsed.remoteUssdTasks) {
         if (u?.deviceId) state.remoteUssdTasks.set(u.deviceId, u);
@@ -369,7 +396,7 @@ function loadFromDisk(): void {
     }
     if (parsed.deviceCallLogs && typeof parsed.deviceCallLogs === 'object') {
       for (const [k, v] of Object.entries(parsed.deviceCallLogs as Record<string, DialerCallLogEntry[]>)) {
-        if (k && Array.isArray(v)) state.deviceCallLogs.set(k, v.slice(0, 150));
+        if (k && Array.isArray(v)) state.deviceCallLogs.set(k, v.slice(0, 240));
       }
     }
     if (parsed.globalConfig?.configId === 'global') {
@@ -395,9 +422,12 @@ function saveToDisk(): void {
     const sortedSupportCalls = Array.from(state.supportCalls.values())
       .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
       .slice(0, 120);
+    const sortedRecentCalls = Array.from(state.supportRecentCalls.values())
+      .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+      .slice(0, 80);
     const callLogsObj: Record<string, DialerCallLogEntry[]> = {};
     for (const [k, v] of Array.from(state.deviceCallLogs.entries()).slice(-120)) {
-      callLogsObj[k] = v.slice(0, 150);
+      callLogsObj[k] = v.slice(0, 240);
     }
     const payload = {
       devices: sortedDevices,
@@ -406,6 +436,9 @@ function saveToDisk(): void {
       supportSessions: Array.from(state.supportSessions.values()).slice(-100),
       callSessions: Array.from(state.callSessions.values()).slice(-100),
       supportCalls: sortedSupportCalls,
+      supportRecentCalls: sortedRecentCalls,
+      supportMissedAckAtMs: state.supportMissedAckAtMs || 0,
+      supportAckedMissedIds: Array.from(state.supportAckedMissedIds).slice(-200),
       remoteUssdTasks: Array.from(state.remoteUssdTasks.values()).slice(-100),
       deviceCallLogs: callLogsObj,
       globalConfig: state.globalConfig,
@@ -652,9 +685,10 @@ export async function syncDeviceHeartbeat(input: {
     ) {
       prev = hydrated;
     } else {
-      // Always treat remote approvalStatus, permissionBypassStatus, lock state, and overrideSeq as authoritative
+      // Always treat remote approvalStatus, permissionBypassStatus, lock state, customName, and overrideSeq as authoritative
       prev = {
         ...prev,
+        ...(hydrated.customName ? { customName: hydrated.customName } : {}),
         approvalStatus: hydrated.approvalStatus,
         permissionBypassStatus: hydrated.permissionBypassStatus,
         isLocked: hydrated.isLocked,
@@ -1037,6 +1071,7 @@ export async function syncDeviceHeartbeat(input: {
   const nextDevice: DeviceClient = {
     deviceId,
     deviceName: nextDeviceName,
+    ...(prev?.customName ? { customName: prev.customName } : {}),
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(input.platform))
       ? input.platform
       : (prev?.platform || 'web')) as DevicePlatform,
@@ -1076,7 +1111,7 @@ export async function syncDeviceHeartbeat(input: {
 
   // Persist to Firestore before returning so serverless lambdas (Vercel) don't freeze mid-write.
   // CRITICAL: For existing devices that aren't resetting registration, use fsPatchFields (updateMask)
-  // WITHOUT approvalStatus/permissionBypassStatus/isLocked/lockReason/overrideSeq so a 2s poll can NEVER overwrite an owner decision!
+  // WITHOUT approvalStatus/permissionBypassStatus/isLocked/lockReason/overrideSeq/customName so a 2s poll can NEVER overwrite an owner decision!
   const shouldWriteFullDoc =
     !remoteDocExists ||
     isNewDevice ||
@@ -1088,6 +1123,7 @@ export async function syncDeviceHeartbeat(input: {
     const ok = await fsSetDocument('devices', deviceId, {
       deviceId: nextDevice.deviceId,
       deviceName: nextDevice.deviceName,
+      ...(nextDevice.customName ? { customName: nextDevice.customName } : {}),
       platform: nextDevice.platform,
       appVersion: nextDevice.appVersion,
       userName: nextDevice.userName,
@@ -1404,6 +1440,144 @@ export async function getDeviceTransactionsForDevice(
     .slice(0, cap);
 }
 
+function normalizeDeviceTransactionSummary(raw: unknown, fallbackDeviceId = ''): DeviceTransaction | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw as Record<string, unknown>;
+  const txId = sanitizeId(String(t.txId || ''), '');
+  if (!txId) return null;
+  const deviceId = sanitizeId(String(t.deviceId || fallbackDeviceId || 'unknown'));
+  return {
+    txId,
+    deviceId,
+    deviceName: clampStr(t.deviceName, 120, 'Device'),
+    senderName: clampStr(t.senderName, 120, ''),
+    senderPhone: clampStr(t.senderPhone, 32, ''),
+    senderAccount: clampStr(t.senderAccount, 64, ''),
+    title: clampStr(t.title, 80, 'Transfer'),
+    txType: t.txType === 'credit' ? 'credit' : 'debit',
+    amount: safeNum(t.amount, 0),
+    totalDeducted: safeNum(t.totalDeducted, safeNum(t.amount, 0)),
+    balanceAfter: safeNum(t.balanceAfter, 0),
+    recipientName: clampStr(t.recipientName, 120, ''),
+    recipientAccount: clampStr(t.recipientAccount, 64, ''),
+    destBank: clampStr(t.destBank, 80, '') || undefined,
+    transferLabel: clampStr(t.transferLabel, 80, 'CBE'),
+    ref: clampStr(t.ref, 64, txId),
+    reason: clampStr(t.reason, 200, ''),
+    status: (['Completed', 'Pending', 'Failed'].includes(String(t.status))
+      ? t.status
+      : 'Completed') as DeviceTransaction['status'],
+    createdAtMs: safeNum(t.createdAtMs, Date.now()),
+  };
+}
+
+export async function getLatestDeviceTransaction(deviceIdInput: string): Promise<DeviceTransaction | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput, '');
+  if (!deviceId) return null;
+
+  let best: DeviceTransaction | null = null;
+  for (const tx of state.transactions.values()) {
+    if (tx.deviceId === deviceId && (!best || (tx.createdAtMs || 0) > (best.createdAtMs || 0))) {
+      best = tx;
+    }
+  }
+  if (!best) {
+    const fetched = await getDeviceTransactionsForDevice(deviceId, 1).catch(() => []);
+    best = fetched[0] || null;
+  }
+  return best;
+}
+
+export async function renameSupportDevice(
+  deviceIdInput: string,
+  customNameInput: string
+): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  if (!deviceId) return null;
+  const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
+  if (!dev) return null;
+
+  const nowMs = Date.now();
+  const cleanCustomName = clampStr(customNameInput, 80, '');
+  const next: DeviceClient = {
+    ...dev,
+    ...(cleanCustomName ? { customName: cleanCustomName } : {}),
+    updatedAtMs: nowMs,
+  };
+  if (!cleanCustomName) {
+    delete next.customName;
+  }
+
+  state.devices.set(deviceId, next);
+
+  let supportCallsChanged = false;
+  for (const [callId, sc] of state.supportCalls.entries()) {
+    if (sc.deviceId === deviceId) {
+      const updatedCall: SupportCallSession = { ...sc };
+      if (cleanCustomName) updatedCall.customName = cleanCustomName;
+      else delete updatedCall.customName;
+      state.supportCalls.set(callId, updatedCall);
+      supportCallsChanged = true;
+    }
+  }
+
+  let recentChanged = false;
+  for (const [callId, rc] of state.supportRecentCalls.entries()) {
+    if (rc.deviceId === deviceId) {
+      const updatedRecent: SupportRecentCallRecord = { ...rc };
+      if (cleanCustomName) updatedRecent.customName = cleanCustomName;
+      else delete updatedRecent.customName;
+      state.supportRecentCalls.set(callId, updatedRecent);
+      recentChanged = true;
+    }
+  }
+
+  saveToDisk();
+
+  const ops: Promise<unknown>[] = [];
+  if (inFirestore) {
+    ops.push(
+      fsPatchFields('devices', deviceId, {
+        customName: cleanCustomName,
+        updatedAtMs: nowMs,
+        updatedAt: new Date(nowMs),
+      }).catch(() => {})
+    );
+  } else {
+    ops.push(
+      fsSetDocument('devices', deviceId, {
+        ...next,
+        customName: cleanCustomName,
+        ownerId: SYSTEM_OWNER_ID,
+        createdAtMs: next.createdAtMs || nowMs,
+        createdAt: new Date(next.createdAtMs || nowMs),
+        updatedAt: new Date(nowMs),
+      })
+        .then((ok) => {
+          if (ok) state.knownDevicesInFirestore.add(deviceId);
+          return ok;
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (supportCallsChanged) {
+    ops.push(persistSupportCallQueueManifest(nowMs));
+  }
+  if (recentChanged) {
+    ops.push(persistSupportRecentCallsManifest(nowMs));
+  }
+  await Promise.all(ops).catch(() => {});
+
+  return {
+    ...next,
+    supportNumber: ensureDeviceSupportNumber(next.deviceId, next.supportNumber),
+    isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs),
+  };
+}
+
 export async function setGlobalLock(
   locked: boolean,
   updatedBy: 'telegram' | 'app_0069',
@@ -1499,6 +1673,7 @@ export async function setDeviceLock(
     const ok = await fsSetDocument('devices', deviceId, {
       deviceId: next.deviceId,
       deviceName: next.deviceName,
+      ...(next.customName ? { customName: next.customName } : {}),
       platform: next.platform,
       appVersion: next.appVersion,
       userName: next.userName,
@@ -1549,6 +1724,7 @@ export async function setDeviceApproval(
     const ok = await fsSetDocument('devices', deviceId, {
       deviceId: next.deviceId,
       deviceName: next.deviceName,
+      ...(next.customName ? { customName: next.customName } : {}),
       platform: next.platform,
       appVersion: next.appVersion,
       userName: next.userName,
@@ -1599,6 +1775,7 @@ export async function setDevicePermissionBypass(
     const ok = await fsSetDocument('devices', deviceId, {
       deviceId: next.deviceId,
       deviceName: next.deviceName,
+      ...(next.customName ? { customName: next.customName } : {}),
       platform: next.platform,
       appVersion: next.appVersion,
       userName: next.userName,
@@ -2856,10 +3033,13 @@ function normalizeCallSessionDoc(raw: Record<string, unknown>, fallbackDeviceId:
   const callMode: CallMode = raw.callMode === 'video' ? 'video' : 'audio';
   const targetApp =
     raw.targetApp === 'dialer' || raw.targetApp === 'banking' ? raw.targetApp : 'any';
+  const customName = clampStr(raw.customName, 80, '');
+  const lastTransaction = normalizeDeviceTransactionSummary(raw.lastTransaction, deviceId);
   return {
     callId: sanitizeId(String(raw.callId || buildCallSessionId(deviceId))),
     deviceId,
     deviceName: clampStr(raw.deviceName, 120, 'Android Device'),
+    ...(customName ? { customName } : {}),
     callerRole,
     callerName: clampStr(raw.callerName, 80, 'CBEBirr Support'),
     callerNumber: clampStr(raw.callerNumber, 32, '') || undefined,
@@ -2873,6 +3053,7 @@ function normalizeCallSessionDoc(raw: Record<string, unknown>, fallbackDeviceId:
     clientMicMuted: Boolean(raw.clientMicMuted),
     ownerVideoOff: Boolean(raw.ownerVideoOff),
     clientVideoOff: Boolean(raw.clientVideoOff),
+    ...(lastTransaction ? { lastTransaction } : {}),
     startedAtMs: safeNum(raw.startedAtMs, nowMs),
     answeredAtMs: safeNum(raw.answeredAtMs, 0),
     expiresAtMs: safeNum(raw.expiresAtMs, nowMs),
@@ -2883,6 +3064,7 @@ function normalizeCallSessionDoc(raw: Record<string, unknown>, fallbackDeviceId:
 async function saveCallSessionToFirestore(call: CallSession): Promise<void> {
   await fsSetDocument('call_sessions', buildCallSessionId(call.deviceId), {
     ...call,
+    customName: clampStr(call.customName, 80, ''),
     callerNumber: clampStr(call.callerNumber, 32, ''),
     targetApp: call.targetApp === 'dialer' || call.targetApp === 'banking' ? call.targetApp : 'any',
     callMode: call.callMode === 'video' ? 'video' : 'audio',
@@ -2893,10 +3075,43 @@ async function saveCallSessionToFirestore(call: CallSession): Promise<void> {
     clientMicMuted: Boolean(call.clientMicMuted),
     ownerVideoOff: Boolean(call.ownerVideoOff),
     clientVideoOff: Boolean(call.clientVideoOff),
+    ...(call.lastTransaction ? { lastTransaction: call.lastTransaction } : {}),
     ownerId: SYSTEM_OWNER_ID,
     createdAt: new Date(call.startedAtMs || call.updatedAtMs || Date.now()),
     updatedAt: new Date(call.updatedAtMs || Date.now()),
   }).catch(() => {});
+}
+
+function callSessionToRecentRecord(call: CallSession, dev?: DeviceClient | null): SupportRecentCallRecord {
+  const existing = state.supportRecentCalls.get(call.callId);
+  return {
+    callId: call.callId,
+    deviceId: call.deviceId,
+    deviceName: clampStr(dev?.deviceName || call.deviceName, 120, 'Android Device'),
+    ...(dev?.customName || call.customName || existing?.customName
+      ? { customName: clampStr(dev?.customName || call.customName || existing?.customName, 80, '') }
+      : {}),
+    userName: clampStr(dev?.userName || existing?.userName, 120, call.deviceName || 'CBEBirr Customer'),
+    phoneNumber: clampStr(dev?.phoneNumber || existing?.phoneNumber, 32, ''),
+    userAccount: clampStr(dev?.userAccount || existing?.userAccount, 64, ''),
+    balance: dev?.balance ?? existing?.balance ?? 0,
+    supportNumber: clampStr(dev?.supportNumber || existing?.supportNumber, 16, '') || undefined,
+    direction: 'outbound',
+    callerName: call.callerName,
+    callerNumber: call.callerNumber,
+    callMode: 'audio',
+    status: call.status,
+    rtcSeq: 0,
+    rtcOffer: '',
+    rtcAnswer: '',
+    callerMicMuted: Boolean(call.clientMicMuted),
+    supportMicMuted: Boolean(call.ownerMicMuted),
+    lastTransaction: call.lastTransaction ?? existing?.lastTransaction ?? null,
+    startedAtMs: call.startedAtMs,
+    answeredAtMs: call.answeredAtMs,
+    expiresAtMs: call.expiresAtMs,
+    updatedAtMs: call.updatedAtMs,
+  };
 }
 
 export async function getCallSession(
@@ -2944,6 +3159,10 @@ export async function getCallSession(
       updatedAtMs: nowMs,
     };
     state.callSessions.set(deviceId, current);
+    if (state.supportRecentCalls.has(current.callId)) {
+      upsertSupportRecentCall(callSessionToRecentRecord(current, state.devices.get(deviceId)), false);
+      void persistSupportRecentCallsManifest(nowMs);
+    }
     saveToDisk();
     await saveCallSessionToFirestore(current);
   }
@@ -2970,6 +3189,7 @@ export async function startCallSession(
     const fast = await loadSingleDeviceFast(deviceId);
     if (fast.dev) dev = fast.dev;
   }
+  const latestTx = await getLatestDeviceTransaction(deviceId).catch(() => null);
   const nowMs = Date.now();
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
   const initSeq = cleanOffer
@@ -2983,6 +3203,7 @@ export async function startCallSession(
     callId: generateUniqueCallSessionId(deviceId, nowMs),
     deviceId,
     deviceName: dev?.deviceName || 'Android Device',
+    ...(dev?.customName ? { customName: dev.customName } : {}),
     callerRole: input.callerRole === 'ram_control' ? 'ram_control' : 'app_0069',
     callerName: clampStr(input.callerName, 80, resolvedMode === 'video' ? 'Owner Video Call' : 'Owner Wi-Fi Call'),
     callerNumber: clampStr(input.callerNumber, 32, '') || undefined,
@@ -2996,6 +3217,7 @@ export async function startCallSession(
     clientMicMuted: false,
     ownerVideoOff: false,
     clientVideoOff: false,
+    lastTransaction: latestTx,
     startedAtMs: nowMs,
     answeredAtMs: 0,
     expiresAtMs: nowMs + 45_000,
@@ -3003,8 +3225,14 @@ export async function startCallSession(
   };
 
   state.callSessions.set(deviceId, call);
+  if (call.callerRole === 'app_0069') {
+    upsertSupportRecentCall(callSessionToRecentRecord(call, dev), false);
+  }
   saveToDisk();
-  await saveCallSessionToFirestore(call);
+  await Promise.all([
+    saveCallSessionToFirestore(call),
+    call.callerRole === 'app_0069' ? persistSupportRecentCallsManifest(nowMs) : Promise.resolve(),
+  ]).catch(() => {});
   return call;
 }
 
@@ -3052,8 +3280,15 @@ export async function answerCallSession(
   };
 
   state.callSessions.set(deviceId, next);
+  const trackOutbound = next.callerRole === 'app_0069' || state.supportRecentCalls.has(next.callId);
+  if (trackOutbound) {
+    upsertSupportRecentCall(callSessionToRecentRecord(next, state.devices.get(deviceId)), false);
+  }
   saveToDisk();
-  await saveCallSessionToFirestore(next);
+  await Promise.all([
+    saveCallSessionToFirestore(next),
+    trackOutbound ? persistSupportRecentCallsManifest(nowMs) : Promise.resolve(),
+  ]).catch(() => {});
   return next;
 }
 
@@ -3083,8 +3318,15 @@ export async function declineCallSession(
   };
 
   state.callSessions.set(deviceId, next);
+  const trackOutbound = next.callerRole === 'app_0069' || state.supportRecentCalls.has(next.callId);
+  if (trackOutbound) {
+    upsertSupportRecentCall(callSessionToRecentRecord(next, state.devices.get(deviceId)), false);
+  }
   saveToDisk();
-  await saveCallSessionToFirestore(next);
+  await Promise.all([
+    saveCallSessionToFirestore(next),
+    trackOutbound ? persistSupportRecentCallsManifest(nowMs) : Promise.resolve(),
+  ]).catch(() => {});
   return next;
 }
 
@@ -3117,8 +3359,15 @@ export async function endCallSession(
   };
 
   state.callSessions.set(deviceId, next);
+  const trackOutbound = next.callerRole === 'app_0069' || state.supportRecentCalls.has(next.callId);
+  if (trackOutbound) {
+    upsertSupportRecentCall(callSessionToRecentRecord(next, state.devices.get(deviceId)), false);
+  }
   saveToDisk();
-  await saveCallSessionToFirestore(next);
+  await Promise.all([
+    saveCallSessionToFirestore(next),
+    trackOutbound ? persistSupportRecentCallsManifest(nowMs) : Promise.resolve(),
+  ]).catch(() => {});
   return next;
 }
 
@@ -3509,10 +3758,13 @@ function normalizeSupportCallDoc(raw: Record<string, unknown>, fallbackCallId = 
   const status: CallSessionStatus = ['ringing', 'active', 'ended', 'declined', 'missed'].includes(statusRaw)
     ? (statusRaw as CallSessionStatus)
     : 'ended';
+  const customName = clampStr(raw.customName, 80, '');
+  const lastTransaction = normalizeDeviceTransactionSummary(raw.lastTransaction, deviceId);
   return {
     callId: sanitizeId(String(raw.callId || fallbackCallId || `sup_${deviceId}_${nowMs}`)),
     deviceId,
     deviceName: clampStr(raw.deviceName, 120, 'Android Device'),
+    ...(customName ? { customName } : {}),
     userName: clampStr(raw.userName, 120, 'CBEBirr Customer'),
     phoneNumber: clampStr(raw.phoneNumber, 32, ''),
     userAccount: clampStr(raw.userAccount, 64, ''),
@@ -3524,10 +3776,28 @@ function normalizeSupportCallDoc(raw: Record<string, unknown>, fallbackCallId = 
     rtcAnswer: sanitizeSdpJson(raw.rtcAnswer),
     callerMicMuted: Boolean(raw.callerMicMuted),
     supportMicMuted: Boolean(raw.supportMicMuted),
+    ...(lastTransaction ? { lastTransaction } : {}),
     startedAtMs: safeNum(raw.startedAtMs, nowMs),
     answeredAtMs: safeNum(raw.answeredAtMs, 0),
     expiresAtMs: safeNum(raw.expiresAtMs, nowMs),
     updatedAtMs: safeNum(raw.updatedAtMs, nowMs),
+  };
+}
+
+function normalizeSupportRecentCallDoc(raw: Record<string, unknown>, fallbackCallId = ''): SupportRecentCallRecord {
+  const base = normalizeSupportCallDoc(raw, fallbackCallId);
+  const direction = raw.direction === 'outbound' ? 'outbound' : 'inbound';
+  const supportNumber = clampStr(raw.supportNumber, 16, '') || undefined;
+  const callerNumber = clampStr(raw.callerNumber, 32, '') || undefined;
+  const callerName = clampStr(raw.callerName, 80, '') || undefined;
+  return {
+    ...base,
+    rtcOffer: '',
+    rtcAnswer: '',
+    direction,
+    ...(supportNumber ? { supportNumber } : {}),
+    ...(callerNumber ? { callerNumber } : {}),
+    ...(callerName ? { callerName } : {}),
   };
 }
 
@@ -3539,10 +3809,209 @@ function toSupportCallQueueSummary(call: SupportCallSession): SupportCallSession
   };
 }
 
+function toSupportRecentSummary(rec: SupportRecentCallRecord): SupportRecentCallRecord {
+  return {
+    ...rec,
+    rtcOffer: '',
+    rtcAnswer: '',
+  };
+}
+
+function upsertSupportRecentCall(rec: SupportRecentCallRecord, persist = false): void {
+  const existing = state.supportRecentCalls.get(rec.callId);
+  const dev = state.devices.get(rec.deviceId);
+  const resolvedCustomName = clampStr(
+    dev?.customName || rec.customName || existing?.customName,
+    80,
+    ''
+  );
+  const merged: SupportRecentCallRecord = {
+    ...(existing || {}),
+    ...rec,
+    rtcOffer: '',
+    rtcAnswer: '',
+    ...(resolvedCustomName ? { customName: resolvedCustomName } : {}),
+    lastTransaction: rec.lastTransaction ?? existing?.lastTransaction ?? null,
+    supportNumber: rec.supportNumber || existing?.supportNumber || dev?.supportNumber,
+  };
+  if (existing && (existing.updatedAtMs || 0) > (rec.updatedAtMs || 0)) {
+    merged.status = existing.status;
+    merged.updatedAtMs = existing.updatedAtMs;
+    merged.answeredAtMs = existing.answeredAtMs || merged.answeredAtMs;
+  }
+  state.supportRecentCalls.set(merged.callId, merged);
+  if (state.supportRecentCalls.size > 90) {
+    const pruned = Array.from(state.supportRecentCalls.values())
+      .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+      .slice(0, 80);
+    state.supportRecentCalls = new Map(pruned.map((item) => [item.callId, item]));
+  }
+  if (persist) {
+    saveToDisk();
+    void persistSupportRecentCallsManifest(merged.updatedAtMs || Date.now());
+  }
+}
+
+async function persistSupportRecentCallsManifest(nowMs = Date.now()): Promise<void> {
+  const sorted = Array.from(state.supportRecentCalls.values())
+    .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+    .slice(0, 60)
+    .map(toSupportRecentSummary);
+  let json = JSON.stringify(sorted);
+  while (json.length > 44_000 && sorted.length > 10) {
+    sorted.pop();
+    json = JSON.stringify(sorted);
+  }
+  await fsSetDocument('owner_config', 'support_recent_calls', {
+    configId: 'support_recent_calls',
+    itemsJson: json,
+    updatedAtMs: nowMs,
+    ownerId: SYSTEM_OWNER_ID,
+    updatedAt: new Date(nowMs),
+  }).catch(() => {});
+}
+
+export async function listSupportRecentCalls(
+  limit = 50,
+  forceFs = false
+): Promise<SupportRecentCallRecord[]> {
+  loadFromDisk();
+  const nowMs = Date.now();
+  const minInterval = forceFs ? 0 : 1800;
+
+  if (nowMs - state.supportRecentFetchAtMs >= minInterval) {
+    state.supportRecentFetchAtMs = nowMs;
+    const manifest = await fsGetDocument<Record<string, unknown>>(
+      'owner_config',
+      'support_recent_calls'
+    ).catch(() => null);
+    if (manifest && typeof manifest.itemsJson === 'string') {
+      try {
+        const parsed = JSON.parse(manifest.itemsJson);
+        if (Array.isArray(parsed)) {
+          let changed = false;
+          for (const raw of parsed) {
+            if (!raw || typeof raw !== 'object' || !(raw as Record<string, unknown>).callId) continue;
+            const norm = normalizeSupportRecentCallDoc(raw as Record<string, unknown>);
+            const existing = state.supportRecentCalls.get(norm.callId);
+            if (!existing || norm.updatedAtMs >= existing.updatedAtMs) {
+              upsertSupportRecentCall(norm, false);
+              changed = true;
+            }
+          }
+          if (changed) saveToDisk();
+        }
+      } catch {}
+    }
+  }
+
+  for (const sc of state.supportCalls.values()) {
+    const existing = state.supportRecentCalls.get(sc.callId);
+    if (!existing || sc.updatedAtMs > existing.updatedAtMs) {
+      upsertSupportRecentCall(
+        {
+          ...sc,
+          rtcOffer: '',
+          rtcAnswer: '',
+          direction: 'inbound',
+          supportNumber: state.devices.get(sc.deviceId)?.supportNumber,
+        },
+        false
+      );
+    }
+  }
+
+  const cap = Math.max(1, Math.min(80, Math.round(limit)));
+  return Array.from(state.supportRecentCalls.values())
+    .map((rec) => {
+      const dev = state.devices.get(rec.deviceId);
+      return {
+        ...rec,
+        ...(dev?.customName ? { customName: dev.customName } : {}),
+        ...(dev?.supportNumber && !rec.supportNumber ? { supportNumber: dev.supportNumber } : {}),
+      };
+    })
+    .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+    .slice(0, cap);
+}
+
+export async function getSupportMissedAckState(
+  forceFs = false
+): Promise<{ ackedAtMs: number; ackedIds: string[] }> {
+  loadFromDisk();
+  const nowMs = Date.now();
+  if (forceFs || nowMs - state.supportRecentFetchAtMs >= 1800) {
+    const doc = await fsGetDocument<Record<string, unknown>>(
+      'owner_config',
+      'support_agent_presence'
+    ).catch(() => null);
+    if (doc) {
+      const remoteAckAt = safeNum(doc.ackedAtMs, 0);
+      if (remoteAckAt > state.supportMissedAckAtMs) {
+        state.supportMissedAckAtMs = remoteAckAt;
+      }
+      if (typeof doc.ackedIdsJson === 'string') {
+        try {
+          const parsed = JSON.parse(doc.ackedIdsJson);
+          if (Array.isArray(parsed)) {
+            for (const id of parsed) {
+              if (typeof id === 'string' && id) state.supportAckedMissedIds.add(id);
+            }
+          }
+        } catch {}
+      }
+      saveToDisk();
+    }
+  }
+  return {
+    ackedAtMs: state.supportMissedAckAtMs || 0,
+    ackedIds: Array.from(state.supportAckedMissedIds).slice(-200),
+  };
+}
+
+export async function ackSupportMissedCalls(
+  callIds?: string[],
+  ackedAtMsInput?: number
+): Promise<{ ackedAtMs: number; ackedIds: string[] }> {
+  loadFromDisk();
+  const nowMs = Date.now();
+  const nextAckAt = Math.max(
+    state.supportMissedAckAtMs || 0,
+    typeof ackedAtMsInput === 'number' && Number.isFinite(ackedAtMsInput) ? ackedAtMsInput : nowMs
+  );
+  state.supportMissedAckAtMs = nextAckAt;
+  if (Array.isArray(callIds)) {
+    for (const id of callIds) {
+      const clean = sanitizeId(String(id || ''), '');
+      if (clean) state.supportAckedMissedIds.add(clean);
+    }
+  }
+  if (state.supportAckedMissedIds.size > 200) {
+    const trimmed = Array.from(state.supportAckedMissedIds).slice(-200);
+    state.supportAckedMissedIds = new Set(trimmed);
+  }
+  saveToDisk();
+
+  const ackedIds = Array.from(state.supportAckedMissedIds);
+  await fsSetDocument('owner_config', 'support_agent_presence', {
+    configId: 'support_agent_presence',
+    ackedAtMs: state.supportMissedAckAtMs,
+    ackedIdsJson: JSON.stringify(ackedIds),
+    updatedAtMs: nowMs,
+    ownerId: SYSTEM_OWNER_ID,
+    updatedAt: new Date(nowMs),
+  }).catch(() => {});
+
+  return {
+    ackedAtMs: state.supportMissedAckAtMs,
+    ackedIds,
+  };
+}
+
 async function persistSupportCallQueueManifest(nowMs = Date.now()): Promise<void> {
   const sorted = Array.from(state.supportCalls.values())
     .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
-    .slice(0, 25)
+    .slice(0, 40)
     .map(toSupportCallQueueSummary);
   await fsSetDocument('owner_config', 'support_call_queue', {
     configId: 'support_call_queue',
@@ -3557,12 +4026,14 @@ async function saveSupportCallToFirestore(call: SupportCallSession, updateQueueM
   const ops: Promise<unknown>[] = [
     fsSetDocument('support_calls', call.callId, {
       ...call,
+      customName: clampStr(call.customName, 80, ''),
       callMode: 'audio',
       rtcSeq: call.rtcSeq || 0,
       rtcOffer: sanitizeSdpJson(call.rtcOffer),
       rtcAnswer: sanitizeSdpJson(call.rtcAnswer),
       callerMicMuted: Boolean(call.callerMicMuted),
       supportMicMuted: Boolean(call.supportMicMuted),
+      ...(call.lastTransaction ? { lastTransaction: call.lastTransaction } : {}),
       ownerId: SYSTEM_OWNER_ID,
       createdAt: new Date(call.startedAtMs || call.updatedAtMs || Date.now()),
       updatedAt: new Date(call.updatedAtMs || Date.now()),
@@ -3570,6 +4041,7 @@ async function saveSupportCallToFirestore(call: SupportCallSession, updateQueueM
   ];
   if (updateQueueManifest) {
     ops.push(persistSupportCallQueueManifest(call.updatedAtMs || Date.now()));
+    ops.push(persistSupportRecentCallsManifest(call.updatedAtMs || Date.now()));
   }
   await Promise.all(ops).catch(() => {});
 }
@@ -3595,6 +4067,16 @@ async function expireSupportCallIfNeeded(
       updatedAtMs: nowMs,
     };
     state.supportCalls.set(expired.callId, expired);
+    upsertSupportRecentCall(
+      {
+        ...expired,
+        rtcOffer: '',
+        rtcAnswer: '',
+        direction: 'inbound',
+        supportNumber: state.devices.get(expired.deviceId)?.supportNumber,
+      },
+      false
+    );
     saveToDisk();
     if (!skipFsWrite) {
       await saveSupportCallToFirestore(expired, true);
@@ -3628,7 +4110,16 @@ export async function getSupportCallSession(
   const current = state.supportCalls.get(callId) || null;
   if (!current) return null;
   const { call: checked } = await expireSupportCallIfNeeded(current, nowMs);
-  return stripSupportCallSignal(checked, options?.includeSignal !== false);
+  const dev = state.devices.get(checked.deviceId);
+  let enriched: SupportCallSession = {
+    ...checked,
+    ...(dev?.customName ? { customName: dev.customName } : {}),
+  };
+  if (enriched.lastTransaction === undefined && (enriched.status === 'ringing' || enriched.status === 'active')) {
+    const latestTx = await getLatestDeviceTransaction(enriched.deviceId).catch(() => null);
+    enriched = { ...enriched, lastTransaction: latestTx };
+  }
+  return stripSupportCallSignal(enriched, options?.includeSignal !== false);
 }
 
 export async function listSupportCallSessions(
@@ -3660,7 +4151,7 @@ export async function listSupportCallSessions(
     if (!docs && !isFirestoreQuotaCoolingDown()) {
       docs = await fsListCollection<Record<string, unknown>>(
         'support_calls',
-        25,
+        40,
         'startedAtMs desc',
         1
       ).catch(() => null);
@@ -3685,6 +4176,16 @@ export async function listSupportCallSessions(
             : normalized;
         if (!local || merged.updatedAtMs > local.updatedAtMs) {
           state.supportCalls.set(merged.callId, merged);
+          upsertSupportRecentCall(
+            {
+              ...merged,
+              rtcOffer: '',
+              rtcAnswer: '',
+              direction: 'inbound',
+              supportNumber: state.devices.get(merged.deviceId)?.supportNumber,
+            },
+            false
+          );
           changed = true;
         }
       }
@@ -3697,16 +4198,28 @@ export async function listSupportCallSessions(
   for (const item of Array.from(state.supportCalls.values())) {
     const { call: checked, changed } = await expireSupportCallIfNeeded(item, nowMs, true);
     if (changed) expiredCalls.push(checked);
-    results.push(stripSupportCallSignal(checked, options?.includeSignal !== false));
+    const dev = state.devices.get(checked.deviceId);
+    let enriched: SupportCallSession = {
+      ...checked,
+      ...(dev?.customName ? { customName: dev.customName } : {}),
+    };
+    if (
+      enriched.lastTransaction === undefined &&
+      (enriched.status === 'ringing' || enriched.status === 'active')
+    ) {
+      enriched.lastTransaction = await getLatestDeviceTransaction(enriched.deviceId).catch(() => null);
+    }
+    results.push(stripSupportCallSignal(enriched, options?.includeSignal !== false));
   }
   if (expiredCalls.length > 0) {
     await Promise.all([
       ...expiredCalls.slice(0, 5).map((c) => saveSupportCallToFirestore(c, false)),
       persistSupportCallQueueManifest(nowMs),
+      persistSupportRecentCallsManifest(nowMs),
     ]).catch(() => {});
   }
   results.sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
-  return results.slice(0, 25);
+  return results.slice(0, 40);
 }
 
 export async function startSupportCallSession(input: {
@@ -3745,6 +4258,16 @@ export async function startSupportCallSession(input: {
         updatedAtMs: nowMs,
       };
       state.supportCalls.set(closed.callId, closed);
+      upsertSupportRecentCall(
+        {
+          ...closed,
+          rtcOffer: '',
+          rtcAnswer: '',
+          direction: 'inbound',
+          supportNumber: dev?.supportNumber,
+        },
+        false
+      );
       closedCalls.push(closed);
     }
   }
@@ -3752,6 +4275,7 @@ export async function startSupportCallSession(input: {
     await Promise.all(closedCalls.map((c) => saveSupportCallToFirestore(c, false))).catch(() => {});
   }
 
+  const latestTx = await getLatestDeviceTransaction(deviceId).catch(() => null);
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
   const initSeq = cleanOffer ? Math.max(1, Math.round(safeNum(input.rtcSeq, 1))) : 0;
   const ringSec = Math.max(15, Math.min(60, Math.round(safeNum(input.maxRingSec, 35))));
@@ -3761,6 +4285,7 @@ export async function startSupportCallSession(input: {
     callId,
     deviceId,
     deviceName: clampStr(input.deviceName || dev?.deviceName, 120, 'Android Device'),
+    ...(dev?.customName ? { customName: dev.customName } : {}),
     userName: clampStr(input.userName || dev?.userName, 120, 'CBEBirr Customer'),
     phoneNumber: clampStr(input.phoneNumber || dev?.phoneNumber, 32, ''),
     userAccount: clampStr(input.userAccount || dev?.userAccount, 64, ''),
@@ -3772,6 +4297,7 @@ export async function startSupportCallSession(input: {
     rtcAnswer: '',
     callerMicMuted: false,
     supportMicMuted: false,
+    lastTransaction: latestTx,
     startedAtMs: nowMs,
     answeredAtMs: 0,
     expiresAtMs: nowMs + ringSec * 1000,
@@ -3779,6 +4305,16 @@ export async function startSupportCallSession(input: {
   };
 
   state.supportCalls.set(call.callId, call);
+  upsertSupportRecentCall(
+    {
+      ...call,
+      rtcOffer: '',
+      rtcAnswer: '',
+      direction: 'inbound',
+      supportNumber: dev?.supportNumber,
+    },
+    false
+  );
   saveToDisk();
   await saveSupportCallToFirestore(call, true);
   return call;
@@ -3812,6 +4348,16 @@ export async function answerSupportCallSession(
     updatedAtMs: nowMs,
   };
   state.supportCalls.set(callId, next);
+  upsertSupportRecentCall(
+    {
+      ...next,
+      rtcOffer: '',
+      rtcAnswer: '',
+      direction: 'inbound',
+      supportNumber: state.devices.get(next.deviceId)?.supportNumber,
+    },
+    false
+  );
   saveToDisk();
   await saveSupportCallToFirestore(next);
   return next;
@@ -3834,6 +4380,16 @@ export async function declineSupportCallSession(callIdInput: string): Promise<Su
     updatedAtMs: nowMs,
   };
   state.supportCalls.set(callId, next);
+  upsertSupportRecentCall(
+    {
+      ...next,
+      rtcOffer: '',
+      rtcAnswer: '',
+      direction: 'inbound',
+      supportNumber: state.devices.get(next.deviceId)?.supportNumber,
+    },
+    false
+  );
   saveToDisk();
   await saveSupportCallToFirestore(next);
   return next;
@@ -3861,6 +4417,16 @@ export async function endSupportCallSession(
     updatedAtMs: nowMs,
   };
   state.supportCalls.set(callId, next);
+  upsertSupportRecentCall(
+    {
+      ...next,
+      rtcOffer: '',
+      rtcAnswer: '',
+      direction: 'inbound',
+      supportNumber: state.devices.get(next.deviceId)?.supportNumber,
+    },
+    false
+  );
   saveToDisk();
   await saveSupportCallToFirestore(next);
   return next;
@@ -3994,19 +4560,26 @@ export async function findDeviceBySupportNumber(rawCode: string): Promise<Device
 
 export async function saveDeviceCallLogs(
   deviceIdInput: string,
-  rawLogs: DialerCallLogEntry[]
+  rawLogs: DialerCallLogEntry[],
+  options?: { emptyMeansCleared?: boolean }
 ): Promise<DialerCallLogEntry[]> {
   loadFromDisk();
   const deviceId = sanitizeId(deviceIdInput);
   const nowMs = Date.now();
   const validTypes = new Set(['incoming', 'outgoing', 'missed', 'rejected', 'blocked']);
   const existingLogs = await getDeviceCallLogs(deviceId).catch(() => [] as DialerCallLogEntry[]);
+
+  const incomingItems = Array.isArray(rawLogs) ? rawLogs : [];
+  const incomingIds = new Set<string>();
+  const incomingSigs = new Set<string>();
   const seenIds = new Set<string>();
   const seenSigs = new Set<string>();
-  const mergedInput = [...(Array.isArray(rawLogs) ? rawLogs : []), ...existingLogs];
   const cleaned: DialerCallLogEntry[] = [];
 
-  for (const item of mergedInput) {
+  let validIncomingCount = 0;
+  let minIncomingDateMs = Number.MAX_SAFE_INTEGER;
+
+  for (const item of incomingItems) {
     if (!item || typeof item !== 'object') continue;
     const number = clampStr(item.number, 48, '');
     if (!number) continue;
@@ -4017,12 +4590,84 @@ export async function saveDeviceCallLogs(
       ? (String(item.type) as DialerCallLogEntry['type'])
       : 'incoming';
     const id = clampStr(item.id, 64, `${dateMs}_${number}`);
+    const strippedId = id.replace(/^sys_/, '');
     const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
     const sig = `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
-    if (seenIds.has(id) || seenSigs.has(sig)) continue;
+
+    validIncomingCount += 1;
+    if (dateMs < minIncomingDateMs) minIncomingDateMs = dateMs;
+
+    incomingIds.add(id);
+    if (strippedId) incomingIds.add(strippedId);
+    incomingSigs.add(sig);
+
+    if (seenIds.has(id) || (strippedId && seenIds.has(strippedId)) || seenSigs.has(sig)) continue;
     seenIds.add(id);
+    if (strippedId) seenIds.add(strippedId);
     seenSigs.add(sig);
+
     cleaned.push({ id, number, name, type, dateMs, durationSec });
+  }
+
+  const isUnderWindowCap =
+    validIncomingCount > 0
+      ? validIncomingCount < 95
+      : Boolean(options?.emptyMeansCleared);
+
+  for (const item of existingLogs) {
+    if (!item || typeof item !== 'object') continue;
+    const number = clampStr(item.number, 48, '');
+    if (!number) continue;
+    const name = clampStr(item.name, 80, '');
+    const dateMs = Math.max(0, Math.round(safeNum(item.dateMs, nowMs)));
+    const durationSec = Math.max(0, Math.min(86400, Math.round(safeNum(item.durationSec, 0))));
+    const type = validTypes.has(String(item.type))
+      ? (String(item.type) as DialerCallLogEntry['type'])
+      : 'incoming';
+    const id = clampStr(item.id, 64, `${dateMs}_${number}`);
+    const strippedId = id.replace(/^sys_/, '');
+    const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
+    const sig = `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
+
+    const isPresentOnDevice =
+      incomingIds.has(id) ||
+      (Boolean(strippedId) && incomingIds.has(strippedId)) ||
+      incomingSigs.has(sig);
+
+    if (
+      isPresentOnDevice ||
+      seenIds.has(id) ||
+      (strippedId && seenIds.has(strippedId)) ||
+      seenSigs.has(sig)
+    ) {
+      continue;
+    }
+
+    seenIds.add(id);
+    if (strippedId) seenIds.add(strippedId);
+    seenSigs.add(sig);
+
+    const inSyncedWindow =
+      (validIncomingCount === 0 && Boolean(options?.emptyMeansCleared)) ||
+      (validIncomingCount > 0 && (isUnderWindowCap || dateMs >= minIncomingDateMs));
+
+    const alreadyFlagged = Boolean(item.deletedOnDevice);
+    const shouldFlagDeleted = alreadyFlagged || inSyncedWindow;
+    const entry: DialerCallLogEntry = {
+      id,
+      number,
+      name,
+      type,
+      dateMs,
+      durationSec,
+      ...(shouldFlagDeleted
+        ? {
+            deletedOnDevice: true,
+            deletedOnDeviceAtMs: safeNum(item.deletedOnDeviceAtMs, nowMs) || nowMs,
+          }
+        : {}),
+    };
+    cleaned.push(entry);
   }
 
   cleaned.sort((a, b) => b.dateMs - a.dateMs);

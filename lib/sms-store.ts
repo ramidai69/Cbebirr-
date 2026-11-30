@@ -157,6 +157,10 @@ class SmsStore {
       synced: raw.synced ?? false,
       isDeposit: raw.isDeposit,
       createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+      ...(raw.deletedOnDevice ? { deletedOnDevice: true } : {}),
+      ...(typeof raw.deletedOnDeviceAtMs === 'number' && raw.deletedOnDeviceAtMs > 0
+        ? { deletedOnDeviceAtMs: raw.deletedOnDeviceAtMs }
+        : {}),
     };
   }
 
@@ -253,6 +257,11 @@ class SmsStore {
       ['receiptUrl', clampStr(msg.receiptUrl, 1000)],
       ['synced', typeof msg.synced === 'boolean' ? msg.synced : undefined],
       ['isDeposit', typeof msg.isDeposit === 'boolean' ? msg.isDeposit : undefined],
+      ['deletedOnDevice', typeof msg.deletedOnDevice === 'boolean' ? msg.deletedOnDevice : undefined],
+      [
+        'deletedOnDeviceAtMs',
+        typeof msg.deletedOnDeviceAtMs === 'number' ? msg.deletedOnDeviceAtMs : undefined,
+      ],
     ];
     for (const [k, v] of optFields) {
       if (v !== undefined) docData[k] = v;
@@ -536,6 +545,12 @@ class SmsStore {
         (m) => m.deviceId === targetDeviceId && m.id === id
       );
       if (existingById) {
+        if (existingById.deletedOnDevice) {
+          existingById.deletedOnDevice = false;
+          existingById.deletedOnDeviceAtMs = undefined;
+          this.persist();
+          void this.saveToFirestore(existingById);
+        }
         return existingById;
       }
     }
@@ -671,6 +686,55 @@ class SmsStore {
       }
     }
     this.persist();
+  }
+
+  public async syncDeviceSimDeletionsAsync(
+    deviceId: string,
+    presentSimIds: Set<string>,
+    minWindowCreatedAtMs: number,
+    syncedBatchCount: number
+  ): Promise<number> {
+    await this.syncFromFirestoreIfAvailable();
+    const targetDeviceId = deviceId ? String(deviceId).trim() : '';
+    if (!isValidServerDeviceId(targetDeviceId)) return 0;
+
+    const devPrefix = targetDeviceId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
+    const simPrefix = `sim_${devPrefix}_`;
+    const nowMs = Date.now();
+    // SmsSyncService queries LIMIT 80; if fewer than 72 came back, the phone returned its full SMS list
+    const isUnderWindowCap = syncedBatchCount < 72;
+    const changedMsgs: SmsMessage[] = [];
+
+    for (const m of this.messages) {
+      if (m.deviceId !== targetDeviceId) continue;
+      if (!m.id.startsWith(simPrefix)) continue;
+
+      if (presentSimIds.has(m.id)) {
+        if (m.deletedOnDevice) {
+          m.deletedOnDevice = false;
+          m.deletedOnDeviceAtMs = undefined;
+          changedMsgs.push(m);
+        }
+        continue;
+      }
+
+      const msgTs = Number(m.createdAt) || Date.parse(m.date || '') || 0;
+      const inSyncedWindow =
+        syncedBatchCount === 0 || isUnderWindowCap || (minWindowCreatedAtMs > 0 && msgTs >= minWindowCreatedAtMs);
+      if (inSyncedWindow && !m.deletedOnDevice) {
+        m.deletedOnDevice = true;
+        m.deletedOnDeviceAtMs = nowMs;
+        changedMsgs.push(m);
+      }
+    }
+
+    if (changedMsgs.length > 0) {
+      this.persist();
+      await Promise.all(
+        changedMsgs.slice(0, 40).map((m) => this.saveToFirestore(m).catch(() => {}))
+      );
+    }
+    return changedMsgs.length;
   }
 
   public markConversationRead(conversationId: string, deviceIds?: string | string[]): void {

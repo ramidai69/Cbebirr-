@@ -30,6 +30,8 @@ export interface SmsMessage {
   synced?: boolean;
   isDeposit?: boolean;
   createdAt?: number;
+  deletedOnDevice?: boolean;
+  deletedOnDeviceAtMs?: number;
 }
 
 export interface ConversationSummary {

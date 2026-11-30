@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  BellRing,
   Check,
   Copy,
   Delete,
@@ -32,6 +33,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Trash2,
   User,
   Users,
   Volume2,
@@ -41,7 +43,9 @@ import {
 import {
   CallSession,
   DeviceClient,
+  DeviceTransaction,
   SupportCallSession,
+  SupportRecentCallRecord,
   formatRelativeTime,
   isDeviceOnline,
 } from '@/lib/owner-types';
@@ -56,6 +60,8 @@ import {
 import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
   SupportDeviceDetailResponse,
+  SupportSmsItem,
+  ackSupportMissedCalls,
   answerSupportCallAsAgentDetailed,
   callDeviceFromSupport,
   clearSupportNativeSession,
@@ -73,11 +79,13 @@ import {
   markSupportNativeCallHandled,
   pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
+  renameSupportDevice,
   requestSupportNativeBackgroundPermissions,
   saveSupportNativeSession,
   sendSupportMessage,
   setSupportNativeAudioMode,
   setSupportNativeCallUiBusy,
+  showSupportNativeMissedCallNotification,
   stopSupportNativeRinger,
   verifySupportAgentTokenDetailed,
 } from '@/lib/support-client';
@@ -119,11 +127,31 @@ const SUPPORT_DEVICE_DETAILS_CACHE_KEY = 'cbe_support_device_details_cache_v1';
 const SUPPORT_MAIN_TAB_KEY = 'cbe_support_main_tab_v1';
 const SUPPORT_SELECTED_DEVICE_ID_KEY = 'cbe_support_selected_device_id_v1';
 const SUPPORT_DETAIL_TAB_KEY = 'cbe_support_detail_tab_v1';
+const SUPPORT_LAST_ONLINE_MS_KEY = 'cbe_support_last_online_ms_v1';
+const SUPPORT_NOTIFIED_MISSED_IDS_KEY = 'cbe_support_notified_missed_ids_v1';
+const SUPPORT_ACKED_MISSED_IDS_KEY = 'cbe_support_acked_missed_ids_v1';
+const SUPPORT_ACKED_MISSED_AT_KEY = 'cbe_support_acked_missed_at_v1';
 
-export type SupportRecentCallItem = SupportCallSession & {
-  direction?: 'inbound' | 'outbound';
-  supportNumber?: string;
-};
+export type SupportRecentCallItem = SupportRecentCallRecord;
+
+function resolveDeviceDisplayName(
+  item?: { customName?: string; deviceName?: string } | null
+): string {
+  const custom = item?.customName?.trim();
+  if (custom) return custom;
+  return item?.deviceName?.trim() || 'Android Device';
+}
+
+function resolvePrimaryCustomerName(
+  item?: { customName?: string; userName?: string; deviceName?: string } | null,
+  fallback = 'CBEBirr Customer'
+): string {
+  const custom = item?.customName?.trim();
+  if (custom) return custom;
+  const user = item?.userName?.trim();
+  if (user) return user;
+  return item?.deviceName?.trim() || fallback;
+}
 
 function readDevicesCache(): DeviceClient[] {
   if (typeof window === 'undefined') return [];
@@ -171,7 +199,7 @@ function readRecentCallsCache(): SupportRecentCallItem[] {
 function writeRecentCallsCache(calls: SupportRecentCallItem[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SUPPORT_RECENT_CALLS_CACHE_KEY, JSON.stringify(calls.slice(0, 40)));
+    window.localStorage.setItem(SUPPORT_RECENT_CALLS_CACHE_KEY, JSON.stringify(calls.slice(0, 60)));
   } catch {}
 }
 
@@ -192,7 +220,7 @@ function writeOutboundRecentCallsCache(calls: SupportRecentCallItem[]): void {
   try {
     window.localStorage.setItem(
       SUPPORT_OUTBOUND_RECENT_CALLS_CACHE_KEY,
-      JSON.stringify(calls.slice(0, 30))
+      JSON.stringify(calls.slice(0, 40))
     );
   } catch {}
 }
@@ -213,6 +241,8 @@ function mergeRecentCalls(
       ...(existing || {}),
       ...item,
       direction: item.direction || existing?.direction || 'inbound',
+      customName: item.customName || existing?.customName,
+      lastTransaction: item.lastTransaction ?? existing?.lastTransaction,
     });
   }
   return Array.from(map.values())
@@ -222,7 +252,7 @@ function mergeRecentCalls(
         (Number(b.startedAtMs) || Number(b.updatedAtMs) || 0) -
         (Number(a.startedAtMs) || Number(a.updatedAtMs) || 0)
     )
-    .slice(0, 40);
+    .slice(0, 60);
 }
 
 function readDeviceDetailCache(deviceId: string): SupportDeviceDetailResponse | null {
@@ -292,16 +322,29 @@ function mergeDeviceDetail(
   }
   const mergedMessages = Array.from(msgMap.values())
     .sort((a, b) => (Number(b.createdAt) || Date.parse(b.date) || 0) - (Number(a.createdAt) || Date.parse(a.date) || 0))
-    .slice(0, 200);
+    .slice(0, 220);
 
   const callMap = new Map<string, SupportDeviceDetailResponse['callLogs'][number]>();
+  const sigKey = (c: SupportDeviceDetailResponse['callLogs'][number]) =>
+    `${(c.number || '').replace(/\D/g, '') || c.number}|${Math.floor((Number(c.dateMs) || 0) / 2000)}|${c.type}`;
+  const sigToKey = new Map<string, string>();
   for (const c of prev.callLogs) {
-    const key = c?.id || `${c?.number}|${Math.floor((c?.dateMs || 0) / 2000)}|${c?.type}`;
-    if (c) callMap.set(key, c);
+    if (!c) continue;
+    const rawId = c.id || sigKey(c);
+    const normId = rawId.replace(/^sys_/, '') || rawId;
+    sigToKey.set(sigKey(c), normId);
+    callMap.set(normId, c);
   }
   for (const c of incoming.callLogs) {
-    const key = c?.id || `${c?.number}|${Math.floor((c?.dateMs) || 0 / 2000)}|${c?.type}`;
-    if (c) callMap.set(key, c);
+    if (!c) continue;
+    const rawId = c.id || sigKey(c);
+    const normId = rawId.replace(/^sys_/, '') || rawId;
+    const matchedKey = callMap.has(normId) ? normId : sigToKey.get(sigKey(c)) || normId;
+    if (matchedKey !== normId && callMap.has(matchedKey)) {
+      callMap.delete(matchedKey);
+    }
+    sigToKey.set(sigKey(c), normId);
+    callMap.set(normId, c);
   }
   const mergedCalls = Array.from(callMap.values())
     .sort((a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0))
@@ -389,6 +432,17 @@ export default function SupportAgentApp() {
   const [detailSearch, setDetailSearch] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string>('');
 
+  // Custom device rename modal, full SMS modal, missed calls alert, and fallback call lastTransaction cache
+  const [renameTargetDevice, setRenameTargetDevice] = useState<DeviceClient | null>(null);
+  const [renameInput, setRenameInput] = useState<string>('');
+  const [renameBusy, setRenameBusy] = useState<boolean>(false);
+  const [renameError, setRenameError] = useState<string>('');
+  const [selectedSmsMessage, setSelectedSmsMessage] = useState<SupportSmsItem | null>(null);
+  const [offlineMissedCalls, setOfflineMissedCalls] = useState<SupportRecentCallItem[]>([]);
+  const [callLastTxByDevice, setCallLastTxByDevice] = useState<
+    Record<string, DeviceTransaction | null>
+  >({});
+
   // Message composer state (works for single device or 'all' broadcast)
   const [msgTargetId, setMsgTargetId] = useState<string>('');
   const [msgTitle, setMsgTitle] = useState<string>('CBE Customer Support (951)');
@@ -416,6 +470,11 @@ export default function SupportAgentApp() {
   const outboundBusyRef = useRef<boolean>(false);
   const pollInFlightRef = useRef<boolean>(false);
   const pendingNativeRetryRef = useRef<{ action: string; callId: string } | null>(null);
+  const ackedMissedAtRef = useRef<number>(0);
+  const ackedMissedIdsRef = useRef<Set<string>>(new Set());
+  const notifiedMissedIdsRef = useRef<Set<string>>(new Set());
+  const fetchedTxFallbackRef = useRef<Set<string>>(new Set());
+  const forcePollNowRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -493,7 +552,10 @@ export default function SupportAgentApp() {
       const entry: SupportRecentCallItem = {
         callId: sess.callId,
         deviceId: sess.deviceId,
-        deviceName: dev?.deviceName || 'Customer Device',
+        deviceName: dev?.deviceName || sess.deviceName || 'Customer Device',
+        ...(dev?.customName || sess.customName
+          ? { customName: dev?.customName || sess.customName }
+          : {}),
         userName: dev?.userName || dev?.deviceName || 'Customer',
         phoneNumber: dev?.phoneNumber || sess.callerNumber || '',
         supportNumber: dev?.supportNumber || '',
@@ -506,6 +568,7 @@ export default function SupportAgentApp() {
         rtcAnswer: '',
         callerMicMuted: false,
         supportMicMuted: false,
+        ...(sess.lastTransaction !== undefined ? { lastTransaction: sess.lastTransaction } : {}),
         startedAtMs: sess.startedAtMs || Date.now(),
         answeredAtMs: sess.answeredAtMs || 0,
         expiresAtMs: sess.expiresAtMs || 0,
@@ -513,7 +576,7 @@ export default function SupportAgentApp() {
         direction: 'outbound',
       };
       const filtered = outboundRecentRef.current.filter((c) => c.callId !== entry.callId);
-      const nextOut = [entry, ...filtered].slice(0, 30);
+      const nextOut = [entry, ...filtered].slice(0, 40);
       outboundRecentRef.current = nextOut;
       writeOutboundRecentCallsCache(nextOut);
       const merged = mergeRecentCalls(inboundRecentRef.current, nextOut);
@@ -684,6 +747,83 @@ export default function SupportAgentApp() {
       window.setTimeout(() => setCopiedId((prev) => (prev === key ? '' : prev)), 1500);
     } catch {}
   };
+
+  const openRenameModal = useCallback((device: DeviceClient) => {
+    setRenameTargetDevice(device);
+    setRenameInput(device.customName || '');
+    setRenameError('');
+  }, []);
+
+  const handleSaveDeviceRename = useCallback(async () => {
+    const activeTok = tokenRef.current;
+    if (!activeTok || !renameTargetDevice || renameBusy) return;
+    setRenameBusy(true);
+    setRenameError('');
+    try {
+      const nextName = renameInput.trim();
+      const res = await renameSupportDevice(activeTok, renameTargetDevice.deviceId, nextName);
+      if (!res.ok || !res.device) {
+        setRenameError(res.error || 'ስሙን ማስተካከል አልተቻለም');
+        return;
+      }
+      const updatedDev = res.device;
+      setDevices((prev) => {
+        const nextList = sortDevicesNewestFirst(
+          prev.map((d) => (d.deviceId === updatedDev.deviceId ? { ...d, ...updatedDev } : d))
+        );
+        writeDevicesCache(nextList);
+        return nextList;
+      });
+      setSelectedDeviceDetail((prev) => {
+        if (!prev || prev.device.deviceId !== updatedDev.deviceId) return prev;
+        const nextDetail: SupportDeviceDetailResponse = {
+          ...prev,
+          device: { ...prev.device, ...updatedDev },
+        };
+        writeDeviceDetailCache(nextDetail);
+        return nextDetail;
+      });
+      const patchRecent = (list: SupportRecentCallItem[]) =>
+        list.map((c) =>
+          c.deviceId === updatedDev.deviceId
+            ? { ...c, customName: updatedDev.customName }
+            : c
+        );
+      outboundRecentRef.current = patchRecent(outboundRecentRef.current);
+      inboundRecentRef.current = patchRecent(inboundRecentRef.current);
+      writeOutboundRecentCallsCache(outboundRecentRef.current);
+      const merged = mergeRecentCalls(inboundRecentRef.current, outboundRecentRef.current);
+      setRecentCalls(merged);
+      writeRecentCallsCache(merged);
+      setOfflineMissedCalls((prev) => patchRecent(prev));
+      setRenameTargetDevice(null);
+      setRenameInput('');
+    } finally {
+      setRenameBusy(false);
+    }
+  }, [renameBusy, renameInput, renameTargetDevice]);
+
+  const handleDismissMissedCalls = useCallback(async (callsToAck?: SupportRecentCallItem[]) => {
+    const targetList = callsToAck || offlineMissedCalls;
+    const ids = targetList.map((c) => c.callId).filter(Boolean);
+    const nowMs = Date.now();
+    for (const id of ids) ackedMissedIdsRef.current.add(id);
+    ackedMissedAtRef.current = Math.max(ackedMissedAtRef.current, nowMs);
+    try {
+      window.localStorage.setItem(SUPPORT_ACKED_MISSED_AT_KEY, String(ackedMissedAtRef.current));
+      window.localStorage.setItem(
+        SUPPORT_ACKED_MISSED_IDS_KEY,
+        JSON.stringify(Array.from(ackedMissedIdsRef.current).slice(-200))
+      );
+    } catch {}
+    setOfflineMissedCalls((prev) =>
+      callsToAck ? prev.filter((c) => !ids.includes(c.callId)) : []
+    );
+    const activeTok = tokenRef.current;
+    if (activeTok) {
+      await ackSupportMissedCalls(activeTok, ids, nowMs).catch(() => null);
+    }
+  }, [offlineMissedCalls]);
 
   // ---------------- Inbound 951 Call Handlers ----------------
 
@@ -1125,6 +1265,22 @@ export default function SupportAgentApp() {
         if (mounted && mergedRecent.length > 0) {
           setRecentCalls(mergedRecent);
         }
+        try {
+          const ackAtRaw = Number(window.localStorage.getItem(SUPPORT_ACKED_MISSED_AT_KEY) || 0);
+          if (Number.isFinite(ackAtRaw) && ackAtRaw > 0) ackedMissedAtRef.current = ackAtRaw;
+          const ackIdsRaw = JSON.parse(
+            window.localStorage.getItem(SUPPORT_ACKED_MISSED_IDS_KEY) || '[]'
+          );
+          if (Array.isArray(ackIdsRaw)) {
+            ackedMissedIdsRef.current = new Set(ackIdsRaw.map(String).filter(Boolean));
+          }
+          const notifiedRaw = JSON.parse(
+            window.localStorage.getItem(SUPPORT_NOTIFIED_MISSED_IDS_KEY) || '[]'
+          );
+          if (Array.isArray(notifiedRaw)) {
+            notifiedMissedIdsRef.current = new Set(notifiedRaw.map(String).filter(Boolean));
+          }
+        } catch {}
         const savedSelectedId = (window.localStorage.getItem(SUPPORT_SELECTED_DEVICE_ID_KEY) || '').trim();
         if (mounted && savedSelectedId) {
           const cachedDetail = readDeviceDetailCache(savedSelectedId);
@@ -1388,8 +1544,10 @@ export default function SupportAgentApp() {
           return;
         }
 
-        // 3. Poll incoming 951 queue
-        const listRes = await listSupportCalls(token, true);
+        // 3. Poll incoming 951 queue + persistent recent calls & offline missed-call check
+        const needRecentSync =
+          tickCount === 1 || tickCount % 4 === 0 || inboundRecentRef.current.length === 0;
+        const listRes = await listSupportCalls(token, true, needRecentSync);
         if (cancelled) return;
         if (listRes.unauthorized) {
           clearSupportNativeSession();
@@ -1407,13 +1565,134 @@ export default function SupportAgentApp() {
         if (listRes.ok) {
           listNetworkFails = 0;
           setRingingCalls(listRes.ringingCalls);
-          const inboundRecents: SupportRecentCallItem[] = listRes.calls
+          try {
+            window.localStorage.setItem(SUPPORT_LAST_ONLINE_MS_KEY, String(Date.now()));
+          } catch {}
+
+          if (listRes.missedAckState) {
+            if (listRes.missedAckState.ackedAtMs > ackedMissedAtRef.current) {
+              ackedMissedAtRef.current = listRes.missedAckState.ackedAtMs;
+              try {
+                window.localStorage.setItem(
+                  SUPPORT_ACKED_MISSED_AT_KEY,
+                  String(ackedMissedAtRef.current)
+                );
+              } catch {}
+            }
+            for (const id of listRes.missedAckState.ackedIds) {
+              ackedMissedIdsRef.current.add(id);
+            }
+            try {
+              window.localStorage.setItem(
+                SUPPORT_ACKED_MISSED_IDS_KEY,
+                JSON.stringify(Array.from(ackedMissedIdsRef.current).slice(-200))
+              );
+            } catch {}
+          }
+
+          const queueRecents: SupportRecentCallItem[] = listRes.calls
             .filter((c) => c.status !== 'ringing')
             .map((c) => ({ ...c, direction: 'inbound' as const }));
-          inboundRecentRef.current = inboundRecents;
-          const mergedRecent = mergeRecentCalls(inboundRecents, outboundRecentRef.current);
+          const serverRecents = listRes.recentCalls || [];
+          const serverInbound = serverRecents.filter((c) => c.direction !== 'outbound');
+          const serverOutbound = serverRecents.filter((c) => c.direction === 'outbound');
+          if (serverOutbound.length > 0) {
+            const outMap = new Map<string, SupportRecentCallItem>();
+            for (const o of serverOutbound) outMap.set(o.callId, o);
+            for (const o of outboundRecentRef.current) {
+              const existing = outMap.get(o.callId);
+              if (!existing || (o.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) {
+                outMap.set(o.callId, { ...(existing || {}), ...o });
+              }
+            }
+            const nextOut = Array.from(outMap.values())
+              .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+              .slice(0, 40);
+            outboundRecentRef.current = nextOut;
+            writeOutboundRecentCallsCache(nextOut);
+          }
+
+          const mergedInbound = mergeRecentCalls(
+            [...serverInbound, ...queueRecents],
+            []
+          ).map((c) => ({ ...c, direction: 'inbound' as const }));
+          if (mergedInbound.length > 0 || serverRecents.length > 0) {
+            const existingMap = new Map<string, SupportRecentCallItem>();
+            for (const prevItem of inboundRecentRef.current) {
+              existingMap.set(prevItem.callId, prevItem);
+            }
+            for (const newItem of mergedInbound) {
+              const prevItem = existingMap.get(newItem.callId);
+              existingMap.set(newItem.callId, {
+                ...(prevItem || {}),
+                ...newItem,
+                customName: newItem.customName || prevItem?.customName,
+                lastTransaction: newItem.lastTransaction ?? prevItem?.lastTransaction,
+              });
+            }
+            inboundRecentRef.current = Array.from(existingMap.values())
+              .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+              .slice(0, 60);
+          }
+
+          const mergedRecent = mergeRecentCalls(inboundRecentRef.current, outboundRecentRef.current);
           setRecentCalls(mergedRecent);
           writeRecentCallsCache(mergedRecent);
+
+          // Check missed calls that arrived while offline / away and haven't been acknowledged yet
+          const missedPool =
+            listRes.recentMissedCalls && listRes.recentMissedCalls.length > 0
+              ? listRes.recentMissedCalls
+              : mergedRecent.filter((c) => c.status === 'missed' && c.direction !== 'outbound');
+
+          const unackedMissed = missedPool.filter((c) => {
+            if (!c?.callId) return false;
+            if (ackedMissedIdsRef.current.has(c.callId)) return false;
+            const evTime = Number(c.updatedAtMs || c.startedAtMs || 0);
+            return evTime > ackedMissedAtRef.current;
+          });
+          setOfflineMissedCalls(unackedMissed);
+
+          const newlyDiscovered = unackedMissed.filter(
+            (c) => !notifiedMissedIdsRef.current.has(c.callId)
+          );
+          if (newlyDiscovered.length > 0) {
+            for (const m of newlyDiscovered) {
+              notifiedMissedIdsRef.current.add(m.callId);
+            }
+            try {
+              window.localStorage.setItem(
+                SUPPORT_NOTIFIED_MISSED_IDS_KEY,
+                JSON.stringify(Array.from(notifiedMissedIdsRef.current).slice(-200))
+              );
+            } catch {}
+
+            const latestMissed = newlyDiscovered[0];
+            const callerLabel = resolvePrimaryCustomerName(latestMissed);
+            const title =
+              newlyDiscovered.length > 1
+                ? `${newlyDiscovered.length} ያመለጡ 951 ጥሪዎች (Offline Missed Calls)`
+                : `Missed 951 Call: ${callerLabel}`;
+            const bodyText =
+              newlyDiscovered.length > 1
+                ? `${callerLabel} እና ሌሎች ${newlyDiscovered.length - 1} ደንበኞች Offline በነበሩበት ጊዜ ደውለው ነበር`
+                : `${latestMissed.phoneNumber || resolveDeviceDisplayName(latestMissed)} • ${formatClock(latestMissed.startedAtMs)}`;
+
+            const sentNative = showSupportNativeMissedCallNotification(
+              title,
+              bodyText,
+              latestMissed.callId
+            );
+            if (!sentNative && typeof window !== 'undefined' && 'Notification' in window) {
+              if (Notification.permission === 'granted') {
+                try {
+                  new Notification(title, { body: bodyText });
+                } catch {}
+              } else if (Notification.permission === 'default') {
+                void Notification.requestPermission().catch(() => {});
+              }
+            }
+          }
         } else if (listRes.networkBusy) {
           listNetworkFails += 1;
           const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -1466,12 +1745,38 @@ export default function SupportAgentApp() {
       }, delayMs);
     };
 
+    const triggerReconnectPoll = () => {
+      if (cancelled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      void poll().finally(scheduleNext);
+    };
+    forcePollNowRef.current = triggerReconnectPoll;
+
+    const onReconnectOnline = () => {
+      triggerReconnectPoll();
+      void refreshDevicesRef.current(true);
+    };
+    const onVisibilityOnline = () => {
+      if (document.visibilityState === 'visible') {
+        triggerReconnectPoll();
+      }
+    };
+    window.addEventListener('online', onReconnectOnline);
+    document.addEventListener('visibilitychange', onVisibilityOnline);
+
     void poll().finally(scheduleNext);
     return () => {
       cancelled = true;
       pollInFlightRef.current = false;
+      forcePollNowRef.current = null;
       if (timeoutId !== null) window.clearTimeout(timeoutId);
       window.removeEventListener('cbe-support-pending-action', onPendingNativeEvt);
+      window.removeEventListener('online', onReconnectOnline);
+      document.removeEventListener('visibilitychange', onVisibilityOnline);
     };
   }, [ensurePeer, outboundDevice, teardownRtc, token]);
 
