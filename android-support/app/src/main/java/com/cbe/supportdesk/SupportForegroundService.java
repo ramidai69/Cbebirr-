@@ -232,10 +232,13 @@ public class SupportForegroundService extends Service {
                     pollInFlight = false;
                 }
             }
-        }, 0, 1200, TimeUnit.MILLISECONDS);
+        }, 0, 2500, TimeUnit.MILLISECONDS);
     }
 
     private void pollSupportQueue() {
+        if (MainActivity.isActivityForeground && !sRinging) {
+            return;
+        }
         String token = SupportStore.getSavedSessionToken(this);
         String apiBase = SupportStore.getSavedApiBase(this);
         if (token.isEmpty() || apiBase.isEmpty()) {
@@ -364,7 +367,10 @@ public class SupportForegroundService extends Service {
             br.close();
 
             JSONObject json = new JSONObject(sb.toString());
-            JSONObject callObj = json.optJSONObject("call");
+            JSONObject callObj = json.optJSONObject("supportCall");
+            if (callObj == null) {
+                callObj = json.optJSONObject("call");
+            }
             if (callObj == null) {
                 // Only confirm terminal if server explicitly returned null call with success=true
                 return false;

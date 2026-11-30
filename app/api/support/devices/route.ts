@@ -4,7 +4,8 @@ import {
   findDeviceBySupportNumber,
   getActiveNotificationsForDevices,
   getDeviceCallLogs,
-  getOwnerDashboardSnapshot,
+  getDeviceTransactionsForDevice,
+  getSingleDeviceRecord,
   isValidSupportNumber,
   listSupportDevices,
   startCallSession,
@@ -39,8 +40,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const devices = await listSupportDevices(true);
-    const device = devices.find((d) => d.deviceId === deviceId);
+    const device = await getSingleDeviceRecord(deviceId);
     if (!device) {
       return NextResponse.json(
         { success: false, error: 'Device not found' },
@@ -48,11 +48,11 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [messages, callLogs, snapshot, notifications] = await Promise.all([
+    const [messages, callLogs, transactions, notifications] = await Promise.all([
       smsStore.getAllMessagesAsync(deviceId).catch(() => []),
       getDeviceCallLogs(deviceId).catch(() => []),
-      getOwnerDashboardSnapshot(true).catch(() => null),
-      getActiveNotificationsForDevices([deviceId], 1000).catch(() => []),
+      getDeviceTransactionsForDevice(deviceId, 120).catch(() => []),
+      getActiveNotificationsForDevices([deviceId], 15_000).catch(() => []),
     ]);
 
     const sortedMessages = [...messages].sort((a, b) => {
@@ -63,11 +63,6 @@ export async function GET(req: NextRequest) {
     const sortedCallLogs = [...callLogs].sort(
       (a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)
     );
-
-    const transactions = (snapshot?.transactions || [])
-      .filter((t) => t.deviceId === deviceId)
-      .sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0))
-      .slice(0, 120);
 
     const sortedNotifications = [...notifications].sort(
       (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
@@ -87,7 +82,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const devices = await listSupportDevices(true);
+  const devices = await listSupportDevices(false);
   return NextResponse.json(
     {
       success: true,
@@ -131,8 +126,7 @@ export async function POST(req: NextRequest) {
             { status: 400, headers: corsHeaders }
           );
         }
-        const devices = await listSupportDevices(true);
-        targetDevice = devices.find((d) => d.deviceId === rawDeviceId) || null;
+        targetDevice = await getSingleDeviceRecord(rawDeviceId);
       }
 
       if (!targetDevice) {

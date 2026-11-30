@@ -23,7 +23,7 @@ const SMS_STORE_FILE = path.join(process.cwd(), '.sms_store.json');
 const TMP_SMS_STORE_FILE = '/tmp/.sms_store.json';
 const SMS_COLLECTION = 'sms_messages';
 const SYSTEM_OWNER_ID = 'system_owner';
-const FIRESTORE_SYNC_TTL_MS = 4000;
+const FIRESTORE_SYNC_TTL_MS = 25_000;
 
 const RESERVED_SHARED_DEVICE_IDS = new Set([
   'all',
@@ -269,8 +269,9 @@ class SmsStore {
 
     const docs = await fsListCollection<Record<string, unknown>>(
       SMS_COLLECTION,
-      500,
-      'createdAtMs desc'
+      200,
+      'createdAtMs desc',
+      1
     );
     if (!docs) return;
 

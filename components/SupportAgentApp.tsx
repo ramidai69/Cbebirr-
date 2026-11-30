@@ -1442,8 +1442,8 @@ export default function SupportAgentApp() {
           stopIncomingRingtone();
         }
 
-        // 4. Periodically refresh devices directory (first tick and every ~5 seconds)
-        if (tickCount === 1 || tickCount % 6 === 0) {
+        // 4. Periodically refresh devices directory (first tick and every ~22 seconds)
+        if (tickCount === 1 || tickCount % 10 === 0) {
           void refreshDevicesRef.current(true);
         }
       } finally {
@@ -1451,12 +1451,26 @@ export default function SupportAgentApp() {
       }
     };
 
-    void poll();
-    const timer = window.setInterval(() => void poll(), 900);
+    let timeoutId: number | null = null;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const hasLiveCall = Boolean(
+        outboundCallRef.current ||
+          activeCallRef.current ||
+          callBusyRef.current ||
+          ringingToneCallIdRef.current
+      );
+      const delayMs = hasLiveCall ? 850 : 2200;
+      timeoutId = window.setTimeout(() => {
+        void poll().finally(scheduleNext);
+      }, delayMs);
+    };
+
+    void poll().finally(scheduleNext);
     return () => {
       cancelled = true;
       pollInFlightRef.current = false;
-      window.clearInterval(timer);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
       window.removeEventListener('cbe-support-pending-action', onPendingNativeEvt);
     };
   }, [ensurePeer, outboundDevice, teardownRtc, token]);
@@ -1546,7 +1560,7 @@ export default function SupportAgentApp() {
       }
     };
     void syncDetailInPlace();
-    const iv = window.setInterval(() => void syncDetailInPlace(), 3500);
+    const iv = window.setInterval(() => void syncDetailInPlace(), 6000);
     return () => {
       cancelled = true;
       window.clearInterval(iv);

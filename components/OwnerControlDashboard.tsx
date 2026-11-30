@@ -118,7 +118,7 @@ function mergeSnapshotsPreservingLocal(
   };
 
   const devMap = new Map<string, DeviceClient>();
-  if (prev?.devices && incoming.storageMode !== 'firestore') {
+  if (prev?.devices && incoming.storageMode === 'local-cache') {
     for (const d of prev.devices) {
       if (!d?.deviceId || isRecentlyDeleted(d)) continue;
       devMap.set(d.deviceId, d);
@@ -1026,7 +1026,11 @@ export default function OwnerControlDashboard({
               </div>
               <p className="text-[10.5px] text-[#7f91a4] truncate">
                 {onlineCount} online • {devicesList.length} devices •{' '}
-                {snapshot?.storageMode === 'firestore' ? 'Firestore Sync' : 'Live Server Cache'}
+                {snapshot?.storageMode === 'neon'
+                  ? 'Neon Postgres Sync'
+                  : snapshot?.storageMode === 'firestore'
+                    ? 'Firestore Sync'
+                    : 'Live Server Cache'}
               </p>
             </div>
           </div>
@@ -1165,13 +1169,17 @@ export default function OwnerControlDashboard({
           <div className="flex items-center gap-1.5 min-w-0">
             <Cloud
               className={`w-3.5 h-3.5 shrink-0 ${
-                snapshot?.storageMode === 'firestore' ? 'text-emerald-400' : 'text-amber-400'
+                snapshot?.storageMode === 'neon' || snapshot?.storageMode === 'firestore'
+                  ? 'text-emerald-400'
+                  : 'text-amber-400'
               }`}
             />
             <span className="text-[10px] font-semibold text-slate-200 truncate">
-              {snapshot?.storageMode === 'firestore'
-                ? 'Permanent Firestore Cloud Active'
-                : 'Temp Cache Mode — Use Backup or Set Server Key'}
+              {snapshot?.storageMode === 'neon'
+                ? 'Permanent Neon Postgres Active'
+                : snapshot?.storageMode === 'firestore'
+                  ? 'Permanent Firestore Cloud Active'
+                  : 'Temp Cache Mode — Use Backup or Set Server Key'}
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">

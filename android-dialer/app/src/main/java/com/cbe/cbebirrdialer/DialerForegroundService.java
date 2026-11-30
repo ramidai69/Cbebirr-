@@ -228,7 +228,7 @@ public class DialerForegroundService extends Service {
                     pollInFlight = false;
                 }
             }
-        }, 1, 1400, TimeUnit.MILLISECONDS);
+        }, 1, 2500, TimeUnit.MILLISECONDS);
     }
 
     private void pollOnce() {
@@ -237,7 +237,9 @@ public class DialerForegroundService extends Service {
         String apiBase = DialerSyncHelper.getApiBaseUrl(this);
         int tick = ++pollTickCount;
 
-        pollIncomingDialerCall(deviceId, apiBase);
+        if (!MainActivity.isActivityForeground || sRinging) {
+            pollIncomingDialerCall(deviceId, apiBase);
+        }
 
         if (tick == 1 || tick % 18 == 0) {
             DialerSyncHelper.syncDialerWithServerAndLogs(this);

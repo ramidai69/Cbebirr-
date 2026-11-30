@@ -2050,13 +2050,21 @@ export default function SamsungDialerApp() {
       }
     };
 
-    void pollIncomingCall();
-    const pollId = setInterval(() => void pollIncomingCall(), 1300);
+    let pollTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNextPoll = () => {
+      if (!active) return;
+      const delayMs = incoming951CallRef.current ? 850 : 2500;
+      pollTimeoutId = setTimeout(() => {
+        void pollIncomingCall().finally(scheduleNextPoll);
+      }, delayMs);
+    };
+
+    void pollIncomingCall().finally(scheduleNextPoll);
 
     return () => {
       active = false;
       pollBusy = false;
-      clearInterval(pollId);
+      if (pollTimeoutId) clearTimeout(pollTimeoutId);
       window.removeEventListener('cbe-dialer-pending-voip', onPendingEvt);
       delete winAny.onDialerPendingVoipAction;
     };

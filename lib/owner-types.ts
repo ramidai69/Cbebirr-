@@ -149,7 +149,7 @@ export interface OwnerDashboardSnapshot {
   transactions: DeviceTransaction[];
   notifications: OwnerNotification[];
   globalConfig: OwnerGlobalConfig;
-  storageMode: 'firestore' | 'local-cache';
+  storageMode: 'neon' | 'firestore' | 'local-cache';
   telegramConfigured: boolean;
   serverTimeMs: number;
 }

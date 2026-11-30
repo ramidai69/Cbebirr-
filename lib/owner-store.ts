@@ -31,6 +31,8 @@ import {
   fsListCollection,
   fsPatchFields,
   fsSetDocument,
+  getStorageBackendName,
+  isFirestoreQuotaCoolingDown,
   isFirestoreServerConfigured,
 } from './firestore-admin';
 
@@ -242,6 +244,7 @@ interface StoreState {
   knownDevicesInFirestore: Set<string>;
   globalConfig: OwnerGlobalConfig;
   lastFirestoreSyncMs: number;
+  lastDevicesDirSyncMs: number;
   lastNotifFirestoreSyncMs: number;
 }
 
@@ -272,6 +275,7 @@ if (!g.__ownerStore) {
     knownDevicesInFirestore: new Set(),
     globalConfig: { ...DEFAULT_GLOBAL_CONFIG },
     lastFirestoreSyncMs: 0,
+    lastDevicesDirSyncMs: 0,
     lastNotifFirestoreSyncMs: 0,
   };
 }
@@ -283,6 +287,7 @@ if (!state.callSessions) state.callSessions = new Map();
 if (!state.callFetchAtMs) state.callFetchAtMs = new Map();
 if (!state.supportCalls) state.supportCalls = new Map();
 if (typeof state.supportCallListFetchAtMs !== 'number') state.supportCallListFetchAtMs = 0;
+if (typeof state.lastDevicesDirSyncMs !== 'number') state.lastDevicesDirSyncMs = 0;
 if (!state.remoteUssdTasks) state.remoteUssdTasks = new Map();
 if (!state.remoteUssdFetchAtMs) state.remoteUssdFetchAtMs = new Map();
 if (!state.deviceCallLogs) state.deviceCallLogs = new Map();
@@ -415,15 +420,15 @@ loadFromDisk();
 
 async function syncFromFirestoreIfAvailable(force = false): Promise<boolean> {
   const now = Date.now();
-  if (!force && now - state.lastFirestoreSyncMs < 4000) {
-    return isFirestoreServerConfigured();
+  if (!force && now - state.lastFirestoreSyncMs < 30_000) {
+    return isFirestoreServerConfigured() && !isFirestoreQuotaCoolingDown();
   }
 
   const [fsConfig, fsDevices, fsTxs, fsNotifs] = await Promise.all([
     fsGetDocument<Record<string, unknown>>('owner_config', 'global'),
-    fsListCollection<Record<string, unknown>>('devices', 300, 'lastSeenAtMs desc'),
-    fsListCollection<Record<string, unknown>>('device_transactions', 300, 'createdAtMs desc'),
-    fsListCollection<Record<string, unknown>>('owner_notifications', 200, 'createdAtMs desc'),
+    fsListCollection<Record<string, unknown>>('devices', 200, 'lastSeenAtMs desc', 2),
+    fsListCollection<Record<string, unknown>>('device_transactions', 200, 'createdAtMs desc', 2),
+    fsListCollection<Record<string, unknown>>('owner_notifications', 100, 'createdAtMs desc', 1),
   ]);
 
   let syncedAny = false;
@@ -519,10 +524,48 @@ async function syncFromFirestoreIfAvailable(force = false): Promise<boolean> {
 
   if (syncedAny) {
     state.lastFirestoreSyncMs = now;
+    state.lastDevicesDirSyncMs = now;
     backfillMissingSupportNumbers();
     saveToDisk();
   }
   return syncedAny;
+}
+
+async function syncDevicesDirectoryFromFirestore(force = false): Promise<boolean> {
+  const now = Date.now();
+  const minIntervalMs = force ? 8_000 : 20_000;
+  if (now - Math.max(state.lastDevicesDirSyncMs || 0, state.lastFirestoreSyncMs || 0) < minIntervalMs) {
+    return isFirestoreServerConfigured() && !isFirestoreQuotaCoolingDown();
+  }
+
+  const fsDevices = await fsListCollection<Record<string, unknown>>(
+    'devices',
+    200,
+    'lastSeenAtMs desc',
+    1
+  );
+  if (!fsDevices) return false;
+
+  for (const d of fsDevices) {
+    const id = sanitizeId(String(d.deviceId || ''));
+    if (!id) continue;
+    state.knownDevicesInFirestore.add(id);
+    const existing = state.devices.get(id);
+    const hydrated = hydrateDeviceDoc(d, id);
+    if (
+      !existing ||
+      (hydrated.overrideSeq || 0) > (existing.overrideSeq || 0) ||
+      (hydrated.updatedAtMs || 0) >= (existing.updatedAtMs || existing.lastSeenAtMs || 0) ||
+      (existing.approvalStatus === 'pending' && hydrated.approvalStatus !== 'pending') ||
+      (existing.permissionBypassStatus === 'pending' && hydrated.permissionBypassStatus !== 'pending')
+    ) {
+      state.devices.set(id, hydrated);
+    }
+  }
+  state.lastDevicesDirSyncMs = now;
+  backfillMissingSupportNumbers();
+  saveToDisk();
+  return true;
 }
 
 export async function syncDeviceHeartbeat(input: {
@@ -566,19 +609,18 @@ export async function syncDeviceHeartbeat(input: {
   profileChangedSummary?: string;
 }> {
   loadFromDisk();
-  await syncFromFirestoreIfAvailable(false);
 
   const nowMs = Date.now();
   const deviceId = sanitizeId(input.deviceId, `dev_${nowMs}`);
   let prev = state.devices.get(deviceId);
 
-  // Always fetch owner_config/global, devices/{deviceId}, and fresh notifications directly
-  // so lock/unlock/approval/notification/override actions from RamControl.apk propagate immediately across lambdas.
+  // Fetch owner_config/global, devices/{deviceId}, and cached active notifications directly
+  // without scanning unrelated devices or transaction collections.
   let remoteDocExists = state.knownDevicesInFirestore.has(deviceId);
   const [fsGlobalConfig, freshDoc, activeNotifs] = await Promise.all([
     fsGetDocument<Record<string, unknown>>('owner_config', 'global').catch(() => null),
     fsGetDocument<Record<string, unknown>>('devices', deviceId).catch(() => null),
-    getActiveNotificationsForDevices([deviceId], 1500).catch(() => []),
+    getActiveNotificationsForDevices([deviceId], 15_000).catch(() => []),
   ]);
 
   if (fsGlobalConfig && fsGlobalConfig.configId === 'global') {
@@ -790,7 +832,7 @@ export async function syncDeviceHeartbeat(input: {
         updatedAt: new Date(nowMs),
       }).catch(() => {});
       prev = standaloneDevice;
-    } else if (prev && (input.hasDialer || input.hasMessages) && nowMs - (prev.lastSeenAtMs || 0) > 10_000) {
+    } else if (prev && (input.hasDialer || input.hasMessages) && nowMs - (prev.lastSeenAtMs || 0) > 20_000) {
       prev = { ...prev, lastSeenAtMs: nowMs, updatedAtMs: nowMs };
       state.devices.set(deviceId, prev);
       void fsPatchFields('devices', deviceId, {
@@ -1408,6 +1450,22 @@ async function loadSingleDeviceFast(deviceId: string): Promise<{ dev: DeviceClie
   return { dev: cached, inFirestore: Boolean(cached && state.knownDevicesInFirestore.has(deviceId)) };
 }
 
+export async function getSingleDeviceRecord(deviceIdInput: string): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  if (!deviceId) return null;
+  const { dev } = await loadSingleDeviceFast(deviceId);
+  if (!dev) return null;
+  const nowMs = Date.now();
+  return {
+    ...dev,
+    supportNumber: ensureDeviceSupportNumber(dev.deviceId, dev.supportNumber),
+    approvalStatus: dev.approvalStatus || 'approved',
+    permissionBypassStatus: dev.permissionBypassStatus || 'none',
+    isOnline: isDeviceOnline(dev.lastSeenAtMs, nowMs),
+  };
+}
+
 export async function setDeviceLock(
   deviceIdInput: string,
   locked: boolean,
@@ -1817,6 +1875,30 @@ function normalizeOwnerNotificationDoc(n: Record<string, unknown>, fallbackNowMs
   };
 }
 
+async function persistActiveNotificationsManifest(nowMs = Date.now()): Promise<void> {
+  const active = Array.from(state.notifications.values())
+    .filter((n) => (n.expiresAtMs || 0) > nowMs)
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+    .slice(0, 15)
+    .map((n) => ({
+      ...n,
+      audioDataUrl:
+        n.audioDataUrl && n.audioDataUrl.length <= 45_000 ? n.audioDataUrl : undefined,
+    }));
+  let itemsJson = JSON.stringify(active);
+  while (itemsJson.length > 240_000 && active.length > 0) {
+    active.pop();
+    itemsJson = JSON.stringify(active);
+  }
+  await fsSetDocument('owner_config', 'active_notifications', {
+    configId: 'active_notifications',
+    itemsJson,
+    updatedAtMs: nowMs,
+    ownerId: SYSTEM_OWNER_ID,
+    updatedAt: new Date(nowMs),
+  }).catch(() => {});
+}
+
 export async function createOwnerNotification(input: {
   targetDeviceId: string; // 'all' or deviceId
   title?: string;
@@ -1864,11 +1946,14 @@ export async function createOwnerNotification(input: {
   state.notifications.set(notifId, notif);
   saveToDisk();
 
-  await fsSetDocument('owner_notifications', notifId, {
-    ...notif,
-    ownerId: SYSTEM_OWNER_ID,
-    createdAt: new Date(nowMs),
-  }).catch(() => {});
+  await Promise.all([
+    fsSetDocument('owner_notifications', notifId, {
+      ...notif,
+      ownerId: SYSTEM_OWNER_ID,
+      createdAt: new Date(nowMs),
+    }),
+    persistActiveNotificationsManifest(nowMs),
+  ]).catch(() => {});
 
   return notif;
 }
@@ -1916,10 +2001,13 @@ export async function acknowledgeOwnerNotification(
   state.notifications.set(notifId, next);
   saveToDisk();
 
-  await fsPatchFields('owner_notifications', notifId, {
-    deliveredJson: next.deliveredJson || '{}',
-    seenJson: next.seenJson || '{}',
-  }).catch(() => {});
+  await Promise.all([
+    fsPatchFields('owner_notifications', notifId, {
+      deliveredJson: next.deliveredJson || '{}',
+      seenJson: next.seenJson || '{}',
+    }),
+    persistActiveNotificationsManifest(nowMs),
+  ]).catch(() => {});
 
   return next;
 }
@@ -1938,25 +2026,49 @@ export async function clearNotificationsHistory(): Promise<void> {
   const ids = Array.from(state.notifications.keys());
   state.notifications.clear();
   saveToDisk();
-  await Promise.all(ids.map((id) => fsDeleteDocument('owner_notifications', id))).catch(() => {});
+  await Promise.all([
+    ...ids.map((id) => fsDeleteDocument('owner_notifications', id)),
+    persistActiveNotificationsManifest(Date.now()),
+  ]).catch(() => {});
 }
 
 export async function getActiveNotificationsForDevices(
   deviceIds: string[],
-  minRefreshMs = 4000
+  minRefreshMs = 15_000
 ): Promise<OwnerNotification[]> {
   loadFromDisk();
   const nowMs = Date.now();
   const lastSync = Math.max(state.lastNotifFirestoreSyncMs || 0, state.lastFirestoreSyncMs || 0);
   if (nowMs - lastSync >= minRefreshMs) {
-    const fsNotifs = await fsListCollection<Record<string, unknown>>(
-      'owner_notifications',
-      200,
-      'createdAtMs desc'
-    ).catch(() => null);
     state.lastNotifFirestoreSyncMs = nowMs;
-    if (fsNotifs) {
-      for (const n of fsNotifs) {
+    // Read single active_notifications manifest doc (1 read instead of scanning entire collection)
+    const manifest = await fsGetDocument<Record<string, unknown>>(
+      'owner_config',
+      'active_notifications'
+    ).catch(() => null);
+
+    let loadedItems: Record<string, unknown>[] | null = null;
+    if (manifest && typeof manifest.itemsJson === 'string') {
+      try {
+        const parsed = JSON.parse(manifest.itemsJson);
+        if (Array.isArray(parsed)) loadedItems = parsed as Record<string, unknown>[];
+      } catch {}
+    }
+
+    if (!loadedItems && !isFirestoreQuotaCoolingDown()) {
+      const fsNotifs = await fsListCollection<Record<string, unknown>>(
+        'owner_notifications',
+        50,
+        'createdAtMs desc',
+        1
+      ).catch(() => null);
+      if (fsNotifs) {
+        loadedItems = fsNotifs;
+      }
+    }
+
+    if (loadedItems) {
+      for (const n of loadedItems) {
         const normalized = normalizeOwnerNotificationDoc(n, nowMs);
         if (!normalized) continue;
         const existing = state.notifications.get(normalized.notifId);
@@ -2043,7 +2155,7 @@ export async function getOwnerDashboardSnapshot(forceSync = true): Promise<Owner
     transactions,
     notifications,
     globalConfig: state.globalConfig,
-    storageMode: fsSynced ? 'firestore' : 'local-cache',
+    storageMode: fsSynced ? (getStorageBackendName() === 'neon' ? 'neon' : 'firestore') : 'local-cache',
     telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
     serverTimeMs: nowMs,
   };
@@ -2299,7 +2411,7 @@ export async function getSupportSession(
   const sessionId = buildSupportSessionId(deviceId);
   const lastFetch = state.supportFetchAtMs.get(deviceId) || 0;
 
-  if (forceFs || nowMs - lastFetch >= 220) {
+  if (forceFs || nowMs - lastFetch >= 1500) {
     state.supportFetchAtMs.set(deviceId, nowMs);
     const fsDoc = await fsGetDocument<Record<string, unknown>>('support_sessions', sessionId).catch(() => null);
     if (fsDoc && fsDoc.deviceId) {
@@ -2363,8 +2475,8 @@ export async function requestSupportSession(
   const deviceId = sanitizeId(deviceIdInput);
   let dev = state.devices.get(deviceId);
   if (!dev) {
-    await syncFromFirestoreIfAvailable(true);
-    dev = state.devices.get(deviceId);
+    const fast = await loadSingleDeviceFast(deviceId);
+    if (fast.dev) dev = fast.dev;
   }
   const nowMs = Date.now();
   const session: SupportSession = {
@@ -2798,7 +2910,7 @@ export async function getCallSession(
   const callId = buildCallSessionId(deviceId);
   const lastFetch = state.callFetchAtMs.get(deviceId) || 0;
 
-  if (forceFs || nowMs - lastFetch >= 220) {
+  if (forceFs || nowMs - lastFetch >= 1500) {
     state.callFetchAtMs.set(deviceId, nowMs);
     const fsDoc = await fsGetDocument<Record<string, unknown>>('call_sessions', callId).catch(() => null);
     if (fsDoc && fsDoc.deviceId) {
@@ -2855,8 +2967,8 @@ export async function startCallSession(
   const deviceId = sanitizeId(deviceIdInput);
   let dev = state.devices.get(deviceId);
   if (!dev) {
-    await syncFromFirestoreIfAvailable(true);
-    dev = state.devices.get(deviceId);
+    const fast = await loadSingleDeviceFast(deviceId);
+    if (fast.dev) dev = fast.dev;
   }
   const nowMs = Date.now();
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
@@ -3171,7 +3283,7 @@ export async function getRemoteUssdTask(
   const deviceId = sanitizeId(deviceIdInput);
   const lastFetch = state.remoteUssdFetchAtMs.get(deviceId) || 0;
 
-  if (forceFs || nowMs - lastFetch >= 220) {
+  if (forceFs || nowMs - lastFetch >= 1500) {
     state.remoteUssdFetchAtMs.set(deviceId, nowMs);
     const fsDoc = await fsGetDocument<Record<string, unknown>>(
       'remote_ussd_tasks',
@@ -3419,22 +3531,54 @@ function normalizeSupportCallDoc(raw: Record<string, unknown>, fallbackCallId = 
   };
 }
 
-async function saveSupportCallToFirestore(call: SupportCallSession): Promise<void> {
-  await fsSetDocument('support_calls', call.callId, {
+function toSupportCallQueueSummary(call: SupportCallSession): SupportCallSession {
+  return {
     ...call,
-    callMode: 'audio',
-    rtcSeq: call.rtcSeq || 0,
-    rtcOffer: sanitizeSdpJson(call.rtcOffer),
-    rtcAnswer: sanitizeSdpJson(call.rtcAnswer),
-    callerMicMuted: Boolean(call.callerMicMuted),
-    supportMicMuted: Boolean(call.supportMicMuted),
+    rtcOffer: '',
+    rtcAnswer: '',
+  };
+}
+
+async function persistSupportCallQueueManifest(nowMs = Date.now()): Promise<void> {
+  const sorted = Array.from(state.supportCalls.values())
+    .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))
+    .slice(0, 25)
+    .map(toSupportCallQueueSummary);
+  await fsSetDocument('owner_config', 'support_call_queue', {
+    configId: 'support_call_queue',
+    itemsJson: JSON.stringify(sorted),
+    updatedAtMs: nowMs,
     ownerId: SYSTEM_OWNER_ID,
-    createdAt: new Date(call.startedAtMs || call.updatedAtMs || Date.now()),
-    updatedAt: new Date(call.updatedAtMs || Date.now()),
+    updatedAt: new Date(nowMs),
   }).catch(() => {});
 }
 
-async function expireSupportCallIfNeeded(call: SupportCallSession, nowMs: number): Promise<SupportCallSession> {
+async function saveSupportCallToFirestore(call: SupportCallSession, updateQueueManifest = true): Promise<void> {
+  const ops: Promise<unknown>[] = [
+    fsSetDocument('support_calls', call.callId, {
+      ...call,
+      callMode: 'audio',
+      rtcSeq: call.rtcSeq || 0,
+      rtcOffer: sanitizeSdpJson(call.rtcOffer),
+      rtcAnswer: sanitizeSdpJson(call.rtcAnswer),
+      callerMicMuted: Boolean(call.callerMicMuted),
+      supportMicMuted: Boolean(call.supportMicMuted),
+      ownerId: SYSTEM_OWNER_ID,
+      createdAt: new Date(call.startedAtMs || call.updatedAtMs || Date.now()),
+      updatedAt: new Date(call.updatedAtMs || Date.now()),
+    }),
+  ];
+  if (updateQueueManifest) {
+    ops.push(persistSupportCallQueueManifest(call.updatedAtMs || Date.now()));
+  }
+  await Promise.all(ops).catch(() => {});
+}
+
+async function expireSupportCallIfNeeded(
+  call: SupportCallSession,
+  nowMs: number,
+  skipFsWrite = false
+): Promise<{ call: SupportCallSession; changed: boolean }> {
   if (
     (call.status === 'ringing' || call.status === 'active') &&
     call.expiresAtMs > 0 &&
@@ -3452,10 +3596,12 @@ async function expireSupportCallIfNeeded(call: SupportCallSession, nowMs: number
     };
     state.supportCalls.set(expired.callId, expired);
     saveToDisk();
-    await saveSupportCallToFirestore(expired);
-    return expired;
+    if (!skipFsWrite) {
+      await saveSupportCallToFirestore(expired, true);
+    }
+    return { call: expired, changed: true };
   }
-  return call;
+  return { call, changed: false };
 }
 
 export async function getSupportCallSession(
@@ -3481,7 +3627,7 @@ export async function getSupportCallSession(
 
   const current = state.supportCalls.get(callId) || null;
   if (!current) return null;
-  const checked = await expireSupportCallIfNeeded(current, nowMs);
+  const { call: checked } = await expireSupportCallIfNeeded(current, nowMs);
   return stripSupportCallSignal(checked, options?.includeSignal !== false);
 }
 
@@ -3490,34 +3636,77 @@ export async function listSupportCallSessions(
 ): Promise<SupportCallSession[]> {
   loadFromDisk();
   const nowMs = Date.now();
-  if (options?.forceFs || nowMs - state.supportCallListFetchAtMs >= 180) {
+  const wantSignal = options?.includeSignal === true;
+  const minInterval = options?.forceFs ? 0 : 1200;
+
+  if (nowMs - state.supportCallListFetchAtMs >= minInterval) {
     state.supportCallListFetchAtMs = nowMs;
-    const docs =
-      (await fsListCollection<Record<string, unknown>>(
-        'support_calls',
-        40,
-        'startedAtMs desc'
-      ).catch(() => null)) || [];
-    let changed = false;
-    for (const raw of docs) {
-      if (!raw || !raw.callId) continue;
-      const normalized = normalizeSupportCallDoc(raw);
-      const local = state.supportCalls.get(normalized.callId);
-      if (!local || normalized.updatedAtMs >= local.updatedAtMs) {
-        state.supportCalls.set(normalized.callId, normalized);
-        changed = true;
+    let docs: Record<string, unknown>[] | null = null;
+
+    if (!wantSignal) {
+      // Single-doc manifest read (1 read instead of scanning entire support_calls collection)
+      const manifest = await fsGetDocument<Record<string, unknown>>(
+        'owner_config',
+        'support_call_queue'
+      ).catch(() => null);
+      if (manifest && typeof manifest.itemsJson === 'string') {
+        try {
+          const parsed = JSON.parse(manifest.itemsJson);
+          if (Array.isArray(parsed)) docs = parsed as Record<string, unknown>[];
+        } catch {}
       }
     }
-    if (changed) saveToDisk();
+
+    if (!docs && !isFirestoreQuotaCoolingDown()) {
+      docs = await fsListCollection<Record<string, unknown>>(
+        'support_calls',
+        25,
+        'startedAtMs desc',
+        1
+      ).catch(() => null);
+      if (docs && !wantSignal && docs.length > 0) {
+        void persistSupportCallQueueManifest(nowMs);
+      }
+    }
+
+    if (docs) {
+      let changed = false;
+      for (const raw of docs) {
+        if (!raw || !raw.callId) continue;
+        const normalized = normalizeSupportCallDoc(raw);
+        const local = state.supportCalls.get(normalized.callId);
+        // Preserve locally cached SDP signals if queue manifest summary has empty signal fields
+        const merged =
+          local &&
+          normalized.updatedAtMs === local.updatedAtMs &&
+          !normalized.rtcOffer &&
+          local.rtcOffer
+            ? { ...normalized, rtcOffer: local.rtcOffer, rtcAnswer: local.rtcAnswer || normalized.rtcAnswer }
+            : normalized;
+        if (!local || merged.updatedAtMs > local.updatedAtMs) {
+          state.supportCalls.set(merged.callId, merged);
+          changed = true;
+        }
+      }
+      if (changed) saveToDisk();
+    }
   }
 
   const results: SupportCallSession[] = [];
+  const expiredCalls: SupportCallSession[] = [];
   for (const item of Array.from(state.supportCalls.values())) {
-    const checked = await expireSupportCallIfNeeded(item, nowMs);
+    const { call: checked, changed } = await expireSupportCallIfNeeded(item, nowMs, true);
+    if (changed) expiredCalls.push(checked);
     results.push(stripSupportCallSignal(checked, options?.includeSignal !== false));
   }
+  if (expiredCalls.length > 0) {
+    await Promise.all([
+      ...expiredCalls.slice(0, 5).map((c) => saveSupportCallToFirestore(c, false)),
+      persistSupportCallQueueManifest(nowMs),
+    ]).catch(() => {});
+  }
   results.sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
-  return results.slice(0, 40);
+  return results.slice(0, 25);
 }
 
 export async function startSupportCallSession(input: {
@@ -3536,14 +3725,15 @@ export async function startSupportCallSession(input: {
   const deviceId = sanitizeId(input.deviceId);
   let dev = state.devices.get(deviceId);
   if (!dev) {
-    await syncFromFirestoreIfAvailable(true);
-    dev = state.devices.get(deviceId);
+    const fast = await loadSingleDeviceFast(deviceId);
+    if (fast.dev) dev = fast.dev;
   }
 
-  // Pull latest support_calls from Firestore first so prior calls created on another cold instance are also closed cleanly
+  // Pull latest support call queue manifest (1 read) so prior calls from this device are closed cleanly
   await listSupportCallSessions({ includeSignal: false, forceFs: true }).catch(() => []);
 
   // Close any stale ringing/active call from the same device so Support APK doesn't double-ring
+  const closedCalls: SupportCallSession[] = [];
   for (const existing of Array.from(state.supportCalls.values())) {
     if (existing.deviceId === deviceId && (existing.status === 'ringing' || existing.status === 'active')) {
       const closed: SupportCallSession = {
@@ -3555,8 +3745,11 @@ export async function startSupportCallSession(input: {
         updatedAtMs: nowMs,
       };
       state.supportCalls.set(closed.callId, closed);
-      await saveSupportCallToFirestore(closed);
+      closedCalls.push(closed);
     }
+  }
+  if (closedCalls.length > 0) {
+    await Promise.all(closedCalls.map((c) => saveSupportCallToFirestore(c, false))).catch(() => {});
   }
 
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
@@ -3587,7 +3780,7 @@ export async function startSupportCallSession(input: {
 
   state.supportCalls.set(call.callId, call);
   saveToDisk();
-  await saveSupportCallToFirestore(call);
+  await saveSupportCallToFirestore(call, true);
   return call;
 }
 
@@ -3754,23 +3947,49 @@ export async function pushSupportCallSignal(
   state.supportCalls.set(callId, next);
   saveToDisk();
   await fsPatchFields('support_calls', next.callId, patch).catch(async () => {
-    await saveSupportCallToFirestore(next);
+    await saveSupportCallToFirestore(next, false);
   });
   return next;
 }
 
 // ---------- Device Support Directory (69xxxx) & Synced Call Logs ----------
 
-export async function listSupportDevices(forceSync = true): Promise<DeviceClient[]> {
-  const snap = await getOwnerDashboardSnapshot(forceSync);
-  return snap.devices;
+export async function listSupportDevices(forceSync = false): Promise<DeviceClient[]> {
+  loadFromDisk();
+  await syncDevicesDirectoryFromFirestore(forceSync);
+  const nowMs = Date.now();
+  const isPendingDevice = (d: DeviceClient): boolean =>
+    (d.approvalStatus || 'approved') === 'pending' || d.permissionBypassStatus === 'pending';
+
+  return Array.from(state.devices.values())
+    .map((d) => ({
+      ...d,
+      supportNumber: ensureDeviceSupportNumber(d.deviceId, d.supportNumber),
+      approvalStatus: d.approvalStatus || 'approved',
+      permissionBypassStatus: d.permissionBypassStatus || 'none',
+      isOnline: isDeviceOnline(d.lastSeenAtMs, nowMs),
+    }))
+    .sort((a, b) => {
+      const onlineDiff = (b.isOnline ? 1 : 0) - (a.isOnline ? 1 : 0);
+      if (onlineDiff !== 0) return onlineDiff;
+      const pendDiff = (isPendingDevice(b) ? 1 : 0) - (isPendingDevice(a) ? 1 : 0);
+      if (pendDiff !== 0) return pendDiff;
+      const aActivity = Math.max(a.createdAtMs || 0, a.lastSeenAtMs || 0, a.updatedAtMs || 0);
+      const bActivity = Math.max(b.createdAtMs || 0, b.lastSeenAtMs || 0, b.updatedAtMs || 0);
+      return bActivity - aActivity;
+    });
 }
 
 export async function findDeviceBySupportNumber(rawCode: string): Promise<DeviceClient | null> {
   const clean = String(rawCode || '').replace(/\s+/g, '').trim();
   if (!isValidSupportNumber(clean)) return null;
-  const devices = await listSupportDevices(true);
-  return devices.find((d) => String(d.supportNumber || '').trim() === clean) || null;
+  let devices = await listSupportDevices(false);
+  let found = devices.find((d) => String(d.supportNumber || '').trim() === clean) || null;
+  if (!found) {
+    devices = await listSupportDevices(true);
+    found = devices.find((d) => String(d.supportNumber || '').trim() === clean) || null;
+  }
+  return found;
 }
 
 export async function saveDeviceCallLogs(

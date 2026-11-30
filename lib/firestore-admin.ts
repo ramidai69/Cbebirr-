@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import firebaseConfig from '../firebase-applet-config.json';
 
 interface ServiceAccount {
@@ -13,6 +14,100 @@ interface CachedToken {
 }
 
 let cachedToken: CachedToken | null = null;
+let cachedNeonUrl = '';
+let cachedNeonSql: NeonQueryFunction<false, false> | null = null;
+let neonSchemaInitPromise: Promise<boolean> | null = null;
+
+function getNeonConnectionString(): string {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.NEON_DATABASE_URL,
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed && /^postgres(ql)?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return '';
+}
+
+function getNeonSql(): NeonQueryFunction<false, false> | null {
+  const url = getNeonConnectionString();
+  if (!url) return null;
+  if (cachedNeonSql && cachedNeonUrl === url) {
+    return cachedNeonSql;
+  }
+  cachedNeonUrl = url;
+  cachedNeonSql = neon(url);
+  neonSchemaInitPromise = null;
+  return cachedNeonSql;
+}
+
+async function ensureNeonSchema(sql: NeonQueryFunction<false, false>): Promise<boolean> {
+  if (neonSchemaInitPromise) {
+    return neonSchemaInitPromise;
+  }
+  neonSchemaInitPromise = (async () => {
+    try {
+      await sql.query(
+        `CREATE TABLE IF NOT EXISTS cbebirr_documents (
+          collection TEXT NOT NULL,
+          doc_id TEXT NOT NULL,
+          data JSONB NOT NULL,
+          sort_ms BIGINT NOT NULL DEFAULT 0,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (collection, doc_id)
+        )`,
+        [],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      await sql.query(
+        `CREATE INDEX IF NOT EXISTS idx_cbebirr_documents_col_sort
+         ON cbebirr_documents (collection, sort_ms DESC)`,
+        [],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      return true;
+    } catch (err) {
+      console.error('[neon-db] schema initialization failed:', err);
+      neonSchemaInitPromise = null;
+      return false;
+    }
+  })();
+  return neonSchemaInitPromise;
+}
+
+function normalizeJsonObject(data: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined) continue;
+    if (v instanceof Date) {
+      clean[k] = v.toISOString();
+    } else if (typeof v === 'number' && !Number.isFinite(v)) {
+      continue;
+    } else {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+function extractSortMs(data: Record<string, unknown>, defaultNow = true): number {
+  const candidates = [
+    data.lastSeenAtMs,
+    data.createdAtMs,
+    data.startedAtMs,
+    data.updatedAtMs,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      return Math.trunc(candidate);
+    }
+  }
+  return defaultNow ? Date.now() : 0;
+}
 
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input)
@@ -96,8 +191,14 @@ async function getAdminAccessToken(): Promise<string | null> {
   return null;
 }
 
+export function getStorageBackendName(): 'neon' | 'firestore' | 'local-cache' {
+  if (getNeonSql()) return 'neon';
+  if (parseServiceAccountFromEnv()) return 'firestore';
+  return 'local-cache';
+}
+
 export function isFirestoreServerConfigured(): boolean {
-  return Boolean(parseServiceAccountFromEnv());
+  return Boolean(getNeonSql() || parseServiceAccountFromEnv());
 }
 
 function getBaseDocumentsUrl(): string {
@@ -147,17 +248,75 @@ function fromFsDocument(doc: { name?: string; fields?: Record<string, Record<str
   return out;
 }
 
+let quotaBackoffUntilMs = 0;
+
+export function isFirestoreQuotaCoolingDown(): boolean {
+  if (getNeonSql()) return false;
+  return Date.now() < quotaBackoffUntilMs;
+}
+
+function recordQuotaResponse(status: number): void {
+  if (status === 429) {
+    quotaBackoffUntilMs = Date.now() + 15_000;
+  }
+}
+
 export async function fsListCollection<T extends Record<string, unknown>>(
   collectionName: string,
   pageSize = 200,
-  orderBy?: string
+  orderBy?: string,
+  maxPages = 5
 ): Promise<T[] | null> {
+  const neonSql = getNeonSql();
+  if (neonSql) {
+    try {
+      const ready = await ensureNeonSchema(neonSql);
+      if (!ready) return null;
+      const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
+      const limit = Math.min(2500, Math.max(1, Math.round(pageSize * cappedPages)));
+      const rows = await neonSql.query(
+        `SELECT data FROM cbebirr_documents
+         WHERE collection = $1
+         ORDER BY sort_ms DESC, updated_at DESC
+         LIMIT $2`,
+        [collectionName, limit],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      const docs = rows
+        .map((r) => (r && typeof r.data === 'object' ? (r.data as T) : null))
+        .filter((d): d is T => d !== null);
+
+      if (orderBy) {
+        const parts = orderBy.trim().split(/\s+/);
+        const field = parts[0];
+        const desc = (parts[1] || 'asc').toLowerCase() === 'desc';
+        if (field && /^[a-zA-Z0-9_]+$/.test(field)) {
+          docs.sort((a, b) => {
+            const av = Number((a as Record<string, unknown>)[field] ?? 0);
+            const bv = Number((b as Record<string, unknown>)[field] ?? 0);
+            if (!Number.isNaN(av) && !Number.isNaN(bv) && av !== bv) {
+              return desc ? bv - av : av - bv;
+            }
+            return 0;
+          });
+        }
+      }
+      return docs;
+    } catch (err) {
+      console.error(`[neon-db] fsListCollection ${collectionName} error:`, err);
+      return null;
+    }
+  }
+
+  if (isFirestoreQuotaCoolingDown()) return null;
   const token = await getAdminAccessToken();
   if (!token) return null;
-  const fetchList = async (orderParam?: string): Promise<T[] | null> => {
+  const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
+  const fetchList = async (orderParam?: string): Promise<{ docs: T[] | null; status: number }> => {
     const out: T[] = [];
     let pageToken = '';
-    for (let page = 0; page < 25; page++) {
+    let lastStatus = 200;
+    for (let page = 0; page < cappedPages; page++) {
       const qs = new URLSearchParams({ pageSize: String(pageSize) });
       if (orderParam) qs.set('orderBy', orderParam);
       if (pageToken) qs.set('pageToken', pageToken);
@@ -167,7 +326,11 @@ export async function fsListCollection<T extends Record<string, unknown>>(
         cache: 'no-store',
         signal: AbortSignal.timeout(6000),
       });
-      if (!res.ok) return page === 0 ? null : out;
+      lastStatus = res.status;
+      if (!res.ok) {
+        recordQuotaResponse(res.status);
+        return { docs: page === 0 ? null : out, status: res.status };
+      }
       const data = await res.json();
       const docs = Array.isArray(data.documents) ? data.documents : [];
       for (const d of docs) {
@@ -176,14 +339,19 @@ export async function fsListCollection<T extends Record<string, unknown>>(
       pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
       if (!pageToken || docs.length === 0) break;
     }
-    return out;
+    return { docs: out, status: lastStatus };
   };
   try {
     if (orderBy) {
       const ordered = await fetchList(orderBy);
-      if (ordered !== null) return ordered;
+      if (ordered.docs !== null) return ordered.docs;
+      // Only fall back to unordered scan if Firestore rejected orderBy with 400 (missing index)
+      if (ordered.status !== 400 || isFirestoreQuotaCoolingDown()) {
+        return null;
+      }
     }
-    return await fetchList();
+    const plain = await fetchList();
+    return plain.docs;
   } catch {
     return null;
   }
@@ -193,6 +361,30 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
   collectionName: string,
   docId: string
 ): Promise<T | null> {
+  const neonSql = getNeonSql();
+  if (neonSql) {
+    try {
+      const ready = await ensureNeonSchema(neonSql);
+      if (!ready) return null;
+      const rows = await neonSql.query(
+        `SELECT data FROM cbebirr_documents
+         WHERE collection = $1 AND doc_id = $2
+         LIMIT 1`,
+        [collectionName, docId],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      const first = rows[0];
+      if (!first || !first.data || typeof first.data !== 'object') {
+        return null;
+      }
+      return first.data as T;
+    } catch (err) {
+      console.error(`[neon-db] fsGetDocument ${collectionName}/${docId} error:`, err);
+      return null;
+    }
+  }
+
+  if (isFirestoreQuotaCoolingDown()) return null;
   const token = await getAdminAccessToken();
   if (!token) return null;
   try {
@@ -202,7 +394,10 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
       cache: 'no-store',
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      recordQuotaResponse(res.status);
+      return null;
+    }
     const doc = await res.json();
     return fromFsDocument(doc) as T;
   } catch {
@@ -215,6 +410,32 @@ export async function fsSetDocument(
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
+  const neonSql = getNeonSql();
+  if (neonSql) {
+    try {
+      const ready = await ensureNeonSchema(neonSql);
+      if (!ready) return false;
+      const clean = normalizeJsonObject(data);
+      const sortMs = extractSortMs(clean, true);
+      await neonSql.query(
+        `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
+         VALUES ($1, $2, $3::jsonb, $4, NOW())
+         ON CONFLICT (collection, doc_id)
+         DO UPDATE SET
+           data = EXCLUDED.data,
+           sort_ms = EXCLUDED.sort_ms,
+           updated_at = NOW()`,
+        [collectionName, docId, JSON.stringify(clean), sortMs],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      return true;
+    } catch (err) {
+      console.error(`[neon-db] fsSetDocument ${collectionName}/${docId} error:`, err);
+      return false;
+    }
+  }
+
+  if (isFirestoreQuotaCoolingDown()) return false;
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {
@@ -235,6 +456,7 @@ export async function fsSetDocument(
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
+      recordQuotaResponse(res.status);
       const errText = await res.text().catch(() => '');
       console.error(`[firestore-admin] fsSetDocument ${collectionName}/${docId} failed (${res.status}):`, errText.slice(0, 300));
     }
@@ -250,6 +472,32 @@ export async function fsPatchFields(
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
+  const neonSql = getNeonSql();
+  if (neonSql) {
+    try {
+      const ready = await ensureNeonSchema(neonSql);
+      if (!ready) return false;
+      const clean = normalizeJsonObject(data);
+      if (Object.keys(clean).length === 0) return true;
+      const patchSortMs = extractSortMs(clean, false);
+      const rows = await neonSql.query(
+        `UPDATE cbebirr_documents
+         SET data = data || $3::jsonb,
+             sort_ms = GREATEST(sort_ms, $4),
+             updated_at = NOW()
+         WHERE collection = $1 AND doc_id = $2
+         RETURNING doc_id`,
+        [collectionName, docId, JSON.stringify(clean), patchSortMs],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      return rows.length > 0;
+    } catch (err) {
+      console.error(`[neon-db] fsPatchFields ${collectionName}/${docId} error:`, err);
+      return false;
+    }
+  }
+
+  if (isFirestoreQuotaCoolingDown()) return false;
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {
@@ -276,6 +524,7 @@ export async function fsPatchFields(
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
+      recordQuotaResponse(res.status);
       const errText = await res.text().catch(() => '');
       console.error(`[firestore-admin] fsPatchFields ${collectionName}/${docId} failed (${res.status}):`, errText.slice(0, 300));
     }
@@ -290,6 +539,24 @@ export async function fsDeleteDocument(
   collectionName: string,
   docId: string
 ): Promise<boolean> {
+  const neonSql = getNeonSql();
+  if (neonSql) {
+    try {
+      const ready = await ensureNeonSchema(neonSql);
+      if (!ready) return false;
+      await neonSql.query(
+        `DELETE FROM cbebirr_documents
+         WHERE collection = $1 AND doc_id = $2`,
+        [collectionName, docId],
+        { fetchOptions: { cache: 'no-store' } }
+      );
+      return true;
+    } catch (err) {
+      console.error(`[neon-db] fsDeleteDocument ${collectionName}/${docId} error:`, err);
+      return false;
+    }
+  }
+
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {

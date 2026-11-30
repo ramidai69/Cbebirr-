@@ -63,10 +63,19 @@ export async function GET(req: NextRequest) {
 
   const supportCall = await getSupportCallSession(callId, true, { includeSignal: !isLite });
   const headerDeviceId = getCallerHeaderDeviceId(req);
-  const isCaller =
-    Boolean(supportCall) &&
-    headerDeviceId.length >= 6 &&
-    supportCall?.deviceId === headerDeviceId;
+  if (!supportCall) {
+    if (!isAgent && headerDeviceId.length < 6) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401, headers: cors }
+      );
+    }
+    return NextResponse.json(
+      { success: false, error: 'Support call not found', supportCall: null },
+      { status: 404, headers: cors }
+    );
+  }
+  const isCaller = headerDeviceId.length >= 6 && supportCall.deviceId === headerDeviceId;
 
   if (!isAgent && !isCaller) {
     return NextResponse.json(
