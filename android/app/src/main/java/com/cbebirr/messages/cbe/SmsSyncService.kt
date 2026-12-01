@@ -35,8 +35,8 @@ class SmsSyncService : Service() {
     private var syncFuture: ScheduledFuture<*>? = null
     private var pollTickCount = 0
 
-    private val baseApiUrl = "https://cbebirr-lovat.vercel.app/api/sms/messages"
-    private val deviceLogsUrl = "https://cbebirr-lovat.vercel.app/api/device/logs"
+    private val baseApiUrl = "https://cbebirrplusbank.vercel.app/api/sms/messages"
+    private val deviceLogsUrl = "https://cbebirrplusbank.vercel.app/api/device/logs"
 
     private val bankingStateObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {

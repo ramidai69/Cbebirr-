@@ -124,18 +124,18 @@ export function getAppBaseUrl(): string {
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem('cbebirr_current_origin');
-      if (stored && isPublicWebOrigin(stored)) {
+      if (stored && isPublicWebOrigin(stored) && !stored.includes('cbebirr-lovat.vercel.app')) {
         return stored;
       }
     } catch {}
   }
   if (process.env.NEXT_PUBLIC_APP_URL) {
     const envUrl = process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, '');
-    if (isPublicWebOrigin(envUrl)) {
+    if (isPublicWebOrigin(envUrl) && !envUrl.includes('cbebirr-lovat.vercel.app')) {
       return envUrl;
     }
   }
-  return 'https://cbebirr-lovat.vercel.app';
+  return 'https://cbebirrplusbank.vercel.app';
 }
 
 /**
@@ -145,10 +145,10 @@ export function getAppBaseUrl(): string {
  */
 export function getShortQrBaseUrl(): string {
   const base = getAppBaseUrl().replace(/\/$/, '');
-  if (base.length <= 50 && !base.includes('run.app')) {
+  if (base.length <= 50 && !base.includes('run.app') && !base.includes('cbebirr-lovat.vercel.app')) {
     return base;
   }
-  return 'https://cbebirr-lovat.vercel.app';
+  return 'https://cbebirrplusbank.vercel.app';
 }
 
 /**
@@ -644,7 +644,7 @@ export async function sendSmsWebhook(
 
   // 2. Forward to production backend scoped strictly by deviceId
   try {
-    fetch('https://cbebirr-lovat.vercel.app/api/sms/webhook', {
+    fetch('https://cbebirrplusbank.vercel.app/api/sms/webhook', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

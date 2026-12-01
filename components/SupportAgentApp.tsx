@@ -9,6 +9,7 @@ import {
   Check,
   Copy,
   Delete,
+  Download,
   Eye,
   EyeOff,
   Hash,
@@ -85,6 +86,7 @@ import {
   listSupportDevices,
   loginSupportAgent,
   markSupportNativeCallHandled,
+  openSupportApkDownloadPage,
   pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
   renameSupportDevice,
@@ -2322,7 +2324,7 @@ export default function SupportAgentApp() {
             <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
               <Headphones className="w-6 h-6 text-amber-300" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-[16px] font-bold tracking-tight text-white leading-tight">
                 CBE 951 Support APK
               </h1>
@@ -2330,6 +2332,15 @@ export default function SupportAgentApp() {
                 የደንበኞች አገልግሎት መቀበያ • Support Login
               </p>
             </div>
+            <button
+              type="button"
+              onClick={openSupportApkDownloadPage}
+              className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors"
+              title="ሁሉንም APK ማውረጃ (Download APKs)"
+              aria-label="Download APKs"
+            >
+              <Download className="w-4 h-4" />
+            </button>
           </div>
 
           <form
@@ -2474,7 +2485,16 @@ export default function SupportAgentApp() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={openSupportApkDownloadPage}
+            className="w-8 h-8 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 flex items-center justify-center cursor-pointer transition-colors"
+            title="ሁሉንም APK ማውረጃ (Download APKs)"
+            aria-label="Download APKs"
+          >
+            <Download className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={handleResetSupportSettings}

@@ -131,6 +131,7 @@ interface AndroidSupportBridge {
   setCallUiBusy?: (busy: boolean) => void;
   requestOverlayAndBattery?: () => void;
   showMissedCallNotification?: (title: string, body: string, callId: string) => void;
+  openExternalUrl?: (url: string) => boolean;
 }
 
 function getSupportNativeBridge(): AndroidSupportBridge | null {
@@ -224,6 +225,34 @@ export function showSupportNativeMissedCallNotification(
     }
   } catch {}
   return false;
+}
+
+export function openSupportApkDownloadPage(): void {
+  const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+  const downloadUrl = `${baseUrl}/download`;
+  try {
+    const bridge = getSupportNativeBridge();
+    if (bridge?.openExternalUrl && bridge.openExternalUrl(downloadUrl)) {
+      return;
+    }
+  } catch {}
+  if (typeof document !== 'undefined') {
+    try {
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    } catch {}
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.location.href = downloadUrl;
+    } catch {}
+  }
 }
 
 // -------- Agent Auth APIs --------

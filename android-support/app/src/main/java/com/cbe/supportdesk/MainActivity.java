@@ -388,5 +388,23 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String rawUrl) {
+            if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+            try {
+                Uri uri = Uri.parse(rawUrl.trim());
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                    return false;
+                }
+                Intent viewIntent = new Intent(Intent.ACTION_VIEW, uri);
+                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(viewIntent);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
     }
 }

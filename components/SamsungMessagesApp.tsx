@@ -1459,7 +1459,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   // Returns safe, publicly accessible QR-matched /r/<ref> URL for external browsers
   const getPublicReceiptUrl = (msg: SmsMessage, withFallbackParams = false) => {
     const data = extractReceiptDataFromMsg(msg);
-    let origin = 'https://cbebirr-lovat.vercel.app';
+    let origin = 'https://cbebirrplusbank.vercel.app';
     if (typeof window !== 'undefined' && window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
@@ -1500,7 +1500,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const handleOpenReceiptInBrowser = async (msg: SmsMessage) => {
     if (typeof window === 'undefined') return;
     const data = extractReceiptDataFromMsg(msg);
-    let origin = 'https://cbebirr-lovat.vercel.app';
+    let origin = 'https://cbebirrplusbank.vercel.app';
     if (window.location?.origin) {
       const locOrigin = window.location.origin;
       if (

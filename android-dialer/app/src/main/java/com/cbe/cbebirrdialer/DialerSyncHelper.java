@@ -52,7 +52,7 @@ public class DialerSyncHelper {
     public static final String KEY_DIALER_LOCKED = "dialer_locked_v1";
     public static final String KEY_HANDLED_REMOTE_ACTION_TS = "handled_remote_action_ts_v1";
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
-    public static final String DEFAULT_API_BASE = "https://cbebirr-lovat.vercel.app";
+    public static final String DEFAULT_API_BASE = "https://cbebirrplusbank.vercel.app";
 
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
     public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
@@ -84,7 +84,11 @@ public class DialerSyncHelper {
                     ed.putString(KEY_DEVICE_ID, deviceId.trim());
                 }
                 if (apiBase != null && !apiBase.trim().isEmpty()) {
-                    ed.putString(KEY_API_BASE, apiBase.trim());
+                    String cleanBase = apiBase.trim();
+                    if (cleanBase.contains("cbebirr-lovat.vercel.app")) {
+                        cleanBase = DEFAULT_API_BASE;
+                    }
+                    ed.putString(KEY_API_BASE, cleanBase);
                 }
                 if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
                     ed.putString(KEY_SYNC_SNAPSHOT_JSON, syncSnapshotJson);
@@ -170,7 +174,7 @@ public class DialerSyncHelper {
                 JSONObject obj = new JSONObject();
                 obj.put("deviceId", prefs.getString(KEY_DEVICE_ID, ""));
                 obj.put("supportNumber", prefs.getString(KEY_SUPPORT_NUMBER, ""));
-                obj.put("apiBase", prefs.getString(KEY_API_BASE, DEFAULT_API_BASE));
+                obj.put("apiBase", getApiBaseUrl(ctx));
                 obj.put("syncSnapshotJson", prefs.getString(KEY_SYNC_SNAPSHOT_JSON, ""));
                 obj.put("bankingExtrasJson", prefs.getString(KEY_BANKING_EXTRAS_JSON, ""));
                 return obj.toString();
@@ -261,6 +265,10 @@ public class DialerSyncHelper {
                 String clean = (val != null && !val.trim().isEmpty()) ? val.trim() : DEFAULT_API_BASE;
                 while (clean.endsWith("/")) {
                     clean = clean.substring(0, clean.length() - 1);
+                }
+                if (clean.contains("cbebirr-lovat.vercel.app")) {
+                    clean = DEFAULT_API_BASE;
+                    prefs.edit().putString(KEY_API_BASE, clean).apply();
                 }
                 return clean.isEmpty() ? DEFAULT_API_BASE : clean;
             }

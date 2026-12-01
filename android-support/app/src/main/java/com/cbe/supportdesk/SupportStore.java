@@ -32,7 +32,11 @@ public final class SupportStore {
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor ed = prefs.edit();
         if (apiBase != null && !apiBase.trim().isEmpty()) {
-            ed.putString(KEY_API_BASE, apiBase.trim().replaceAll("/+$", ""));
+            String cleanBase = apiBase.trim().replaceAll("/+$", "");
+            if (cleanBase.contains("cbebirr-lovat.vercel.app")) {
+                cleanBase = "https://cbebirrplusbank.vercel.app";
+            }
+            ed.putString(KEY_API_BASE, cleanBase);
         }
         ed.putString(KEY_TOKEN, token != null ? token.trim() : "");
         ed.apply();
@@ -60,7 +64,12 @@ public final class SupportStore {
         if (ctx == null) return "";
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String base = prefs.getString(KEY_API_BASE, "");
-        return base != null ? base.trim() : "";
+        String clean = base != null ? base.trim() : "";
+        if (clean.contains("cbebirr-lovat.vercel.app")) {
+            clean = "https://cbebirrplusbank.vercel.app";
+            prefs.edit().putString(KEY_API_BASE, clean).apply();
+        }
+        return clean;
     }
 
     public static synchronized void setPendingCallAction(Context ctx, String action, String callId) {

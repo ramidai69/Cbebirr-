@@ -341,13 +341,13 @@ export function getOwnerApiBaseUrl(): string {
       protocol === 'file:' ||
       hostname.endsWith('.run.app')
     ) {
-      return 'https://cbebirr-lovat.vercel.app';
+      return 'https://cbebirrplusbank.vercel.app';
     }
     if (origin.startsWith('http')) {
       return origin.replace(/\/$/, '');
     }
   }
-  return 'https://cbebirr-lovat.vercel.app';
+  return 'https://cbebirrplusbank.vercel.app';
 }
 
 export function isDeviceOnline(lastSeenAtMs: number, nowMs = Date.now()): boolean {

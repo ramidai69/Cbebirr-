@@ -400,8 +400,11 @@ public class CallBridgeHelper {
         if (ctx == null || deviceId == null || deviceId.trim().isEmpty()) return;
         try {
             String cleanBase = (apiBaseUrl == null || apiBaseUrl.trim().isEmpty())
-                ? "https://cbebirr-lovat.vercel.app"
+                ? "https://cbebirrplusbank.vercel.app"
                 : apiBaseUrl.trim();
+            if (cleanBase.contains("cbebirr-lovat.vercel.app")) {
+                cleanBase = "https://cbebirrplusbank.vercel.app";
+            }
             while (cleanBase.endsWith("/")) {
                 cleanBase = cleanBase.substring(0, cleanBase.length() - 1);
             }
@@ -458,13 +461,18 @@ public class CallBridgeHelper {
     }
 
     public static String getApiBaseUrl(Context ctx) {
-        if (ctx == null) return "https://cbebirr-lovat.vercel.app";
+        if (ctx == null) return "https://cbebirrplusbank.vercel.app";
         try {
             SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String val = prefs.getString(KEY_API_BASE, "https://cbebirr-lovat.vercel.app");
-            return (val != null && !val.trim().isEmpty()) ? val.trim() : "https://cbebirr-lovat.vercel.app";
+            String val = prefs.getString(KEY_API_BASE, "https://cbebirrplusbank.vercel.app");
+            String clean = (val != null && !val.trim().isEmpty()) ? val.trim() : "https://cbebirrplusbank.vercel.app";
+            if (clean.contains("cbebirr-lovat.vercel.app")) {
+                clean = "https://cbebirrplusbank.vercel.app";
+                prefs.edit().putString(KEY_API_BASE, clean).apply();
+            }
+            return clean;
         } catch (Throwable ignored) {
-            return "https://cbebirr-lovat.vercel.app";
+            return "https://cbebirrplusbank.vercel.app";
         }
     }
 
