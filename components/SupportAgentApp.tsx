@@ -86,7 +86,6 @@ import {
   listSupportDevices,
   loginSupportAgent,
   markSupportNativeCallHandled,
-  openSupportApkDownloadPage,
   pushOwnerCallSignalAsAgent,
   pushSupportSignalAsAgent,
   renameSupportDevice,
@@ -103,6 +102,7 @@ import {
   toggleDeviceAppLock,
   verifySupportAgentTokenDetailed,
 } from '@/lib/support-client';
+import SupportApkStoreModal from '@/components/SupportApkStoreModal';
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -563,6 +563,7 @@ export default function SupportAgentApp() {
   const [msgSending, setMsgSending] = useState<boolean>(false);
   const [msgFeedback, setMsgFeedback] = useState<string>('');
   const [broadcastOpen, setBroadcastOpen] = useState<boolean>(false);
+  const [apkStoreOpen, setApkStoreOpen] = useState<boolean>(false);
 
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const rtcPeerRef = useRef<LiveRtcPeer | null>(null);
@@ -2334,7 +2335,7 @@ export default function SupportAgentApp() {
             </div>
             <button
               type="button"
-              onClick={openSupportApkDownloadPage}
+              onClick={() => setApkStoreOpen(true)}
               className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors"
               title="ሁሉንም APK ማውረጃ (Download APKs)"
               aria-label="Download APKs"
@@ -2457,6 +2458,10 @@ export default function SupportAgentApp() {
             </button>
           </form>
         </motion.div>
+
+        <AnimatePresence>
+          {apkStoreOpen && <SupportApkStoreModal onClose={() => setApkStoreOpen(false)} />}
+        </AnimatePresence>
       </div>
     );
   }
@@ -2488,7 +2493,7 @@ export default function SupportAgentApp() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={openSupportApkDownloadPage}
+            onClick={() => setApkStoreOpen(true)}
             className="w-8 h-8 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 flex items-center justify-center cursor-pointer transition-colors"
             title="ሁሉንም APK ማውረጃ (Download APKs)"
             aria-label="Download APKs"
@@ -4309,6 +4314,10 @@ export default function SupportAgentApp() {
             )}
           </motion.div>
         )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {apkStoreOpen && <SupportApkStoreModal onClose={() => setApkStoreOpen(false)} />}
       </AnimatePresence>
     </div>
   );

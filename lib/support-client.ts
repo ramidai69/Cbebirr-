@@ -132,6 +132,11 @@ interface AndroidSupportBridge {
   requestOverlayAndBattery?: () => void;
   showMissedCallNotification?: (title: string, body: string, callId: string) => void;
   openExternalUrl?: (url: string) => boolean;
+  canInstallUnknownApps?: () => boolean;
+  openInstallUnknownAppsSettings?: () => void;
+  getInstalledAppsJson?: () => string;
+  getApkInstallStateJson?: () => string;
+  installApkFromUrl?: (appKey: string, apkUrl: string) => boolean;
 }
 
 function getSupportNativeBridge(): AndroidSupportBridge | null {
@@ -253,6 +258,116 @@ export function openSupportApkDownloadPage(): void {
       window.location.href = downloadUrl;
     } catch {}
   }
+}
+
+export interface NativeInstalledAppInfo {
+  packageName: string;
+  installed: boolean;
+  versionName: string;
+  versionCode: number;
+}
+
+export interface NativeApkInstallEvent {
+  appKey: string;
+  status: 'idle' | 'needs_permission' | 'downloading' | 'installing' | 'awaiting_confirm' | 'installed' | 'error';
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  message: string;
+  updatedAtMs?: number;
+}
+
+export interface SupportApkStatusData {
+  meta?: {
+    cbeVersionCode?: number;
+    cbeVersionName?: string;
+    cbeApkSize?: number;
+    msgApkSize?: number;
+    ramControlVersionName?: string;
+    ramControlApkSize?: number;
+    dialerVersionName?: string;
+    dialerApkSize?: number;
+    supportVersionName?: string;
+    supportApkSize?: number;
+    previousRunNumber?: number | null;
+    runNumber?: number | null;
+    updatedAt?: string;
+  };
+  currentRunNumber?: number | null;
+  previousRunNumber?: number | null;
+  updatedAt?: string | null;
+  source?: 'github' | 'local';
+  activeWorkflowRun?: {
+    runNumber: number;
+    status: string;
+  } | null;
+}
+
+export function hasSupportNativeApkInstaller(): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    return Boolean(bridge && typeof bridge.installApkFromUrl === 'function');
+  } catch {
+    return false;
+  }
+}
+
+export function canSupportNativeInstallUnknownApps(): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (!bridge?.canInstallUnknownApps) return true;
+    return Boolean(bridge.canInstallUnknownApps());
+  } catch {
+    return true;
+  }
+}
+
+export function openSupportNativeInstallUnknownSettings(): void {
+  try {
+    getSupportNativeBridge()?.openInstallUnknownAppsSettings?.();
+  } catch {}
+}
+
+export function getSupportNativeInstalledApps(): Record<string, NativeInstalledAppInfo> {
+  try {
+    const raw = getSupportNativeBridge()?.getInstalledAppsJson?.();
+    if (!raw || !raw.trim()) return {};
+    return JSON.parse(raw) as Record<string, NativeInstalledAppInfo>;
+  } catch {
+    return {};
+  }
+}
+
+export function getSupportNativeApkInstallStates(): Record<string, NativeApkInstallEvent> {
+  try {
+    const raw = getSupportNativeBridge()?.getApkInstallStateJson?.();
+    if (!raw || !raw.trim()) return {};
+    return JSON.parse(raw) as Record<string, NativeApkInstallEvent>;
+  } catch {
+    return {};
+  }
+}
+
+export function startSupportNativeApkInstall(appKey: string, downloadPath: string): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (!bridge?.installApkFromUrl) return false;
+    const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+    const cleanPath = downloadPath.startsWith('/') ? downloadPath : `/${downloadPath}`;
+    const sep = cleanPath.includes('?') ? '&' : '?';
+    const fullUrl = `${baseUrl}${cleanPath}${sep}t=${Date.now()}`;
+    return Boolean(bridge.installApkFromUrl(appKey, fullUrl));
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSupportApkStatus(): Promise<SupportApkStatusData | null> {
+  const res = await fetchSupportApi(`/api/apk-status?t=${Date.now()}`, { method: 'GET' }, 6000);
+  if (res.ok && res.data) {
+    return res.data as unknown as SupportApkStatusData;
+  }
+  return null;
 }
 
 // -------- Agent Auth APIs --------

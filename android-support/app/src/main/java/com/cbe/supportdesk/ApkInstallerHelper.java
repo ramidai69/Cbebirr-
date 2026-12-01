@@ -1,0 +1,287 @@
+package com.cbe.supportdesk;
+
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class ApkInstallerHelper {
+    public static final String EXTRA_APP_KEY = "cbe_app_key";
+    private static final String ACTION_INSTALL_PREFIX = "com.cbe.supportdesk.INSTALL_RESULT.";
+
+    private static final String[][] TRACKED_APPS = new String[][] {
+        { "cbebirr", "com.cbe.cbebirrtransfer" },
+        { "messages", "com.cbebirr.messages.cbe" },
+        { "dialer", "com.cbe.cbebirrdialer" },
+        { "support", "com.cbe.supportdesk" },
+        { "ram-control", "com.ramcontrol.owner" }
+    };
+
+    private static final ConcurrentHashMap<String, JSONObject> STATE_MAP = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> ACTIVE_DOWNLOADS = new ConcurrentHashMap<>();
+    private static final ExecutorService DOWNLOAD_POOL = Executors.newCachedThreadPool();
+
+    private ApkInstallerHelper() {}
+
+    public static boolean canRequestPackageInstalls(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT < 26) return true;
+        try {
+            return ctx.getPackageManager().canRequestPackageInstalls();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void openInstallUnknownAppsSettings(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < 26) return;
+        try {
+            Intent i = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + ctx.getPackageName())
+            );
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Throwable ignored) {}
+    }
+
+    public static String getInstalledAppsJson(Context ctx) {
+        JSONObject root = new JSONObject();
+        if (ctx == null) return root.toString();
+        PackageManager pm = ctx.getPackageManager();
+        for (String[] pair : TRACKED_APPS) {
+            String key = pair[0];
+            String pkg = pair[1];
+            JSONObject item = new JSONObject();
+            try {
+                item.put("packageName", pkg);
+                try {
+                    PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                    long vCode = Build.VERSION.SDK_INT >= 28
+                        ? pi.getLongVersionCode()
+                        : (long) pi.versionCode;
+                    item.put("installed", true);
+                    item.put("versionName", pi.versionName != null ? pi.versionName : "");
+                    item.put("versionCode", vCode);
+                } catch (PackageManager.NameNotFoundException notFound) {
+                    item.put("installed", false);
+                    item.put("versionName", "");
+                    item.put("versionCode", 0);
+                }
+                root.put(key, item);
+            } catch (Throwable ignored) {}
+        }
+        return root.toString();
+    }
+
+    public static String getAllInstallStatesJson() {
+        JSONObject root = new JSONObject();
+        for (Map.Entry<String, JSONObject> entry : STATE_MAP.entrySet()) {
+            try {
+                root.put(entry.getKey(), entry.getValue());
+            } catch (Throwable ignored) {}
+        }
+        return root.toString();
+    }
+
+    public static void updateState(
+        String appKey,
+        String status,
+        int progress,
+        long downloadedBytes,
+        long totalBytes,
+        String message
+    ) {
+        if (appKey == null || appKey.isEmpty()) return;
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("appKey", appKey);
+            obj.put("status", status != null ? status : "idle");
+            obj.put("progress", Math.max(0, Math.min(100, progress)));
+            obj.put("downloadedBytes", Math.max(0L, downloadedBytes));
+            obj.put("totalBytes", Math.max(0L, totalBytes));
+            obj.put("message", message != null ? message : "");
+            obj.put("updatedAtMs", System.currentTimeMillis());
+        } catch (Throwable ignored) {}
+        STATE_MAP.put(appKey, obj);
+        MainActivity.dispatchApkInstallEvent(obj);
+    }
+
+    public static boolean startDownloadAndInstall(final Context ctx, final String appKey, final String apkUrl) {
+        if (ctx == null || appKey == null || appKey.trim().isEmpty() || apkUrl == null || apkUrl.trim().isEmpty()) {
+            return false;
+        }
+        final String cleanKey = appKey.trim();
+        final String cleanUrl = apkUrl.trim();
+
+        if (!canRequestPackageInstalls(ctx)) {
+            updateState(
+                cleanKey,
+                "needs_permission",
+                0,
+                0L,
+                0L,
+                "Allow 'Install unknown apps' for CBE Support, then tap Install again"
+            );
+            openInstallUnknownAppsSettings(ctx);
+            return false;
+        }
+
+        if (Boolean.TRUE.equals(ACTIVE_DOWNLOADS.putIfAbsent(cleanKey, Boolean.TRUE))) {
+            return true;
+        }
+
+        final Context appCtx = ctx.getApplicationContext();
+        updateState(cleanKey, "downloading", 0, 0L, 0L, "Connecting...");
+
+        DOWNLOAD_POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                PackageInstaller.Session session = null;
+                boolean committed = false;
+                HttpURLConnection conn = null;
+                try {
+                    conn = openConnectionFollowingRedirects(cleanUrl, 5);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new IllegalStateException("Server returned HTTP " + code);
+                    }
+                    String ctype = conn.getContentType();
+                    if (ctype != null) {
+                        String lower = ctype.toLowerCase();
+                        if (lower.startsWith("text/") || lower.contains("application/json")) {
+                            throw new IllegalStateException("APK not ready on server yet");
+                        }
+                    }
+
+                    long totalBytes = conn.getContentLengthLong();
+                    PackageInstaller installer = appCtx.getPackageManager().getPackageInstaller();
+                    PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                    );
+                    if (totalBytes > 0L) {
+                        params.setSize(totalBytes);
+                    }
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                    }
+
+                    int sessionId = installer.createSession(params);
+                    session = installer.openSession(sessionId);
+
+                    long downloaded = 0L;
+                    int lastPct = -1;
+                    long lastEmitMs = 0L;
+
+                    try (
+                        InputStream in = conn.getInputStream();
+                        OutputStream out = session.openWrite("package.apk", 0L, totalBytes > 0L ? totalBytes : -1L)
+                    ) {
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            downloaded += n;
+                            int pct = totalBytes > 0L
+                                ? (int) Math.min(99L, (downloaded * 100L) / totalBytes)
+                                : 0;
+                            long now = System.currentTimeMillis();
+                            if (pct != lastPct || (now - lastEmitMs) >= 220L) {
+                                lastPct = pct;
+                                lastEmitMs = now;
+                                updateState(cleanKey, "downloading", pct, downloaded, totalBytes, "Downloading APK...");
+                            }
+                        }
+                        session.fsync(out);
+                    }
+
+                    updateState(cleanKey, "installing", 100, downloaded, totalBytes, "Preparing installer...");
+
+                    Intent callbackIntent = new Intent(appCtx, ApkInstallReceiver.class);
+                    callbackIntent.setAction(ACTION_INSTALL_PREFIX + cleanKey);
+                    callbackIntent.putExtra(EXTRA_APP_KEY, cleanKey);
+
+                    int piFlags = Build.VERSION.SDK_INT >= 31
+                        ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE)
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                    PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                        appCtx,
+                        Math.abs(cleanKey.hashCode()) + 4000,
+                        callbackIntent,
+                        piFlags
+                    );
+
+                    session.commit(pendingIntent.getIntentSender());
+                    committed = true;
+                } catch (Throwable err) {
+                    if (session != null && !committed) {
+                        try {
+                            session.abandon();
+                        } catch (Throwable ignored) {}
+                    }
+                    String errMsg = err.getMessage();
+                    updateState(
+                        cleanKey,
+                        "error",
+                        0,
+                        0L,
+                        0L,
+                        (errMsg != null && !errMsg.trim().isEmpty()) ? errMsg.trim() : "Download failed"
+                    );
+                } finally {
+                    if (conn != null) {
+                        try {
+                            conn.disconnect();
+                        } catch (Throwable ignored) {}
+                    }
+                    ACTIVE_DOWNLOADS.remove(cleanKey);
+                }
+            }
+        });
+
+        return true;
+    }
+
+    private static HttpURLConnection openConnectionFollowingRedirects(String rawUrl, int maxRedirects) throws Exception {
+        String current = rawUrl;
+        for (int i = 0; i <= maxRedirects; i++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Cache-Control", "no-store, no-cache");
+            conn.setRequestProperty("User-Agent", "CBESupportInstaller/1.0");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 ||
+                code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.trim().isEmpty()) {
+                    throw new IllegalStateException("Empty redirect location");
+                }
+                current = new URL(new URL(current), loc.trim()).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IllegalStateException("Too many redirects");
+    }
+}

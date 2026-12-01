@@ -9,6 +9,19 @@ import {
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
+const APK_STATUS_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: APK_STATUS_CORS_HEADERS });
+}
+
 interface GithubWorkflowRunRaw {
   id: number;
   run_number?: number;
@@ -176,11 +189,7 @@ export async function GET() {
     },
     {
       status: 200,
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-        Pragma: 'no-cache',
-        Expires: '0',
-      },
+      headers: APK_STATUS_CORS_HEADERS,
     }
   );
 }

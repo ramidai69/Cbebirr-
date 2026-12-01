@@ -198,8 +198,17 @@ async function fetchApkStatusPayload(): Promise<ApkStatusResponse | null> {
   return null;
 }
 
+interface CardDownloadProgress {
+  status: 'downloading' | 'saved' | 'error';
+  pct: number;
+  receivedBytes: number;
+  totalBytes: number;
+  message: string;
+}
+
 export default function DownloadPage() {
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
+  const [progressByKey, setProgressByKey] = useState<Record<string, CardDownloadProgress>>({});
   const [apkMeta, setApkMeta] = useState<ApkVersionMeta | null>(null);
   const [apkStatus, setApkStatus] = useState<ApkStatusResponse | null>(null);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
@@ -266,21 +275,79 @@ export default function DownloadPage() {
   const triggerBlobDownload = async (endpoint: string, key: string, outputName: string) => {
     try {
       setDownloadingFile(key);
+      setProgressByKey((prev) => ({
+        ...prev,
+        [key]: {
+          status: 'downloading',
+          pct: 0,
+          receivedBytes: 0,
+          totalBytes: 0,
+          message: 'Connecting...',
+        },
+      }));
+
       const res = await fetch(`${endpoint}?t=${Date.now()}`, { cache: 'no-store' });
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       if (!res.ok || contentType.includes('application/json') || contentType.startsWith('text/')) {
         throw new Error('Fetch status ' + res.status);
       }
-      const arrayBuffer = await res.arrayBuffer();
 
-      const apkBlob = new Blob([arrayBuffer], { type: 'application/vnd.android.package-archive' });
+      const headerLen = Number(res.headers.get('content-length') || '0');
+      const totalBytes = Number.isFinite(headerLen) && headerLen > 0 ? headerLen : 0;
+
+      let apkBlob: Blob;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks: BlobPart[] = [];
+        let receivedBytes = 0;
+        let lastUiMs = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            receivedBytes += value.byteLength;
+            const now = Date.now();
+            if (now - lastUiMs >= 100) {
+              lastUiMs = now;
+              const pct = totalBytes > 0 ? Math.min(99, Math.round((receivedBytes * 100) / totalBytes)) : 0;
+              setProgressByKey((prev) => ({
+                ...prev,
+                [key]: {
+                  status: 'downloading',
+                  pct,
+                  receivedBytes,
+                  totalBytes,
+                  message: 'በመውረድ ላይ...',
+                },
+              }));
+            }
+          }
+        }
+        apkBlob = new Blob(chunks, { type: 'application/vnd.android.package-archive' });
+      } else {
+        const arrayBuffer = await res.arrayBuffer();
+        apkBlob = new Blob([arrayBuffer], { type: 'application/vnd.android.package-archive' });
+      }
+
       const objectUrl = window.URL.createObjectURL(apkBlob);
-
       const link = document.createElement('a');
       link.href = objectUrl;
       link.download = outputName;
       document.body.appendChild(link);
       link.click();
+
+      setProgressByKey((prev) => ({
+        ...prev,
+        [key]: {
+          status: 'saved',
+          pct: 100,
+          receivedBytes: apkBlob.size,
+          totalBytes: apkBlob.size,
+          message: 'ወርዷል! ከላይ Notification / Open ተጭነው Install ያድርጉ',
+        },
+      }));
 
       setTimeout(() => {
         if (document.body.contains(link)) document.body.removeChild(link);
@@ -289,9 +356,70 @@ export default function DownloadPage() {
       }, 1500);
     } catch (err) {
       console.error('Blob download failed, using fallback:', err);
+      setProgressByKey((prev) => ({
+        ...prev,
+        [key]: {
+          status: 'error',
+          pct: 0,
+          receivedBytes: 0,
+          totalBytes: 0,
+          message: 'Direct download started...',
+        },
+      }));
       window.location.href = endpoint;
       setDownloadingFile(null);
     }
+  };
+
+  const renderCardProgress = (key: string, dark = false) => {
+    const p = progressByKey[key];
+    if (!p) return null;
+    const isDownloading = p.status === 'downloading';
+    const isSaved = p.status === 'saved';
+    const receivedMb = p.receivedBytes > 0 ? `${(p.receivedBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+    const totalMb = p.totalBytes > 0 ? `${(p.totalBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+    return (
+      <div
+        className={`rounded-xl p-2.5 space-y-1.5 text-[11px] ${
+          dark ? 'bg-white/10 border border-white/15 text-slate-100' : 'bg-white border border-slate-200 text-slate-700'
+        }`}
+      >
+        {isDownloading && (
+          <div className={`w-full h-2 rounded-full overflow-hidden ${dark ? 'bg-white/15' : 'bg-slate-200'}`}>
+            <div
+              className="h-full bg-gradient-to-r from-emerald-500 to-sky-500 transition-all duration-150"
+              style={{ width: `${Math.max(6, p.pct)}%` }}
+            />
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`font-semibold truncate ${
+              isSaved
+                ? dark
+                  ? 'text-emerald-300'
+                  : 'text-emerald-700'
+                : isDownloading
+                  ? dark
+                    ? 'text-sky-200'
+                    : 'text-sky-700'
+                  : dark
+                    ? 'text-amber-300'
+                    : 'text-amber-700'
+            }`}
+          >
+            {p.message}
+          </span>
+          {(receivedMb || p.pct > 0) && (
+            <span className="font-mono text-[10.5px] shrink-0 tabular-nums opacity-85">
+              {isDownloading && p.pct > 0 ? `${p.pct}% • ` : ''}
+              {receivedMb}
+              {totalMb && isDownloading ? ` / ${totalMb}` : ''}
+            </span>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -486,14 +614,6 @@ export default function DownloadPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <a
-                href="/download/cbebirr"
-                download={`CBEBirrPlus-Android-${selectedTier}.apk`}
-                className="flex-1 py-3 px-4 bg-[#7a1c7d] hover:bg-[#68146a] active:scale-[0.98] text-white font-bold rounded-xl shadow-md shadow-purple-900/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download CBEBirr ({activeTierInfo.label})</span>
-              </a>
               <button
                 type="button"
                 onClick={() =>
@@ -504,16 +624,35 @@ export default function DownloadPage() {
                   )
                 }
                 disabled={downloadingFile !== null}
-                className="py-3 px-3 bg-purple-100 hover:bg-purple-200 text-purple-900 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                title="Direct in-browser save"
+                className="flex-1 py-3 px-4 bg-[#7a1c7d] hover:bg-[#68146a] active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md shadow-purple-900/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
               >
                 {downloadingFile === 'cbebirr-plus.apk' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['cbebirr-plus.apk']?.pct
+                        ? `${progressByKey['cbebirr-plus.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
                 ) : (
-                  'Direct Save'
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download CBEBirr ({activeTierInfo.label})</span>
+                  </>
                 )}
               </button>
+              <a
+                href="/download/cbebirr"
+                download={`CBEBirrPlus-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-purple-100 hover:bg-purple-200 text-purple-900 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
             </div>
+            {renderCardProgress('cbebirr-plus.apk')}
           </div>
 
           {/* Messages APK Card */}
@@ -562,14 +701,6 @@ export default function DownloadPage() {
             </ul>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <a
-                href="/download/messages"
-                download={`CBEMessages-Android-${selectedTier}.apk`}
-                className="flex-1 py-3 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold rounded-xl shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Messages ({activeTierInfo.label})</span>
-              </a>
               <button
                 type="button"
                 onClick={() =>
@@ -580,16 +711,35 @@ export default function DownloadPage() {
                   )
                 }
                 disabled={downloadingFile !== null}
-                className="py-3 px-3 bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                title="Direct in-browser save"
+                className="flex-1 py-3 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
               >
                 {downloadingFile === 'CBEMessages.apk' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['CBEMessages.apk']?.pct
+                        ? `${progressByKey['CBEMessages.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
                 ) : (
-                  'Direct Save'
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Messages ({activeTierInfo.label})</span>
+                  </>
                 )}
               </button>
+              <a
+                href="/download/messages"
+                download={`CBEMessages-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
             </div>
+            {renderCardProgress('CBEMessages.apk')}
           </div>
 
           {/* Samsung Phone Dialer (*847#) APK Card */}
@@ -643,14 +793,6 @@ export default function DownloadPage() {
             </ul>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <a
-                href="/download/dialer"
-                download={`SamsungDialer-Android-${selectedTier}.apk`}
-                className="flex-1 py-3 px-4 bg-[#19b264] hover:bg-[#159b57] active:scale-[0.98] text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Phone Dialer ({activeTierInfo.label})</span>
-              </a>
               <button
                 type="button"
                 onClick={() =>
@@ -661,16 +803,35 @@ export default function DownloadPage() {
                   )
                 }
                 disabled={downloadingFile !== null}
-                className="py-3 px-3 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                title="Direct in-browser save"
+                className="flex-1 py-3 px-4 bg-[#19b264] hover:bg-[#159b57] active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
               >
                 {downloadingFile === 'SamsungDialer.apk' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['SamsungDialer.apk']?.pct
+                        ? `${progressByKey['SamsungDialer.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
                 ) : (
-                  'Direct Save'
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Phone Dialer ({activeTierInfo.label})</span>
+                  </>
                 )}
               </button>
+              <a
+                href="/download/dialer"
+                download={`SamsungDialer-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
             </div>
+            {renderCardProgress('SamsungDialer.apk')}
           </div>
 
           {/* Standalone CBE Support Desk (951 Agent) APK Card */}
@@ -719,14 +880,6 @@ export default function DownloadPage() {
             </ul>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <a
-                href="/download/support"
-                download={`CBESupport-Android-${selectedTier}.apk`}
-                className="flex-1 py-3 px-4 bg-[#19b264] hover:bg-[#159b57] active:scale-[0.98] text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Support APK ({activeTierInfo.label})</span>
-              </a>
               <button
                 type="button"
                 onClick={() =>
@@ -737,16 +890,35 @@ export default function DownloadPage() {
                   )
                 }
                 disabled={downloadingFile !== null}
-                className="py-3 px-3 bg-white/10 hover:bg-white/20 border border-white/15 text-emerald-200 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                title="Direct in-browser save"
+                className="flex-1 py-3 px-4 bg-[#19b264] hover:bg-[#159b57] active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
               >
                 {downloadingFile === 'CBESupport.apk' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['CBESupport.apk']?.pct
+                        ? `${progressByKey['CBESupport.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
                 ) : (
-                  'Direct Save'
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Support APK ({activeTierInfo.label})</span>
+                  </>
                 )}
               </button>
+              <a
+                href="/download/support"
+                download={`CBESupport-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-white/10 hover:bg-white/20 border border-white/15 text-emerald-200 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
             </div>
+            {renderCardProgress('CBESupport.apk', true)}
           </div>
 
           {/* Ram control Owner Control APK Card */}
@@ -789,14 +961,6 @@ export default function DownloadPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <a
-                href="/download/ram-control"
-                download={`RamControl-Android-${selectedTier}.apk`}
-                className="flex-1 py-3 px-4 bg-[#2b5278] hover:bg-[#356696] active:scale-[0.98] text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Ram control ({activeTierInfo.label})</span>
-              </a>
               <button
                 type="button"
                 onClick={() =>
@@ -807,16 +971,35 @@ export default function DownloadPage() {
                   )
                 }
                 disabled={downloadingFile !== null}
-                className="py-3 px-3 bg-[#17212b] hover:bg-[#202d3b] border border-white/15 text-sky-200 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                title="Direct in-browser save"
+                className="flex-1 py-3 px-4 bg-[#2b5278] hover:bg-[#356696] active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
               >
                 {downloadingFile === 'RamControl.apk' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['RamControl.apk']?.pct
+                        ? `${progressByKey['RamControl.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
                 ) : (
-                  'Direct Save'
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Ram control ({activeTierInfo.label})</span>
+                  </>
                 )}
               </button>
+              <a
+                href="/download/ram-control"
+                download={`RamControl-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-[#17212b] hover:bg-[#202d3b] border border-white/15 text-sky-200 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
             </div>
+            {renderCardProgress('RamControl.apk', true)}
           </div>
 
           {/* Installation & Permission Setup Guide */}

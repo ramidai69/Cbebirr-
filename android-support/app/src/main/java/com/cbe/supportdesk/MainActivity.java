@@ -21,6 +21,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URLDecoder;
@@ -33,6 +34,7 @@ public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 5101;
     private static final int REQ_WEB_MIC_PERM = 5102;
     public static volatile boolean isActivityForeground = false;
+    private static volatile MainActivity activeInstance = null;
 
     private WebView webView;
     private PermissionRequest pendingWebPermissionRequest;
@@ -41,6 +43,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
 
         int bgColor = Color.parseColor("#0B1420");
         if (Build.VERSION.SDK_INT >= 21) {
@@ -199,9 +202,20 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activeInstance = this;
         isActivityForeground = true;
         handleLaunchIntent(getIntent());
         dispatchPendingCallActionIfPresent();
+        if (webView != null) {
+            webView.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        webView.evaluateJavascript("window.dispatchEvent(new Event('cbe-apk-install-refresh'))", null);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
     }
 
     @Override
@@ -221,10 +235,28 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         isActivityForeground = false;
         SupportForegroundService.setCallUiBusy(false);
         SupportStore.setAudioCallMode(this, false, false);
         super.onDestroy();
+    }
+
+    public static void dispatchApkInstallEvent(final JSONObject payload) {
+        final MainActivity act = activeInstance;
+        if (act == null || act.webView == null || payload == null) return;
+        final String jsonStr = payload.toString();
+        act.webView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String js = "window.dispatchEvent(new CustomEvent('cbe-apk-install-event', { detail: " + jsonStr + " }))";
+                    act.webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     @Override
@@ -405,6 +437,31 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public boolean canInstallUnknownApps() {
+            return ApkInstallerHelper.canRequestPackageInstalls(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void openInstallUnknownAppsSettings() {
+            ApkInstallerHelper.openInstallUnknownAppsSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getInstalledAppsJson() {
+            return ApkInstallerHelper.getInstalledAppsJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getApkInstallStateJson() {
+            return ApkInstallerHelper.getAllInstallStatesJson();
+        }
+
+        @JavascriptInterface
+        public boolean installApkFromUrl(String appKey, String apkUrl) {
+            return ApkInstallerHelper.startDownloadAndInstall(MainActivity.this, appKey, apkUrl);
         }
     }
 }

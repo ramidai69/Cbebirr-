@@ -17,6 +17,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <package android:name="com.cbe.cbebirrtransfer" />
+        <package android:name="com.cbebirr.messages.cbe" />
+        <package android:name="com.cbe.cbebirrdialer" />
+        <package android:name="com.cbe.supportdesk" />
+        <package android:name="com.ramcontrol.owner" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -66,6 +75,10 @@
 
         <receiver
             android:name=".SupportNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ApkInstallReceiver"
             android:exported="false" />
 
     </application>
