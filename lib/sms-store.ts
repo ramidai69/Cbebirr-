@@ -4,6 +4,7 @@ import { getReceipt, saveReceipt, StoredReceipt } from './receipt-store';
 import { formatCbeDateTime, repairTransferLabelInSmsText, resolveDestBankName } from './sms-webhook';
 import {
   fsDeleteDocument,
+  fsGetDocument,
   fsListCollection,
   fsSetDocument,
   isFirestoreServerConfigured,
@@ -21,6 +22,7 @@ export { MASTER_API_KEY, BANK_API_KEYS };
 
 const SMS_STORE_FILE = path.join(process.cwd(), '.sms_store.json');
 const TMP_SMS_STORE_FILE = '/tmp/.sms_store.json';
+const TMP_SMS_TOMBSTONES_FILE = '/tmp/.sms_deleted_tombstones.json';
 const SMS_COLLECTION = 'sms_messages';
 const SYSTEM_OWNER_ID = 'system_owner';
 const FIRESTORE_SYNC_TTL_MS = 25_000;
@@ -80,6 +82,9 @@ const INITIAL_SMS_SEEDS: SmsMessage[] = [];
 
 class SmsStore {
   private messages: SmsMessage[] = [];
+  private agentDeletedByDevice: Map<string, string[]> = new Map();
+  private tombstonesLoaded = false;
+  private lastTombstonesSyncMs = 0;
   private initialized = false;
   private lastFirestoreSyncMs = 0;
 
@@ -278,7 +283,7 @@ class SmsStore {
 
     const docs = await fsListCollection<Record<string, unknown>>(
       SMS_COLLECTION,
-      200,
+      2000,
       'createdAtMs desc',
       1
     );
@@ -756,6 +761,95 @@ class SmsStore {
     this.persist();
   }
 
+  private loadTombstonesFromDisk(): void {
+    if (this.tombstonesLoaded) return;
+    this.tombstonesLoaded = true;
+    try {
+      if (fs.existsSync(TMP_SMS_TOMBSTONES_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(TMP_SMS_TOMBSTONES_FILE, 'utf-8'));
+        if (parsed && typeof parsed === 'object') {
+          for (const [devId, arr] of Object.entries(parsed as Record<string, unknown>)) {
+            if (isValidServerDeviceId(devId) && Array.isArray(arr)) {
+              const cleanArr = arr.map((x) => sanitizeSmsDocId(String(x || ''))).filter(Boolean).slice(-300);
+              if (cleanArr.length > 0) this.agentDeletedByDevice.set(devId, cleanArr);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  private persistTombstonesToDisk(): void {
+    try {
+      const obj: Record<string, string[]> = {};
+      for (const [devId, arr] of this.agentDeletedByDevice.entries()) {
+        if (arr.length > 0) obj[devId] = arr.slice(-300);
+      }
+      fs.writeFileSync(TMP_SMS_TOMBSTONES_FILE, JSON.stringify(obj), 'utf-8');
+    } catch {}
+  }
+
+  private getTombstoneDocId(deviceId: string): string {
+    return `agent_deleted_sms_${sanitizeSmsDocId(deviceId).slice(0, 64)}`;
+  }
+
+  public async getAgentDeletedSmsIdSetAsync(deviceId: string): Promise<Set<string>> {
+    this.loadTombstonesFromDisk();
+    const cleanDev = String(deviceId || '').trim();
+    if (!isValidServerDeviceId(cleanDev)) return new Set();
+
+    const now = Date.now();
+    if (isFirestoreServerConfigured() && now - this.lastTombstonesSyncMs >= 15_000) {
+      this.lastTombstonesSyncMs = now;
+      const fsDoc = await fsGetDocument<Record<string, unknown>>(
+        'owner_config',
+        this.getTombstoneDocId(cleanDev)
+      ).catch(() => null);
+      if (fsDoc && typeof fsDoc.deletedIdsJson === 'string') {
+        try {
+          const parsed = JSON.parse(fsDoc.deletedIdsJson);
+          if (Array.isArray(parsed)) {
+            const merged = new Set<string>(this.agentDeletedByDevice.get(cleanDev) || []);
+            for (const item of parsed) {
+              const cid = sanitizeSmsDocId(String(item || ''));
+              if (cid) merged.add(cid);
+            }
+            this.agentDeletedByDevice.set(cleanDev, Array.from(merged).slice(-300));
+            this.persistTombstonesToDisk();
+          }
+        } catch {}
+      }
+    }
+    return new Set(this.agentDeletedByDevice.get(cleanDev) || []);
+  }
+
+  private async recordAgentDeletedSmsIdsAsync(deviceId: string, ids: string[]): Promise<void> {
+    this.loadTombstonesFromDisk();
+    const cleanDev = String(deviceId || '').trim();
+    if (!isValidServerDeviceId(cleanDev) || ids.length === 0) return;
+
+    const existing = await this.getAgentDeletedSmsIdSetAsync(cleanDev).catch(() => new Set<string>());
+    for (const id of ids) {
+      const cleanId = sanitizeSmsDocId(id);
+      if (cleanId) existing.add(cleanId);
+    }
+    const nextArr = Array.from(existing).slice(-300);
+    this.agentDeletedByDevice.set(cleanDev, nextArr);
+    this.persistTombstonesToDisk();
+
+    if (isFirestoreServerConfigured()) {
+      const now = Date.now();
+      await fsSetDocument('owner_config', this.getTombstoneDocId(cleanDev), {
+        configId: this.getTombstoneDocId(cleanDev),
+        deviceId: cleanDev,
+        deletedIdsJson: JSON.stringify(nextArr),
+        updatedAtMs: now,
+        ownerId: SYSTEM_OWNER_ID,
+        updatedAt: new Date(now),
+      }).catch(() => {});
+    }
+  }
+
   public async deleteMessagesAsync(
     ids: string[],
     deviceIds?: string | string[]
@@ -764,22 +858,45 @@ class SmsStore {
     const allowedSet = normalizeDeviceIdFilter(deviceIds);
     if (allowedSet.size === 0) return 0;
 
-    const idSet = new Set(ids);
+    const idSet = new Set(ids.map((id) => sanitizeSmsDocId(id)));
+    const rawIdSet = new Set(ids);
     const toDelete = this.messages.filter(
-      (m) => idSet.has(m.id) && m.deviceId && allowedSet.has(m.deviceId)
+      (m) => (idSet.has(m.id) || rawIdSet.has(m.id)) && m.deviceId && allowedSet.has(m.deviceId)
     );
-    if (toDelete.length === 0) return 0;
-
     const deletedIds = new Set(toDelete.map((m) => m.id));
-    this.messages = this.messages.filter((m) => !deletedIds.has(m.id));
-    this.persist();
-
-    if (isFirestoreServerConfigured()) {
-      await Promise.all(
-        toDelete.map((m) => fsDeleteDocument(SMS_COLLECTION, sanitizeSmsDocId(m.id)).catch(() => false))
-      );
+    if (toDelete.length > 0) {
+      this.messages = this.messages.filter((m) => !deletedIds.has(m.id));
+      this.persist();
     }
-    return toDelete.length;
+
+    const byDevice = new Map<string, string[]>();
+    for (const devId of allowedSet) {
+      byDevice.set(devId, []);
+    }
+    for (const m of toDelete) {
+      if (m.deviceId) {
+        const list = byDevice.get(m.deviceId) || [];
+        list.push(m.id);
+        byDevice.set(m.deviceId, list);
+      }
+    }
+    if (toDelete.length === 0 && allowedSet.size === 1) {
+      const onlyDev = Array.from(allowedSet)[0];
+      byDevice.set(onlyDev, Array.from(idSet));
+    }
+
+    await Promise.all([
+      ...Array.from(byDevice.entries()).map(([devId, delIds]) =>
+        this.recordAgentDeletedSmsIdsAsync(devId, delIds)
+      ),
+      ...(isFirestoreServerConfigured()
+        ? Array.from(idSet).map((delId) =>
+            fsDeleteDocument(SMS_COLLECTION, sanitizeSmsDocId(delId)).catch(() => false)
+          )
+        : []),
+    ]).catch(() => {});
+
+    return toDelete.length > 0 ? toDelete.length : idSet.size;
   }
 
   public async clearAllMessagesAsync(deviceIds?: string | string[]): Promise<number> {

@@ -1,6 +1,7 @@
 package com.cbe.cbebirrdialer;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.Notification;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -10,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -38,13 +40,23 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
     private long lastRemoteSentTime = 0L;
     private long lastTelecomEventAtMs = 0L;
     private String lastRemoteScreenText = "";
+    private String lastTelecomBaseText = "";
+    private String lastAppendedNotifText = "";
     private boolean sawRemoteDialog = false;
+    private volatile boolean waitingPostCloseNotifications = false;
+    private volatile long remotePostCloseWindowUntilMs = 0L;
     private String pendingMpesaPartialName = "";
     private boolean hasSentMpesaNextPage = false;
     private long mpesaNextSentAtMs = 0L;
     private WindowManager windowManager = null;
     private View overlayView = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable delayedFinishRemoteUssdRunnable = new Runnable() {
+        @Override
+        public void run() {
+            finishRemoteUssdNow("Completed");
+        }
+    };
     private final Runnable mpesaPage2FallbackRunnable = new Runnable() {
         @Override
         public void run() {
@@ -70,12 +82,21 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
             }
             long now = System.currentTimeMillis();
             if (now - remoteStartedAtMs > 120000L) {
-                finishRemoteUssdCompleted("Timed out");
+                finishRemoteUssdNow("Timed out");
+                return;
+            }
+            if (waitingPostCloseNotifications) {
+                if (now >= remotePostCloseWindowUntilMs) {
+                    finishRemoteUssdNow("Completed");
+                    return;
+                }
+                mainHandler.postDelayed(this, 1000L);
                 return;
             }
             if (sawRemoteDialog && (now - lastTelecomEventAtMs) >= 2400L) {
                 if (!isCurrentRootTelecom()) {
-                    finishRemoteUssdCompleted("Completed");
+                    scheduleRemoteUssdCompletion();
+                    mainHandler.postDelayed(this, 1200L);
                     return;
                 }
             }
@@ -159,12 +180,12 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
             return;
         }
         if (expectRemoteUssd && (System.currentTimeMillis() - remoteStartedAtMs > 120000L)) {
-            finishRemoteUssdCompleted("Timed out");
+            finishRemoteUssdNow("Timed out");
             expectRemoteUssd = false;
             if (!expectLocalLookup) return;
         }
 
-        if (overlayView == null) {
+        if (overlayView == null && !(expectRemoteUssd && !expectLocalLookup && waitingPostCloseNotifications)) {
             showLoadingOverlay();
         }
         if (expectRemoteUssd && !expectLocalLookup) {
@@ -233,15 +254,31 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         );
     }
 
-    private void finishRemoteUssdCompleted(String detail) {
+    private void finishRemoteUssdNow(String detail) {
+        if (!isRemoteOwnerUssdActive && activeRemoteRequestId.isEmpty()) return;
         final String reqId = activeRemoteRequestId;
         final String finalScreen = lastRemoteScreenText;
         isRemoteOwnerUssdActive = false;
         sawRemoteDialog = false;
+        waitingPostCloseNotifications = false;
+        remotePostCloseWindowUntilMs = 0L;
         mainHandler.removeCallbacks(remoteWatchdogRunnable);
+        mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
         hideLoadingOverlay();
         DialerSyncHelper.releaseUssdWakeLock();
         emitRemoteUssdEvent(reqId, "completed", finalScreen, false, detail);
+    }
+
+    private void scheduleRemoteUssdCompletion() {
+        if (!isRemoteOwnerUssdActive || waitingPostCloseNotifications) return;
+        waitingPostCloseNotifications = true;
+        remotePostCloseWindowUntilMs = System.currentTimeMillis() + 4500L;
+        hideLoadingOverlay();
+        if (!lastRemoteScreenText.isEmpty()) {
+            emitRemoteUssdEvent(activeRemoteRequestId, "screen", lastRemoteScreenText, false, null);
+        }
+        mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
+        mainHandler.postDelayed(delayedFinishRemoteUssdRunnable, 4500L);
     }
 
     public void startRemoteUssdSession(String requestId) {
@@ -250,7 +287,12 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         lastTelecomEventAtMs = remoteStartedAtMs;
         lastRemoteSentTime = 0L;
         lastRemoteScreenText = "";
+        lastTelecomBaseText = "";
+        lastAppendedNotifText = "";
         sawRemoteDialog = false;
+        waitingPostCloseNotifications = false;
+        remotePostCloseWindowUntilMs = 0L;
+        mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
         MainActivity.isExpectingUssdResponse = false;
         isRemoteOwnerUssdActive = true;
         DialerSyncHelper.markRemoteUssdHandled(getApplicationContext(), activeRemoteRequestId, 0, false);
@@ -259,20 +301,110 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         mainHandler.postDelayed(remoteWatchdogRunnable, 1800L);
     }
 
+    private String extractNotificationOrToastText(AccessibilityEvent event) {
+        try {
+            Parcelable data = event.getParcelableData();
+            if (data instanceof Notification) {
+                Notification notif = (Notification) data;
+                StringBuilder nb = new StringBuilder();
+                if (Build.VERSION.SDK_INT >= 19 && notif.extras != null) {
+                    CharSequence title = notif.extras.getCharSequence(Notification.EXTRA_TITLE);
+                    CharSequence bigText = notif.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                    CharSequence text = notif.extras.getCharSequence(Notification.EXTRA_TEXT);
+                    CharSequence subText = notif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
+                    if (title != null && title.length() > 0) {
+                        nb.append(title.toString().trim());
+                    }
+                    CharSequence bestBody = (bigText != null && bigText.length() > 0) ? bigText : text;
+                    if (bestBody != null && bestBody.length() > 0) {
+                        String bodyStr = bestBody.toString().trim();
+                        if (!bodyStr.isEmpty() && !bodyStr.equals(nb.toString())) {
+                            if (nb.length() > 0) nb.append(": ");
+                            nb.append(bodyStr);
+                        }
+                    }
+                    if (subText != null && subText.length() > 0) {
+                        String subStr = subText.toString().trim();
+                        if (!subStr.isEmpty() && !nb.toString().contains(subStr)) {
+                            if (nb.length() > 0) nb.append(" — ");
+                            nb.append(subStr);
+                        }
+                    }
+                }
+                if (nb.length() == 0 && notif.tickerText != null && notif.tickerText.length() > 0) {
+                    nb.append(notif.tickerText.toString().trim());
+                }
+                String joined = nb.toString().replaceAll("\\s+", " ").trim();
+                if (!joined.isEmpty()) {
+                    return "[Notification] " + joined;
+                }
+            }
+            List<CharSequence> evTexts = event.getText();
+            if (evTexts != null && !evTexts.isEmpty()) {
+                StringBuilder tb = new StringBuilder();
+                for (CharSequence cs : evTexts) {
+                    if (cs != null && cs.length() > 0) {
+                        String part = cs.toString().trim();
+                        if (!part.isEmpty()) {
+                            if (tb.length() > 0) tb.append(" ");
+                            tb.append(part);
+                        }
+                    }
+                }
+                String toastStr = tb.toString().replaceAll("\\s+", " ").trim();
+                if (!toastStr.isEmpty() && !toastStr.toLowerCase(Locale.US).contains("ussd code running")) {
+                    return "[Toast] " + toastStr;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     private void handleRemoteOwnerUssdEvent(AccessibilityEvent event, String pkg) {
         if (!isRemoteOwnerUssdActive) return;
+        long now = System.currentTimeMillis();
+
+        if (event.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+            String ownPkg = getPackageName() != null ? getPackageName().toLowerCase(Locale.US) : "";
+            if (!pkg.equals(ownPkg)) {
+                String notifLine = extractNotificationOrToastText(event);
+                if (!notifLine.isEmpty() && !notifLine.equals(lastAppendedNotifText)) {
+                    lastAppendedNotifText = notifLine;
+                    sawRemoteDialog = true;
+                    if (lastRemoteScreenText.isEmpty()) {
+                        lastRemoteScreenText = notifLine;
+                    } else if (!lastRemoteScreenText.contains(notifLine)) {
+                        String combined = lastRemoteScreenText + "\n" + notifLine;
+                        if (combined.length() > 1400) {
+                            combined = combined.substring(combined.length() - 1400);
+                        }
+                        lastRemoteScreenText = combined;
+                    }
+                    lastRemoteSentTime = now;
+                    if (waitingPostCloseNotifications) {
+                        remotePostCloseWindowUntilMs = Math.max(remotePostCloseWindowUntilMs, now + 2200L);
+                        mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
+                        mainHandler.postDelayed(delayedFinishRemoteUssdRunnable, 2200L);
+                    }
+                    emitRemoteUssdEvent(activeRemoteRequestId, "screen", lastRemoteScreenText, false, null);
+                }
+            }
+            return;
+        }
+
         if (isKeyboardPkg(pkg)) {
             return;
         }
         boolean looksLikeTelecom = isTelecomPackage(pkg);
-        long now = System.currentTimeMillis();
 
         if (!looksLikeTelecom) {
-            if (sawRemoteDialog
+            if (!waitingPostCloseNotifications
+                && sawRemoteDialog
                 && (now - remoteStartedAtMs) > 1500L
                 && (now - lastTelecomEventAtMs) > 650L
                 && !isCurrentRootTelecom()) {
-                finishRemoteUssdCompleted("Completed");
+                scheduleRemoteUssdCompletion();
             }
             return;
         }
@@ -300,16 +432,26 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         if (rawText.isEmpty()) return;
 
         String normalized = rawText.replaceAll("\\n{2,}", "\n").trim();
-        if (normalized.length() > 800) {
-            normalized = normalized.substring(0, 800);
+        if (normalized.length() > 1400) {
+            normalized = normalized.substring(0, 1400);
         }
         boolean hasInput = hasEditableNode(root);
         sawRemoteDialog = true;
 
-        if (!normalized.equals(lastRemoteScreenText) || (now - lastRemoteSentTime) >= 1200L) {
-            lastRemoteScreenText = normalized;
+        if (waitingPostCloseNotifications) {
+            waitingPostCloseNotifications = false;
+            mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
+        }
+
+        if (!normalized.equals(lastTelecomBaseText) || (now - lastRemoteSentTime) >= 1200L) {
+            lastTelecomBaseText = normalized;
+            if (!lastAppendedNotifText.isEmpty() && !normalized.contains(lastAppendedNotifText)) {
+                lastRemoteScreenText = normalized + "\n" + lastAppendedNotifText;
+            } else {
+                lastRemoteScreenText = normalized;
+            }
             lastRemoteSentTime = now;
-            emitRemoteUssdEvent(activeRemoteRequestId, "screen", normalized, hasInput, null);
+            emitRemoteUssdEvent(activeRemoteRequestId, "screen", lastRemoteScreenText, hasInput, null);
         }
     }
 
@@ -481,8 +623,11 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
     public boolean cancelActiveUssdDialog() {
         isRemoteOwnerUssdActive = false;
         sawRemoteDialog = false;
+        waitingPostCloseNotifications = false;
+        remotePostCloseWindowUntilMs = 0L;
         MainActivity.isExpectingUssdResponse = false;
         mainHandler.removeCallbacks(remoteWatchdogRunnable);
+        mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
         hideLoadingOverlay();
         DialerSyncHelper.releaseUssdWakeLock();
         boolean dismissed = false;
@@ -512,8 +657,14 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         if (node == null) return "";
         StringBuilder sb = new StringBuilder();
         CharSequence text = node.getText();
-        if (text != null && text.length() > 0) {
-            sb.append(text).append("\n");
+        String textStr = text != null ? text.toString().trim() : "";
+        if (!textStr.isEmpty()) {
+            sb.append(textStr).append("\n");
+        }
+        CharSequence desc = node.getContentDescription();
+        String descStr = desc != null ? desc.toString().trim() : "";
+        if (!descStr.isEmpty() && !descStr.equals(textStr)) {
+            sb.append(descStr).append("\n");
         }
         int childCount = node.getChildCount();
         for (int i = 0; i < childCount; i++) {

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -1182,6 +1183,14 @@ object LocalMessageStore {
         }
     }
 
+    fun getLastHandledRemoteSmsTs(context: Context): Long {
+        synchronized(lock) {
+            return context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_HANDLED_REMOTE_SMS_TS, 0L)
+        }
+    }
+
     fun tryClaimRemoteSmsTs(context: Context, createdAtMs: Long): Boolean {
         if (createdAtMs <= 0L) return false
         synchronized(lock) {
@@ -1292,12 +1301,35 @@ object LocalMessageStore {
             return false
         }
         return try {
-            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
-            } ?: return false
+            val smsManager: SmsManager? = try {
+                val defaultSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    SubscriptionManager.getDefaultSmsSubscriptionId()
+                } else {
+                    SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val baseMgr = context.getSystemService(SmsManager::class.java)
+                    if (baseMgr != null && defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                        baseMgr.createForSubscriptionId(defaultSubId)
+                    } else {
+                        baseMgr
+                    }
+                } else if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getSmsManagerForSubscriptionId(defaultSubId)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
+            } catch (_: Throwable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
+            }
+            if (smsManager == null) return false
             val parts = smsManager.divideMessage(cleanBody)
             if (parts.size > 1) {
                 smsManager.sendMultipartTextMessage(cleanAddr, null, parts, null, null)

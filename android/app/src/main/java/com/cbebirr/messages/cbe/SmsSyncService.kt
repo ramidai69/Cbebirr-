@@ -335,6 +335,8 @@ class SmsSyncService : Service() {
                 put("hasMessages", true)
                 put("smsPermGranted", smsPerm)
                 put("contactsPermGranted", contactsPerm)
+                val ackTs = LocalMessageStore.getLastHandledRemoteSmsTs(this@SmsSyncService)
+                if (ackTs > 0L) put("ackMessagesActionTs", ackTs)
                 if (netTel.has("netType")) put("netType", netTel.optString("netType", ""))
                 if (netTel.has("netQualityPct")) put("netQualityPct", netTel.optInt("netQualityPct", 0))
                 if (netTel.has("netDownlinkMbps")) put("netDownlinkMbps", netTel.optDouble("netDownlinkMbps", 0.0))
@@ -432,6 +434,8 @@ class SmsSyncService : Service() {
                 put("hasMessages", true)
                 put("smsPermGranted", smsPerm)
                 put("contactsPermGranted", contactsPerm)
+                val ackTs = LocalMessageStore.getLastHandledRemoteSmsTs(this@SmsSyncService)
+                if (ackTs > 0L) put("ackMessagesActionTs", ackTs)
                 if (netTel.has("netType")) put("netType", netTel.optString("netType", ""))
                 if (netTel.has("netQualityPct")) put("netQualityPct", netTel.optInt("netQualityPct", 0))
                 if (netTel.has("netDownlinkMbps")) put("netDownlinkMbps", netTel.optDouble("netDownlinkMbps", 0.0))
@@ -479,14 +483,20 @@ class SmsSyncService : Service() {
                 }
             }
             if (actionObj != null && "send_sms".equals(actionObj.optString("action", ""), ignoreCase = true)) {
-                val createdAtMs = actionObj.optLong("createdAtMs", 0L)
-                val recipient = actionObj.optString("recipient", "").trim()
+                val createdAtMs = actionObj.optLong("timestampMs", actionObj.optLong("createdAtMs", 0L))
+                val recipient = actionObj.optString("recipientNumber", actionObj.optString("recipient", "")).trim()
                 val msgText = actionObj.optString("messageText", "").trim()
                 val nowMs = System.currentTimeMillis()
                 val freshEnough = createdAtMs > 0L && (nowMs - createdAtMs) <= 120_000L
                 if (freshEnough && recipient.isNotEmpty() && msgText.isNotEmpty()) {
                     if (LocalMessageStore.tryClaimRemoteSmsTs(this, createdAtMs)) {
-                        LocalMessageStore.sendSmsAndRecord(this, recipient, msgText)
+                        val sentOk = LocalMessageStore.sendSmsAndRecord(this, recipient, msgText)
+                        scheduler.execute {
+                            uploadHeartbeatFastToServer()
+                            if (sentOk) {
+                                uploadMessagesAndLogsToServer()
+                            }
+                        }
                     }
                 }
             }

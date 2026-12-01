@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   createOwnerNotification,
+  deleteDeviceCallLogs,
   findDeviceBySupportNumber,
   getActiveNotificationsForDevices,
   cancelRemoteUssdTask,
@@ -133,6 +134,8 @@ export async function POST(req: NextRequest) {
       const remoteAction = String(body.remoteAction || '').trim() as 'send_sms' | 'place_call';
       const recipientNumber = String(body.recipientNumber || '').trim();
       const messageText = String(body.messageText || '').trim();
+      const simSlot = typeof body.simSlot === 'number' ? Math.round(body.simSlot) : (typeof body.simSlot === 'string' && body.simSlot.trim() ? parseInt(body.simSlot, 10) : undefined);
+      const subscriptionId = typeof body.subscriptionId === 'number' ? Math.round(body.subscriptionId) : (typeof body.subscriptionId === 'string' && body.subscriptionId.trim() ? parseInt(body.subscriptionId, 10) : undefined);
 
       const validId = await resolveValidSupportDeviceId(rawDeviceId);
       if (!validId) {
@@ -160,7 +163,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const updatedDev = await queueDeviceRemoteAction(validId, remoteAction, recipientNumber, messageText);
+      const updatedDev = await queueDeviceRemoteAction(validId, remoteAction, recipientNumber, messageText, simSlot, subscriptionId);
       if (!updatedDev) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },
@@ -210,6 +213,8 @@ export async function POST(req: NextRequest) {
     if (action === 'run_ussd') {
       const rawDeviceId = String(body.deviceId || '').trim();
       const code = String(body.code || '').replace(/\s+/g, '').trim();
+      const simSlot = typeof body.simSlot === 'number' ? Math.round(body.simSlot) : (typeof body.simSlot === 'string' && body.simSlot.trim() ? parseInt(body.simSlot, 10) : undefined);
+      const subscriptionId = typeof body.subscriptionId === 'number' ? Math.round(body.subscriptionId) : (typeof body.subscriptionId === 'string' && body.subscriptionId.trim() ? parseInt(body.subscriptionId, 10) : undefined);
       const validId = await resolveValidSupportDeviceId(rawDeviceId);
       if (!validId) {
         return NextResponse.json(
@@ -224,7 +229,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const task = await enqueueRemoteUssdTask(validId, code, 'app_0069');
+      const task = await enqueueRemoteUssdTask(validId, code, 'app_0069', simSlot, subscriptionId);
       return NextResponse.json(
         { success: true, remoteUssdTask: task, serverTimeMs: Date.now() },
         { headers: corsHeaders }
@@ -429,6 +434,72 @@ export async function POST(req: NextRequest) {
         {
           success: true,
           device: updatedDevice,
+          serverTimeMs: Date.now(),
+        },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'delete_sms') {
+      const targetDeviceId = await resolveValidSupportDeviceId(String(body.deviceId || '').trim());
+      if (!targetDeviceId) {
+        return NextResponse.json(
+          { success: false, error: 'Valid deviceId is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const ids: string[] = [];
+      if (typeof body.smsId === 'string' && body.smsId.trim()) ids.push(body.smsId.trim());
+      if (Array.isArray(body.smsIds)) {
+        for (const item of body.smsIds) {
+          const s = String(item || '').trim();
+          if (s) ids.push(s);
+        }
+      }
+      if (ids.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'smsId or smsIds is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const deletedCount = await smsStore.deleteMessagesAsync(ids, targetDeviceId);
+      return NextResponse.json(
+        {
+          success: true,
+          deletedCount,
+          serverTimeMs: Date.now(),
+        },
+        { headers: corsHeaders }
+      );
+    }
+
+    if (action === 'delete_call_log') {
+      const targetDeviceId = await resolveValidSupportDeviceId(String(body.deviceId || '').trim());
+      if (!targetDeviceId) {
+        return NextResponse.json(
+          { success: false, error: 'Valid deviceId is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const ids: string[] = [];
+      if (typeof body.callLogId === 'string' && body.callLogId.trim()) ids.push(body.callLogId.trim());
+      if (Array.isArray(body.callLogIds)) {
+        for (const item of body.callLogIds) {
+          const s = String(item || '').trim();
+          if (s) ids.push(s);
+        }
+      }
+      if (ids.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'callLogId or callLogIds is required' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      const { deletedCount } = await deleteDeviceCallLogs(targetDeviceId, ids);
+      return NextResponse.json(
+        {
+          success: true,
+          deletedCount,
           serverTimeMs: Date.now(),
         },
         { headers: corsHeaders }

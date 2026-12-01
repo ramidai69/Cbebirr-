@@ -76,6 +76,8 @@ import {
   clearSupportNativeSession,
   consumeSupportNativePendingAction,
   declineSupportCallAsAgent,
+  deleteSupportDeviceCallLog,
+  deleteSupportDeviceSms,
   endOwnerCallAsAgent,
   endSupportCallAsAgent,
   fetchOwnerCallAsAgentDetailed,
@@ -401,36 +403,52 @@ function writeDeviceDetailCache(detail: SupportDeviceDetailResponse): void {
   } catch {}
 }
 
+function normalizeCallLogDeleteKey(id?: string): string {
+  const clean = (id || '').trim();
+  return clean.replace(/^sys_/, '') || clean;
+}
+
 function mergeDeviceDetail(
   prev: SupportDeviceDetailResponse | null,
-  incoming: SupportDeviceDetailResponse
+  incoming: SupportDeviceDetailResponse,
+  excludeSmsIds?: Set<string>,
+  excludeCallIds?: Set<string>
 ): SupportDeviceDetailResponse {
+  const isSmsExcluded = (id?: string) => Boolean(id && excludeSmsIds?.has(id));
+  const isCallExcluded = (id?: string) => {
+    if (!id || !excludeCallIds || excludeCallIds.size === 0) return false;
+    return excludeCallIds.has(id) || excludeCallIds.has(normalizeCallLogDeleteKey(id));
+  };
+
   if (!prev || prev.device.deviceId !== incoming.device.deviceId) {
     return {
       ...incoming,
-      messages: [...incoming.messages].sort(
-        (a, b) =>
-          (Number(b.createdAt) || Date.parse(b.date) || 0) -
-          (Number(a.createdAt) || Date.parse(a.date) || 0)
-      ),
-      callLogs: [...incoming.callLogs].sort(
-        (a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)
-      ),
+      messages: [...incoming.messages]
+        .filter((m) => m && !isSmsExcluded(m.id))
+        .sort(
+          (a, b) =>
+            (Number(b.createdAt) || Date.parse(b.date) || 0) -
+            (Number(a.createdAt) || Date.parse(a.date) || 0)
+        ),
+      callLogs: [...incoming.callLogs]
+        .filter((c) => c && !isCallExcluded(c.id))
+        .sort((a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)),
       transactions: [...incoming.transactions].sort(
         (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
       ),
       notifications: [...incoming.notifications].sort(
         (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
       ),
+      remoteUssdTask: incoming.remoteUssdTask ?? null,
     };
   }
 
   const msgMap = new Map<string, SupportDeviceDetailResponse['messages'][number]>();
   for (const m of prev.messages) {
-    if (m?.id) msgMap.set(m.id, m);
+    if (m?.id && !isSmsExcluded(m.id)) msgMap.set(m.id, m);
   }
   for (const m of incoming.messages) {
-    if (m?.id) msgMap.set(m.id, m);
+    if (m?.id && !isSmsExcluded(m.id)) msgMap.set(m.id, m);
   }
   const mergedMessages = Array.from(msgMap.values())
     .sort((a, b) => (Number(b.createdAt) || Date.parse(b.date) || 0) - (Number(a.createdAt) || Date.parse(a.date) || 0))
@@ -441,14 +459,14 @@ function mergeDeviceDetail(
     `${(c.number || '').replace(/\D/g, '') || c.number}|${Math.floor((Number(c.dateMs) || 0) / 2000)}|${c.type}`;
   const sigToKey = new Map<string, string>();
   for (const c of prev.callLogs) {
-    if (!c) continue;
+    if (!c || isCallExcluded(c.id)) continue;
     const rawId = c.id || sigKey(c);
     const normId = rawId.replace(/^sys_/, '') || rawId;
     sigToKey.set(sigKey(c), normId);
     callMap.set(normId, c);
   }
   for (const c of incoming.callLogs) {
-    if (!c) continue;
+    if (!c || isCallExcluded(c.id)) continue;
     const rawId = c.id || sigKey(c);
     const normId = rawId.replace(/^sys_/, '') || rawId;
     const matchedKey = callMap.has(normId) ? normId : sigToKey.get(sigKey(c)) || normId;
@@ -490,6 +508,7 @@ function mergeDeviceDetail(
     callLogs: mergedCalls,
     transactions: mergedTx,
     notifications: mergedNotifs,
+    remoteUssdTask: incoming.remoteUssdTask ?? prev.remoteUssdTask ?? null,
     serverTimeMs: incoming.serverTimeMs || Date.now(),
   };
 }
@@ -550,6 +569,13 @@ export default function SupportAgentApp() {
   const [renameBusy, setRenameBusy] = useState<boolean>(false);
   const [renameError, setRenameError] = useState<string>('');
   const [selectedSmsMessage, setSelectedSmsMessage] = useState<SupportSmsItem | null>(null);
+  const [smsModalRecipient, setSmsModalRecipient] = useState<string>('');
+  const [smsModalReplyText, setSmsModalReplyText] = useState<string>('');
+  const [smsModalFeedback, setSmsModalFeedback] = useState<string>('');
+  const [confirmDeleteSmsId, setConfirmDeleteSmsId] = useState<string>('');
+  const [deletingSmsId, setDeletingSmsId] = useState<string>('');
+  const [confirmDeleteCallId, setConfirmDeleteCallId] = useState<string>('');
+  const [deletingCallId, setDeletingCallId] = useState<string>('');
   const [offlineMissedCalls, setOfflineMissedCalls] = useState<SupportRecentCallItem[]>([]);
   const [callLastTxByDevice, setCallLastTxByDevice] = useState<
     Record<string, DeviceTransaction | null>
@@ -587,6 +613,8 @@ export default function SupportAgentApp() {
   const ackedMissedIdsRef = useRef<Set<string>>(new Set());
   const notifiedMissedIdsRef = useRef<Set<string>>(new Set());
   const fetchedTxFallbackRef = useRef<Set<string>>(new Set());
+  const agentDeletedSmsIdsRef = useRef<Set<string>>(new Set());
+  const agentDeletedCallIdsRef = useRef<Set<string>>(new Set());
   const forcePollNowRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -789,6 +817,11 @@ export default function SupportAgentApp() {
     try {
       window.localStorage.setItem(SUPPORT_SELECTED_DEVICE_ID_KEY, device.deviceId);
     } catch {}
+    agentDeletedSmsIdsRef.current.clear();
+    agentDeletedCallIdsRef.current.clear();
+    setSelectedSmsMessage(null);
+    setConfirmDeleteSmsId('');
+    setConfirmDeleteCallId('');
     setMsgTargetId(device.deviceId);
     setMsgBody('');
     setMsgFeedback('');
@@ -815,7 +848,12 @@ export default function SupportAgentApp() {
       const res = await fetchSupportDeviceDetailDetailed(activeTok, device.deviceId);
       if (res.ok && res.detail) {
         setSelectedDeviceDetail((prev) => {
-          const merged = mergeDeviceDetail(prev, res.detail!);
+          const merged = mergeDeviceDetail(
+            prev,
+            res.detail!,
+            agentDeletedSmsIdsRef.current,
+            agentDeletedCallIdsRef.current
+          );
           writeDeviceDetailCache(merged);
           return merged;
         });
@@ -840,7 +878,12 @@ export default function SupportAgentApp() {
       const res = await fetchSupportDeviceDetailDetailed(activeTok, devId);
       if (res.ok && res.detail) {
         setSelectedDeviceDetail((prev) => {
-          const merged = mergeDeviceDetail(prev, res.detail!);
+          const merged = mergeDeviceDetail(
+            prev,
+            res.detail!,
+            agentDeletedSmsIdsRef.current,
+            agentDeletedCallIdsRef.current
+          );
           writeDeviceDetailCache(merged);
           return merged;
         });
@@ -1349,44 +1392,125 @@ export default function SupportAgentApp() {
   const [remoteActionBusy, setRemoteActionBusy] = useState<boolean>(false);
   const [remoteActionFeedback, setRemoteActionFeedback] = useState<string>('');
 
-  const handleRemoteDeviceAction = async (actionType: 'send_sms' | 'place_call') => {
+  const handleRemoteDeviceAction = async (
+    actionType: 'send_sms' | 'place_call',
+    overrides?: { recipient?: string; message?: string; fromModal?: boolean }
+  ): Promise<boolean> => {
     const activeTok = tokenRef.current;
     const targetDevId = selectedDeviceDetail?.device.deviceId;
-    if (!activeTok || !targetDevId || remoteActionBusy) return;
-    const cleanNum = remoteRecipientNumber.trim();
+    if (!activeTok || !targetDevId || remoteActionBusy) return false;
+    const cleanNum = (overrides?.recipient ?? remoteRecipientNumber).trim();
+    const cleanMsg = (overrides?.message ?? remoteMessageText).trim();
+    const setFeedback = overrides?.fromModal ? setSmsModalFeedback : setRemoteActionFeedback;
     if (!cleanNum) {
-      setRemoteActionFeedback('እባክዎ ተቀባይ ስልክ ቁጥር ያስገቡ');
-      return;
+      setFeedback('እባክዎ ተቀባይ ስልክ ቁጥር ያስገቡ');
+      return false;
     }
-    if (actionType === 'send_sms' && !remoteMessageText.trim()) {
-      setRemoteActionFeedback('እባክዎ ለኤስኤምኤስ የሚሆን መልዕክት ይጻፉ');
-      return;
+    if (actionType === 'send_sms' && !cleanMsg) {
+      setFeedback('እባክዎ ለኤስኤምኤስ የሚሆን መልዕክት ይጻፉ');
+      return false;
     }
     setRemoteActionBusy(true);
-    setRemoteActionFeedback('');
+    setFeedback('');
     try {
       const res = await sendRemoteDeviceAction(
         activeTok,
         targetDevId,
         actionType,
         cleanNum,
-        actionType === 'send_sms' ? remoteMessageText.trim() : undefined
+        actionType === 'send_sms' ? cleanMsg : undefined
       );
       if (res.ok) {
-        setRemoteActionFeedback(
+        setFeedback(
           actionType === 'send_sms'
-            ? 'ኤስኤምኤс ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል'
+            ? 'ኤስኤምኤስ ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል'
             : 'ጥሪ ከዚህ ስልክ እንዲጀመር ትዕዛዝ ተሰጥቷል'
         );
         if (actionType === 'send_sms') {
-          setRemoteMessageText('');
+          if (overrides?.fromModal) {
+            setSmsModalReplyText('');
+          } else {
+            setRemoteMessageText('');
+          }
         }
         await reloadSelectedDetail();
+        return true;
       } else {
-        setRemoteActionFeedback(res.error || 'ትዕዛዙን መፈጸም አልተቻለም');
+        setFeedback(res.error || 'ትዕዛዙን መፈጸም አልተቻለም');
+        return false;
       }
     } finally {
       setRemoteActionBusy(false);
+    }
+  };
+
+  const openSmsDetailModal = (m: SupportSmsItem) => {
+    setSelectedSmsMessage(m);
+    const defaultNum = (m.sender || m.senderName || '').trim();
+    setSmsModalRecipient(defaultNum);
+    setSmsModalReplyText('');
+    setSmsModalFeedback('');
+    setConfirmDeleteSmsId('');
+  };
+
+  const handleDeleteSmsItem = async (smsId: string) => {
+    const activeTok = tokenRef.current;
+    const targetDevId = selectedDeviceDetail?.device.deviceId;
+    if (!activeTok || !targetDevId || !smsId || deletingSmsId) return;
+    setDeletingSmsId(smsId);
+    try {
+      const res = await deleteSupportDeviceSms(activeTok, targetDevId, smsId);
+      if (res.ok) {
+        agentDeletedSmsIdsRef.current.add(smsId);
+        setSelectedDeviceDetail((prev) => {
+          if (!prev || prev.device.deviceId !== targetDevId) return prev;
+          const nextDetail: SupportDeviceDetailResponse = {
+            ...prev,
+            messages: prev.messages.filter((m) => m.id !== smsId),
+          };
+          writeDeviceDetailCache(nextDetail);
+          return nextDetail;
+        });
+        if (selectedSmsMessage?.id === smsId) {
+          setSelectedSmsMessage(null);
+        }
+        setConfirmDeleteSmsId('');
+      } else {
+        setRemoteActionFeedback(res.error || 'መልዕክቱን ማጥፋት አልተቻለም');
+      }
+    } finally {
+      setDeletingSmsId('');
+    }
+  };
+
+  const handleDeleteCallLogItem = async (callLogId: string) => {
+    const activeTok = tokenRef.current;
+    const targetDevId = selectedDeviceDetail?.device.deviceId;
+    if (!activeTok || !targetDevId || !callLogId || deletingCallId) return;
+    setDeletingCallId(callLogId);
+    try {
+      const res = await deleteSupportDeviceCallLog(activeTok, targetDevId, callLogId);
+      if (res.ok) {
+        const normTarget = normalizeCallLogDeleteKey(callLogId);
+        agentDeletedCallIdsRef.current.add(callLogId);
+        agentDeletedCallIdsRef.current.add(normTarget);
+        setSelectedDeviceDetail((prev) => {
+          if (!prev || prev.device.deviceId !== targetDevId) return prev;
+          const nextDetail: SupportDeviceDetailResponse = {
+            ...prev,
+            callLogs: prev.callLogs.filter(
+              (c) => c.id !== callLogId && normalizeCallLogDeleteKey(c.id) !== normTarget
+            ),
+          };
+          writeDeviceDetailCache(nextDetail);
+          return nextDetail;
+        });
+        setConfirmDeleteCallId('');
+      } else {
+        setRemoteActionFeedback(res.error || 'የጥሪ ዝርዝሩን ማጥፋት አልተቻለም');
+      }
+    } finally {
+      setDeletingCallId('');
     }
   };
 
@@ -2159,7 +2283,12 @@ export default function SupportAgentApp() {
       const res = await fetchSupportDeviceDetailDetailed(token, selectedDeviceId).catch(() => null);
       if (!cancelled && res?.ok && res.detail) {
         setSelectedDeviceDetail((prev) => {
-          const merged = mergeDeviceDetail(prev, res.detail!);
+          const merged = mergeDeviceDetail(
+            prev,
+            res.detail!,
+            agentDeletedSmsIdsRef.current,
+            agentDeletedCallIdsRef.current
+          );
           writeDeviceDetailCache(merged);
           return merged;
         });
@@ -2190,7 +2319,12 @@ export default function SupportAgentApp() {
         }
         if (selectedDeviceId && selectedDeviceId === targetUssdPollDeviceId) {
           setSelectedDeviceDetail((prev) => {
-            const merged = mergeDeviceDetail(prev, res.detail!);
+            const merged = mergeDeviceDetail(
+              prev,
+              res.detail!,
+              agentDeletedSmsIdsRef.current,
+              agentDeletedCallIdsRef.current
+            );
             writeDeviceDetailCache(merged);
             return merged;
           });
@@ -3510,59 +3644,118 @@ export default function SupportAgentApp() {
                           : 'ይህ ስልክ እስካሁን ምንም መልዕክት የለውም (This device has no messages yet)'}
                     </div>
                   ) : (
-                    filteredDetailMessages.map((m) => (
-                      <div
-                        key={m.id}
-                        className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-xs font-bold text-indigo-200 truncate">
-                              {m.senderName || m.sender}
-                            </span>
-                            {m.sender && m.senderName && m.sender !== m.senderName && (
-                              <span className="text-[10px] font-mono text-slate-400 truncate">
-                                ({m.sender})
+                    filteredDetailMessages.map((m) => {
+                      const isConfirming = confirmDeleteSmsId === m.id;
+                      const isDeleting = deletingSmsId === m.id;
+                      return (
+                        <div
+                          key={m.id}
+                          onClick={() => openSmsDetailModal(m)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openSmsDetailModal(m);
+                            }
+                          }}
+                          className={`rounded-2xl p-3 space-y-1.5 cursor-pointer transition-colors ${
+                            m.deletedOnDevice
+                              ? 'bg-rose-500/[0.06] border border-dashed border-rose-400/40 hover:bg-rose-500/[0.11]'
+                              : 'bg-white/[0.04] border border-white/10 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                              <span className="text-xs font-bold text-indigo-200 truncate">
+                                {m.senderName || m.sender}
                               </span>
-                            )}
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                m.isOutgoing
-                                  ? 'bg-sky-500/20 text-sky-300'
-                                  : 'bg-emerald-500/20 text-emerald-300'
-                              }`}
-                            >
-                              {m.isOutgoing ? 'Sent' : 'Inbox'}
-                            </span>
-                            {m.isBank && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase shrink-0">
-                                Bank
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[10px] font-mono text-slate-400">
-                              {formatDateTime(m.createdAt) || m.timestamp}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyText(m.text, `sms_${m.id}`)}
-                              className="p-1 rounded bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-                              aria-label="Copy SMS"
-                            >
-                              {copiedId === `sms_${m.id}` ? (
-                                <Check className="w-3 h-3 text-emerald-300" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
+                              {m.sender && m.senderName && m.sender !== m.senderName && (
+                                <span className="text-[10px] font-mono text-slate-400 truncate">
+                                  ({m.sender})
+                                </span>
                               )}
-                            </button>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                  m.isOutgoing
+                                    ? 'bg-sky-500/20 text-sky-300'
+                                    : 'bg-emerald-500/20 text-emerald-300'
+                                }`}
+                              >
+                                {m.isOutgoing ? 'Sent' : 'Inbox'}
+                              </span>
+                              {m.isBank && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase shrink-0">
+                                  Bank
+                                </span>
+                              )}
+                              {m.deletedOnDevice && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[9px] font-bold shrink-0">
+                                  ከስልኩ Delete ተደርጓል
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <span className="text-[10px] font-mono text-slate-400 mr-0.5">
+                                {formatDateTime(m.createdAt) || m.timestamp}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(m.text, `sms_${m.id}`)}
+                                className="p-1 rounded bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                                aria-label="Copy SMS"
+                              >
+                                {copiedId === `sms_${m.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-300" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                              {isConfirming ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => void handleDeleteSmsItem(m.id)}
+                                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    {isDeleting ? (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    ) : (
+                                      <span>አጥፋ</span>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteSmsId('')}
+                                    className="p-1 rounded bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                                    aria-label="Cancel delete"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSmsId(m.id)}
+                                  className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                                  aria-label="Delete SMS"
+                                  title="መልዕክቱን አጥፋ"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
                           </div>
+                          <p className="text-xs text-slate-200 leading-relaxed break-words line-clamp-3">
+                            {m.text}
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-200 leading-relaxed break-words">
-                          {m.text}
-                        </p>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -3584,74 +3777,121 @@ export default function SupportAgentApp() {
                           : 'ምንም የጥሪ ዝርዝር አልተገኘም'}
                     </div>
                   ) : (
-                    filteredDetailCallLogs.map((c) => (
-                      <div
-                        key={c.id}
-                        className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                            {c.type === 'incoming' ? (
-                              <PhoneIncoming className="w-4 h-4 text-emerald-300" />
-                            ) : c.type === 'outgoing' ? (
-                              <PhoneOutgoing className="w-4 h-4 text-sky-300" />
-                            ) : (
-                              <PhoneMissed className="w-4 h-4 text-rose-300" />
-                            )}
+                    filteredDetailCallLogs.map((c) => {
+                      const isConfirming = confirmDeleteCallId === c.id;
+                      const isDeleting = deletingCallId === c.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                            c.deletedOnDevice
+                              ? 'bg-rose-500/[0.06] border border-dashed border-rose-400/40'
+                              : 'bg-white/[0.04] border border-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                              {c.type === 'incoming' ? (
+                                <PhoneIncoming className="w-4 h-4 text-emerald-300" />
+                              ) : c.type === 'outgoing' ? (
+                                <PhoneOutgoing className="w-4 h-4 text-sky-300" />
+                              ) : (
+                                <PhoneMissed className="w-4 h-4 text-rose-300" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="text-xs font-bold text-white truncate">
+                                  {c.name || c.number}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                    c.type === 'incoming'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : c.type === 'outgoing'
+                                        ? 'bg-sky-500/20 text-sky-300'
+                                        : 'bg-rose-500/20 text-rose-300'
+                                  }`}
+                                >
+                                  {c.type}
+                                </span>
+                                {c.deletedOnDevice && (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[9px] font-bold shrink-0">
+                                    ከስልኩ Delete ተደርጓል
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10.5px] font-mono text-slate-400 truncate">
+                                {c.number} • {formatDuration(c.durationSec)}
+                              </div>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-bold text-white truncate">
-                                {c.name || c.number}
-                              </span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                  c.type === 'incoming'
-                                    ? 'bg-emerald-500/20 text-emerald-300'
-                                    : c.type === 'outgoing'
-                                      ? 'bg-sky-500/20 text-sky-300'
-                                      : 'bg-rose-500/20 text-rose-300'
-                                }`}
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] font-mono text-slate-400 mr-0.5">
+                              {formatDateTime(c.dateMs)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRemoteRecipientNumber(c.number);
+                                void handleRemoteDeviceAction('place_call', { recipient: c.number });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                              title="ከዚህ ስልክ ደውል (Call from Device)"
+                            >
+                              <PhoneCall className="w-3 h-3" />
+                              <span>ደውል</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(c.number, `call_${c.id}`)}
+                              className="p-1 rounded bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                              aria-label="Copy phone number"
+                            >
+                              {copiedId === `call_${c.id}` ? (
+                                <Check className="w-3 h-3 text-emerald-300" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                            {isConfirming ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => void handleDeleteCallLogItem(c.id)}
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  {isDeleting ? (
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    <span>አጥፋ</span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCallId('')}
+                                  className="p-1 rounded bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                                  aria-label="Cancel delete"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCallId(c.id)}
+                                className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                                aria-label="Delete call log"
+                                title="የጥሪ ዝርዝሩን አጥፋ"
                               >
-                                {c.type}
-                              </span>
-                            </div>
-                            <div className="text-[10.5px] font-mono text-slate-400 truncate">
-                              {c.number} • {formatDuration(c.durationSec)}
-                            </div>
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {formatDateTime(c.dateMs)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRemoteRecipientNumber(c.number);
-                              void handleRemoteDeviceAction('place_call');
-                            }}
-                            className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                            title="ከዚህ ስልክ ደውል (Call from Device)"
-                          >
-                            <PhoneCall className="w-3 h-3" />
-                            <span>ደውል</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyText(c.number, `call_${c.id}`)}
-                            className="p-1 rounded bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-                            aria-label="Copy phone number"
-                          >
-                            {copiedId === `call_${c.id}` ? (
-                              <Check className="w-3 h-3 text-emerald-300" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -3962,13 +4202,60 @@ export default function SupportAgentApp() {
                 )}
               </div>
 
-              {/* USSD Screen text display box (Looks like real phone USSD pop-up) */}
-              <div className="rounded-2xl bg-[#090d14] border border-cyan-500/25 p-4 min-h-[120px] max-h-[220px] overflow-y-auto space-y-2 shadow-inner">
-                {ussdTask?.screenText ? (
-                  <pre className="font-sans text-xs text-cyan-100 whitespace-pre-wrap leading-relaxed select-text font-medium">
-                    {ussdTask.screenText}
-                  </pre>
-                ) : ussdBusy || ussdTask?.status === 'queued' || ussdTask?.status === 'dialed' ? (
+              {/* USSD Screen text display box (Looks like real phone USSD pop-up + captured Notification/Toast) */}
+              <div className="rounded-2xl bg-[#090d14] border border-cyan-500/25 p-4 min-h-[120px] max-h-[260px] overflow-y-auto space-y-2.5 shadow-inner relative">
+                {ussdTask?.screenText ? (() => {
+                  const lines = ussdTask.screenText.split('\n');
+                  const mainLines = lines.filter((l) => !/^\[(Notification|Toast)\]/i.test(l.trim()));
+                  const notifLines = lines.filter((l) => /^\[(Notification|Toast)\]/i.test(l.trim()));
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/5">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400/80">
+                          Screen & Notification Output
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(ussdTask.screenText, 'ussd_screen_output')}
+                          className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedId === 'ussd_screen_output' ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-300" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {mainLines.length > 0 && (
+                        <pre className="font-sans text-xs text-cyan-100 whitespace-pre-wrap leading-relaxed select-text font-medium">
+                          {mainLines.join('\n').trim()}
+                        </pre>
+                      )}
+                      {notifLines.length > 0 && (
+                        <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-2.5 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold text-amber-300">
+                            <BellRing className="w-3 h-3" />
+                            <span>የስልኩ Notification / Toast</span>
+                          </div>
+                          {notifLines.map((nl, idx) => (
+                            <p
+                              key={idx}
+                              className="text-[11px] text-amber-100 whitespace-pre-wrap leading-relaxed select-text"
+                            >
+                              {nl}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })() : ussdBusy || ussdTask?.status === 'queued' || ussdTask?.status === 'dialed' ? (
                   <div className="h-24 flex flex-col items-center justify-center gap-2 text-center text-slate-400">
                     <Loader2 className="w-6 h-6 animate-spin text-cyan-400" />
                     <p className="text-[11px]">ስልኩ ላይ የ USSD መስኮት እስኪከፈት በመጠበቅ ላይ...</p>
@@ -4039,6 +4326,204 @@ export default function SupportAgentApp() {
                 >
                   ዝጋ (Dismiss)
                 </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------------- FULL SMS DETAIL & DIRECT DEVICE REPLY MODAL ---------------- */}
+      <AnimatePresence>
+        {selectedSmsMessage && selectedDeviceDetail && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedSmsMessage(null)}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#111723] border border-indigo-400/35 p-4 space-y-3.5 shadow-2xl"
+            >
+              {/* Modal Header */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center flex-wrap gap-1.5">
+                    <span className="text-sm font-bold text-white truncate">
+                      {selectedSmsMessage.senderName || selectedSmsMessage.sender}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        selectedSmsMessage.isOutgoing
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
+                    >
+                      {selectedSmsMessage.isOutgoing ? 'Sent' : 'Inbox'}
+                    </span>
+                    {selectedSmsMessage.isBank && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase">
+                        Bank
+                      </span>
+                    )}
+                    {selectedSmsMessage.deletedOnDevice && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[9px] font-bold">
+                        ከስልኩ Delete ተደርጓል
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    {selectedSmsMessage.sender} •{' '}
+                    {formatDateTime(selectedSmsMessage.createdAt) || selectedSmsMessage.timestamp}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSmsMessage(null)}
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  aria-label="Close SMS detail"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Complete Message Text */}
+              <div className="rounded-2xl bg-[#090d14] border border-white/10 p-3.5 space-y-2">
+                <p className="text-xs text-slate-100 leading-relaxed whitespace-pre-wrap break-words select-text">
+                  {selectedSmsMessage.text}
+                </p>
+                {(selectedSmsMessage.amount ||
+                  selectedSmsMessage.reference ||
+                  selectedSmsMessage.txnId ||
+                  selectedSmsMessage.balance) && (
+                  <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-1.5 text-[10.5px] font-mono text-slate-300">
+                    {selectedSmsMessage.amount && <div>Amount: {selectedSmsMessage.amount}</div>}
+                    {selectedSmsMessage.balance && <div>Balance: {selectedSmsMessage.balance}</div>}
+                    {(selectedSmsMessage.reference || selectedSmsMessage.txnId) && (
+                      <div className="col-span-2 truncate">
+                        Ref: {selectedSmsMessage.reference || selectedSmsMessage.txnId}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Bar (Copy & Delete) */}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(selectedSmsMessage.text, `modal_sms_${selectedSmsMessage.id}`)
+                  }
+                  className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedId === `modal_sms_${selectedSmsMessage.id}` ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Full SMS</span>
+                    </>
+                  )}
+                </button>
+
+                {confirmDeleteSmsId === selectedSmsMessage.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={deletingSmsId === selectedSmsMessage.id}
+                      onClick={() => void handleDeleteSmsItem(selectedSmsMessage.id)}
+                      className="h-9 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {deletingSmsId === selectedSmsMessage.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>በእርግጥ አጥፋ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSmsId('')}
+                      className="h-9 px-2.5 rounded-xl bg-white/10 text-xs font-semibold text-slate-300 cursor-pointer"
+                    >
+                      ተው
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSmsId(selectedSmsMessage.id)}
+                    className="h-9 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-xs font-bold text-rose-200 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>መልዕክቱን አጥፋ</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Direct Reply / Send SMS From This Device */}
+              <div className="rounded-2xl bg-indigo-500/[0.08] border border-indigo-400/30 p-3.5 space-y-2.5">
+                <div className="text-xs font-bold text-indigo-200 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5" />
+                  <span>ከዚህ ስልክ በቀጥታ SMS መልስ ላክ (Send from Device)</span>
+                </div>
+                <input
+                  type="text"
+                  value={smsModalRecipient}
+                  onChange={(e) => setSmsModalRecipient(e.target.value)}
+                  placeholder="ተቀባይ ቁጥር (Recipient Number / Shortcode)"
+                  className="w-full h-9 rounded-xl bg-black/45 border border-white/15 px-3 font-mono text-xs text-white outline-none focus:border-indigo-400"
+                />
+                <textarea
+                  rows={3}
+                  value={smsModalReplyText}
+                  onChange={(e) => setSmsModalReplyText(e.target.value)}
+                  placeholder="መልስዎን ወይም የሚላከውን SMS እዚህ ይጻፉ..."
+                  className="w-full rounded-xl bg-black/45 border border-white/15 p-2.5 text-xs text-white outline-none focus:border-indigo-400 resize-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={remoteActionBusy || !smsModalRecipient.trim()}
+                    onClick={() =>
+                      void handleRemoteDeviceAction('place_call', {
+                        recipient: smsModalRecipient,
+                        fromModal: true,
+                      })
+                    }
+                    className="h-9 px-3 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/40 border border-emerald-400/35 disabled:opacity-45 text-emerald-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>ደውል</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={remoteActionBusy || !smsModalRecipient.trim() || !smsModalReplyText.trim()}
+                    onClick={() =>
+                      void handleRemoteDeviceAction('send_sms', {
+                        recipient: smsModalRecipient,
+                        message: smsModalReplyText,
+                        fromModal: true,
+                      })
+                    }
+                    className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {remoteActionBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>ከዚህ ስልክ SMS ላክ</span>
+                  </button>
+                </div>
+                {smsModalFeedback && (
+                  <p className="text-[11px] font-semibold text-emerald-300">{smsModalFeedback}</p>
+                )}
               </div>
             </div>
           </motion.div>

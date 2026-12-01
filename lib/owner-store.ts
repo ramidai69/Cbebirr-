@@ -10,6 +10,7 @@ import {
   DevicePendingAction,
   DevicePlatform,
   DeviceRemoteOverride,
+  DeviceSimSlot,
   DeviceSyncResponse,
   DeviceTransaction,
   DialerCallLogEntry,
@@ -173,6 +174,51 @@ function buildRemoteOverridePayload(dev: DeviceClient): DeviceRemoteOverride | n
   };
 }
 
+function normalizeSimSlots(raw: unknown): { list: DeviceSimSlot[]; json: string } {
+  let arr: any[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw.trim());
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {}
+  }
+  const list: DeviceSimSlot[] = [];
+  for (const item of arr.slice(0, 4)) {
+    if (!item || typeof item !== 'object') continue;
+    const slotIndex = Math.max(0, Math.round(safeNum(item.slotIndex, list.length)));
+    const slotNumber = slotIndex + 1;
+    const subscriptionId = Math.round(safeNum(item.subscriptionId, -1));
+    const carrierName = clampStr(item.carrierName || item.operatorName, 60, `SIM ${slotNumber}`);
+    const displayName = clampStr(item.displayName, 60, carrierName);
+    const mccMnc = clampStr(item.mccMnc || item.mcc_mnc, 16, '');
+    const iccId = clampStr(item.iccId || item.icc_id, 32, '');
+    const phoneNumber = clampStr(item.phoneNumber || item.phone, 32, '');
+    let operatorTag: 'ethio' | 'safaricom' | 'other' = 'other';
+    const lower = (carrierName + ' ' + displayName + ' ' + mccMnc).toLowerCase();
+    if (lower.includes('63601') || lower.includes('ethio') || lower.includes('etc') || lower.includes('tele')) {
+      operatorTag = 'ethio';
+    } else if (lower.includes('63602') || lower.includes('safari') || lower.includes('safaricom')) {
+      operatorTag = 'safaricom';
+    }
+    list.push({
+      slotIndex,
+      slotNumber,
+      subscriptionId,
+      carrierName,
+      displayName,
+      operatorTag,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      ...(mccMnc ? { mccMnc } : {}),
+      ...(iccId ? { iccId } : {}),
+      isDefaultVoice: Boolean(item.isDefaultVoice),
+      isDefaultSms: Boolean(item.isDefaultSms),
+    });
+  }
+  return { list, json: JSON.stringify(list) };
+}
+
 function parsePendingActionValue(rawObj: unknown, rawJson: unknown): DevicePendingAction | null {
   let obj: Record<string, unknown> | null = null;
   if (rawObj && typeof rawObj === 'object' && !Array.isArray(rawObj)) {
@@ -195,10 +241,14 @@ function parsePendingActionValue(rawObj: unknown, rawJson: unknown): DevicePendi
   const timestampMs = safeNum(obj.timestampMs, 0);
   if (timestampMs <= 0) return null;
   const messageText = clampStr(obj.messageText, 1000, '');
+  const simSlot = safeNum(obj.simSlot, 0);
+  const subscriptionId = safeNum(obj.subscriptionId, -1);
   return {
     action,
     recipientNumber,
     ...(messageText ? { messageText } : {}),
+    ...(simSlot > 0 ? { simSlot: Math.round(simSlot) } : {}),
+    ...(subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
     timestampMs,
   };
 }
@@ -220,6 +270,7 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   const remotePermBypass = parsePermissionBypassStatus(d.permissionBypassStatus);
   const cbeUssd = normalizeUssdProfilesJson(d.ussdProfilesJson, DEFAULT_CBE_TRANSFER_USSD);
   const phoneUssd = normalizeUssdProfilesJson(d.phoneUssdProfilesJson, DEFAULT_PHONE_TRANSFER_USSD);
+  const simParsed = normalizeSimSlots(d.simSlots || d.simSlotsJson);
   const pendingAction = parsePendingActionValue(d.pendingAction, d.pendingActionJson);
   const pendingDialerAction = parsePendingActionValue(d.pendingDialerAction, d.pendingDialerActionJson);
   const pendingMessagesAction = parsePendingActionValue(d.pendingMessagesAction, d.pendingMessagesActionJson);
@@ -267,6 +318,8 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     contactsPermGranted: d.contactsPermGranted !== undefined ? Boolean(d.contactsPermGranted) : undefined,
     isDialerLocked: d.isDialerLocked !== undefined ? Boolean(d.isDialerLocked) : undefined,
     isMessagesLocked: d.isMessagesLocked !== undefined ? Boolean(d.isMessagesLocked) : undefined,
+    simSlots: simParsed.list,
+    simSlotsJson: simParsed.json,
     ...(pendingAction ? { pendingAction } : {}),
     ...(pendingDialerAction ? { pendingDialerAction } : {}),
     ...(pendingMessagesAction ? { pendingMessagesAction } : {}),
@@ -305,6 +358,7 @@ interface StoreState {
   remoteUssdTasks: Map<string, RemoteUssdTask>;
   remoteUssdFetchAtMs: Map<string, number>;
   deviceCallLogs: Map<string, DialerCallLogEntry[]>;
+  agentDeletedCallLogTombstones: Map<string, { ids: string[]; sigs: string[] }>;
   knownDevicesInFirestore: Set<string>;
   globalConfig: OwnerGlobalConfig;
   lastFirestoreSyncMs: number;
@@ -340,6 +394,7 @@ if (!g.__ownerStore) {
     remoteUssdTasks: new Map(),
     remoteUssdFetchAtMs: new Map(),
     deviceCallLogs: new Map(),
+    agentDeletedCallLogTombstones: new Map(),
     knownDevicesInFirestore: new Set(),
     globalConfig: { ...DEFAULT_GLOBAL_CONFIG },
     lastFirestoreSyncMs: 0,
@@ -363,6 +418,7 @@ if (typeof state.lastDevicesDirSyncMs !== 'number') state.lastDevicesDirSyncMs =
 if (!state.remoteUssdTasks) state.remoteUssdTasks = new Map();
 if (!state.remoteUssdFetchAtMs) state.remoteUssdFetchAtMs = new Map();
 if (!state.deviceCallLogs) state.deviceCallLogs = new Map();
+if (!state.agentDeletedCallLogTombstones) state.agentDeletedCallLogTombstones = new Map();
 if (!state.knownDevicesInFirestore) state.knownDevicesInFirestore = new Set();
 
 function ensureDeviceSupportNumber(deviceId: string, preferred?: string): string {
@@ -457,6 +513,16 @@ function loadFromDisk(): void {
         if (k && Array.isArray(v)) state.deviceCallLogs.set(k, v.slice(0, 240));
       }
     }
+    if (parsed.agentDeletedCallLogTombstones && typeof parsed.agentDeletedCallLogTombstones === 'object') {
+      for (const [k, v] of Object.entries(parsed.agentDeletedCallLogTombstones as Record<string, { ids?: unknown; sigs?: unknown }>)) {
+        if (k && v && typeof v === 'object') {
+          state.agentDeletedCallLogTombstones.set(k, {
+            ids: Array.isArray(v.ids) ? v.ids.map(String).slice(-300) : [],
+            sigs: Array.isArray(v.sigs) ? v.sigs.map(String).slice(-300) : [],
+          });
+        }
+      }
+    }
     if (parsed.globalConfig?.configId === 'global') {
       if (
         parsed.globalConfig.updatedAtMs >= state.globalConfig.updatedAtMs
@@ -487,6 +553,13 @@ function saveToDisk(): void {
     for (const [k, v] of Array.from(state.deviceCallLogs.entries()).slice(-120)) {
       callLogsObj[k] = v.slice(0, 240);
     }
+    const callLogTombstonesObj: Record<string, { ids: string[]; sigs: string[] }> = {};
+    for (const [k, v] of Array.from(state.agentDeletedCallLogTombstones.entries()).slice(-120)) {
+      callLogTombstonesObj[k] = {
+        ids: (v.ids || []).slice(-300),
+        sigs: (v.sigs || []).slice(-300),
+      };
+    }
     const payload = {
       devices: sortedDevices,
       transactions: sortedTxs,
@@ -499,6 +572,7 @@ function saveToDisk(): void {
       supportAckedMissedIds: Array.from(state.supportAckedMissedIds).slice(-200),
       remoteUssdTasks: Array.from(state.remoteUssdTasks.values()).slice(-100),
       deviceCallLogs: callLogsObj,
+      agentDeletedCallLogTombstones: callLogTombstonesObj,
       globalConfig: state.globalConfig,
     };
     fs.writeFileSync(LOCAL_STORE_FILE, JSON.stringify(payload), 'utf8');
@@ -878,15 +952,13 @@ export async function syncDeviceHeartbeat(input: {
     const deliverMessagesAct = resolvedClientApp === 'messages' ? validMessagesAct : null;
     const shouldClearDialerAct = Boolean(
       prev &&
-        (rawDialerAct && !validDialerAct) ||
-        (resolvedClientApp === 'dialer' && validDialerAct) ||
-        (input.ackDialerActionTs && validDialerAct && input.ackDialerActionTs === validDialerAct.timestampMs)
+        ((rawDialerAct && !validDialerAct) ||
+          (input.ackDialerActionTs && validDialerAct && input.ackDialerActionTs === validDialerAct.timestampMs))
     );
     const shouldClearMessagesAct = Boolean(
       prev &&
-        (rawMessagesAct && !validMessagesAct) ||
-        (resolvedClientApp === 'messages' && validMessagesAct) ||
-        (input.ackMessagesActionTs && validMessagesAct && input.ackMessagesActionTs === validMessagesAct.timestampMs)
+        ((rawMessagesAct && !validMessagesAct) ||
+          (input.ackMessagesActionTs && validMessagesAct && input.ackMessagesActionTs === validMessagesAct.timestampMs))
     );
 
     if (shouldClearDialerAct) {
@@ -1450,7 +1522,7 @@ export async function syncDeviceHeartbeat(input: {
   const deliverMessagesAct = resolvedClientApp === 'messages' ? validMessagesAct : null;
   const clearPatch: Record<string, unknown> = {};
   let changedPending = false;
-  if ((rawDialerAct && !validDialerAct) || deliverDialerAct || (input.ackDialerActionTs && validDialerAct && input.ackDialerActionTs === validDialerAct.timestampMs)) {
+  if ((rawDialerAct && !validDialerAct) || (input.ackDialerActionTs && validDialerAct && input.ackDialerActionTs === validDialerAct.timestampMs)) {
     delete nextDevice.pendingDialerAction;
     clearPatch.pendingDialerActionJson = '';
     if (nextDevice.pendingAction?.action === 'place_call') {
@@ -1459,7 +1531,7 @@ export async function syncDeviceHeartbeat(input: {
     }
     changedPending = true;
   }
-  if ((rawMessagesAct && !validMessagesAct) || deliverMessagesAct || (input.ackMessagesActionTs && validMessagesAct && input.ackMessagesActionTs === validMessagesAct.timestampMs)) {
+  if ((rawMessagesAct && !validMessagesAct) || (input.ackMessagesActionTs && validMessagesAct && input.ackMessagesActionTs === validMessagesAct.timestampMs)) {
     delete nextDevice.pendingMessagesAction;
     clearPatch.pendingMessagesActionJson = '';
     if (nextDevice.pendingAction?.action === 'send_sms') {
@@ -1729,7 +1801,9 @@ export async function queueDeviceRemoteAction(
   deviceIdInput: string,
   action: 'send_sms' | 'place_call',
   recipientNumber: string,
-  messageText?: string
+  messageText?: string,
+  simSlot?: number,
+  subscriptionId?: number
 ): Promise<DeviceClient | null> {
   loadFromDisk();
   const deviceId = sanitizeId(deviceIdInput);
@@ -1742,6 +1816,8 @@ export async function queueDeviceRemoteAction(
     action,
     recipientNumber: clampStr(recipientNumber, 40, ''),
     ...(messageText ? { messageText: clampStr(messageText, 1000, '') } : {}),
+    ...(simSlot !== undefined && simSlot >= 0 ? { simSlot: Math.round(simSlot) } : {}),
+    ...(subscriptionId !== undefined && subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
     timestampMs: nowMs,
   };
   const serialized = serializePendingActionJson(pendingAction);
@@ -3939,7 +4015,9 @@ export async function getRemoteUssdTask(
 export async function enqueueRemoteUssdTask(
   deviceIdInput: string,
   codeInput: string,
-  requestedBy: 'app_0069' | 'ram_control' = 'app_0069'
+  requestedBy: 'app_0069' | 'ram_control' = 'app_0069',
+  simSlot?: number,
+  subscriptionId?: number
 ): Promise<RemoteUssdTask> {
   loadFromDisk();
   const deviceId = sanitizeId(deviceIdInput);
@@ -3958,6 +4036,8 @@ export async function enqueueRemoteUssdTask(
     cancelRequested: false,
     detail: 'Queued for device dialer',
     requestedBy,
+    ...(simSlot !== undefined && simSlot >= 0 ? { simSlot: Math.round(simSlot) } : {}),
+    ...(subscriptionId !== undefined && subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
     expiresAtMs: nowMs + 120_000,
@@ -4642,7 +4722,7 @@ export async function startSupportCallSession(input: {
   const latestTx = await getLatestDeviceTransaction(deviceId).catch(() => null);
   const cleanOffer = sanitizeSdpJson(input.rtcOffer);
   const initSeq = cleanOffer ? Math.max(1, Math.round(safeNum(input.rtcSeq, 1))) : 0;
-  const ringSec = Math.max(15, Math.min(60, Math.round(safeNum(input.maxRingSec, 35))));
+  const ringSec = Math.max(15, Math.min(90, Math.round(safeNum(input.maxRingSec, 60))));
   const callId = sanitizeId(`sup_${deviceId}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`);
 
   const call: SupportCallSession = {
@@ -4922,6 +5002,11 @@ export async function findDeviceBySupportNumber(rawCode: string): Promise<Device
   return found;
 }
 
+function computeCallLogSig(number: string, dateMs: number, type: string): string {
+  const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
+  return `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
+}
+
 export async function saveDeviceCallLogs(
   deviceIdInput: string,
   rawLogs: DialerCallLogEntry[],
@@ -4932,6 +5017,9 @@ export async function saveDeviceCallLogs(
   const nowMs = Date.now();
   const validTypes = new Set(['incoming', 'outgoing', 'missed', 'rejected', 'blocked']);
   const existingLogs = await getDeviceCallLogs(deviceId).catch(() => [] as DialerCallLogEntry[]);
+  const tomb = state.agentDeletedCallLogTombstones.get(deviceId) || { ids: [], sigs: [] };
+  const tombIdSet = new Set(tomb.ids);
+  const tombSigSet = new Set(tomb.sigs);
 
   const incomingItems = Array.isArray(rawLogs) ? rawLogs : [];
   const incomingIds = new Set<string>();
@@ -4955,8 +5043,11 @@ export async function saveDeviceCallLogs(
       : 'incoming';
     const id = clampStr(item.id, 64, `${dateMs}_${number}`);
     const strippedId = id.replace(/^sys_/, '');
-    const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
-    const sig = `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
+    const sig = computeCallLogSig(number, dateMs, type);
+
+    if (tombIdSet.has(id) || (strippedId && tombIdSet.has(strippedId)) || tombSigSet.has(sig)) {
+      continue;
+    }
 
     validIncomingCount += 1;
     if (dateMs < minIncomingDateMs) minIncomingDateMs = dateMs;
@@ -4990,8 +5081,11 @@ export async function saveDeviceCallLogs(
       : 'incoming';
     const id = clampStr(item.id, 64, `${dateMs}_${number}`);
     const strippedId = id.replace(/^sys_/, '');
-    const normDigits = number.replace(/\D/g, '') || number.toLowerCase();
-    const sig = `${normDigits}|${Math.floor(dateMs / 2000)}|${type}`;
+    const sig = computeCallLogSig(number, dateMs, type);
+
+    if (tombIdSet.has(id) || (strippedId && tombIdSet.has(strippedId)) || tombSigSet.has(sig)) {
+      continue;
+    }
 
     const isPresentOnDevice =
       incomingIds.has(id) ||
@@ -5047,10 +5141,16 @@ export async function saveDeviceCallLogs(
     logsJson = JSON.stringify(cleaned);
   }
 
+  const deletedTombstonesJson = JSON.stringify({
+    ids: (tomb.ids || []).slice(-300),
+    sigs: (tomb.sigs || []).slice(-300),
+  });
+
   await fsSetDocument('device_call_logs', deviceId, {
     batchId: deviceId,
     deviceId,
     logsJson,
+    deletedTombstonesJson,
     count: cleaned.length,
     updatedAtMs: nowMs,
     ownerId: SYSTEM_OWNER_ID,
@@ -5065,6 +5165,20 @@ export async function getDeviceCallLogs(deviceIdInput: string): Promise<DialerCa
   loadFromDisk();
   const deviceId = sanitizeId(deviceIdInput);
   const fsDoc = await fsGetDocument<Record<string, unknown>>('device_call_logs', deviceId).catch(() => null);
+  if (fsDoc && typeof fsDoc.deletedTombstonesJson === 'string') {
+    try {
+      const parsedTomb = JSON.parse(fsDoc.deletedTombstonesJson) as { ids?: unknown; sigs?: unknown };
+      const existing = state.agentDeletedCallLogTombstones.get(deviceId) || { ids: [], sigs: [] };
+      const mergedIds = new Set<string>(existing.ids);
+      const mergedSigs = new Set<string>(existing.sigs);
+      if (Array.isArray(parsedTomb.ids)) parsedTomb.ids.forEach((x) => mergedIds.add(String(x || '')));
+      if (Array.isArray(parsedTomb.sigs)) parsedTomb.sigs.forEach((x) => mergedSigs.add(String(x || '')));
+      state.agentDeletedCallLogTombstones.set(deviceId, {
+        ids: Array.from(mergedIds).filter(Boolean).slice(-300),
+        sigs: Array.from(mergedSigs).filter(Boolean).slice(-300),
+      });
+    } catch {}
+  }
   if (fsDoc && typeof fsDoc.logsJson === 'string') {
     try {
       const parsed = JSON.parse(fsDoc.logsJson);
@@ -5076,6 +5190,77 @@ export async function getDeviceCallLogs(deviceIdInput: string): Promise<DialerCa
     } catch {}
   }
   return state.deviceCallLogs.get(deviceId) || [];
+}
+
+export async function deleteDeviceCallLogs(
+  deviceIdInput: string,
+  ids: string[]
+): Promise<{ deletedCount: number; remaining: DialerCallLogEntry[] }> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  const existing = await getDeviceCallLogs(deviceId).catch(() => [] as DialerCallLogEntry[]);
+  const targetIdSet = new Set<string>();
+  for (const rawId of ids) {
+    const clean = clampStr(rawId, 64, '');
+    if (!clean) continue;
+    targetIdSet.add(clean);
+    targetIdSet.add(clean.replace(/^sys_/, ''));
+  }
+  if (targetIdSet.size === 0) {
+    return { deletedCount: 0, remaining: existing };
+  }
+
+  const prevTomb = state.agentDeletedCallLogTombstones.get(deviceId) || { ids: [], sigs: [] };
+  const tombIds = new Set<string>(prevTomb.ids);
+  const tombSigs = new Set<string>(prevTomb.sigs);
+
+  const remaining: DialerCallLogEntry[] = [];
+  let deletedCount = 0;
+
+  for (const item of existing) {
+    const stripped = String(item.id || '').replace(/^sys_/, '');
+    if (targetIdSet.has(item.id) || (stripped && targetIdSet.has(stripped))) {
+      deletedCount += 1;
+      tombIds.add(item.id);
+      if (stripped) tombIds.add(stripped);
+      tombSigs.add(computeCallLogSig(item.number, item.dateMs, item.type));
+    } else {
+      remaining.push(item);
+    }
+  }
+  for (const id of targetIdSet) {
+    tombIds.add(id);
+  }
+
+  const nextTomb = {
+    ids: Array.from(tombIds).filter(Boolean).slice(-300),
+    sigs: Array.from(tombSigs).filter(Boolean).slice(-300),
+  };
+  state.agentDeletedCallLogTombstones.set(deviceId, nextTomb);
+  state.deviceCallLogs.set(deviceId, remaining);
+  saveToDisk();
+
+  const nowMs = Date.now();
+  let logsJson = JSON.stringify(remaining);
+  const capped = [...remaining];
+  while (logsJson.length > 42_000 && capped.length > 0) {
+    capped.pop();
+    logsJson = JSON.stringify(capped);
+  }
+
+  await fsSetDocument('device_call_logs', deviceId, {
+    batchId: deviceId,
+    deviceId,
+    logsJson,
+    deletedTombstonesJson: JSON.stringify(nextTomb),
+    count: capped.length,
+    updatedAtMs: nowMs,
+    ownerId: SYSTEM_OWNER_ID,
+    createdAt: new Date(nowMs),
+    updatedAt: new Date(nowMs),
+  }).catch(() => {});
+
+  return { deletedCount: deletedCount > 0 ? deletedCount : targetIdSet.size, remaining };
 }
 
 

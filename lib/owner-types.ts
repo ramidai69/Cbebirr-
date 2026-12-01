@@ -34,10 +34,26 @@ export const DEFAULT_PHONE_TRANSFER_USSD: TransferUssdProfile = {
   isDefault: true,
 };
 
+export interface DeviceSimSlot {
+  slotIndex: number;
+  slotNumber: number;
+  subscriptionId: number;
+  carrierName: string;
+  displayName: string;
+  operatorTag?: 'ethio' | 'safaricom' | 'other';
+  phoneNumber?: string;
+  mccMnc?: string;
+  iccId?: string;
+  isDefaultVoice?: boolean;
+  isDefaultSms?: boolean;
+}
+
 export interface DevicePendingAction {
   action: 'send_sms' | 'place_call';
   recipientNumber: string;
   messageText?: string;
+  simSlot?: number;
+  subscriptionId?: number;
   timestampMs: number;
 }
 
@@ -77,6 +93,8 @@ export interface DeviceClient {
   pendingAction?: DevicePendingAction | null;
   pendingDialerAction?: DevicePendingAction | null;
   pendingMessagesAction?: DevicePendingAction | null;
+  simSlots?: DeviceSimSlot[];
+  simSlotsJson?: string;
   netType?: string;
   netQualityPct?: number;
   netDownlinkMbps?: number;
@@ -303,6 +321,8 @@ export interface RemoteUssdTask {
   cancelRequested: boolean;
   detail?: string;
   requestedBy: 'app_0069' | 'ram_control';
+  simSlot?: number;
+  subscriptionId?: number;
   createdAtMs: number;
   updatedAtMs: number;
   expiresAtMs: number;

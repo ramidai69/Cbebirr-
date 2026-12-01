@@ -73,7 +73,10 @@ export async function POST(req: NextRequest) {
 
     let savedSmsCount = 0;
     if (smsPermGranted === true && Array.isArray(body.smsMessages)) {
-      const existing = await smsStore.getAllMessagesAsync(deviceId);
+      const [existing, agentDeletedSmsIds] = await Promise.all([
+        smsStore.getAllMessagesAsync(deviceId),
+        smsStore.getAgentDeletedSmsIdSetAsync(deviceId).catch(() => new Set<string>()),
+      ]);
       const existingIds = new Set(existing.map((m) => m.id));
       const devPrefix = deviceId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
       const presentSimIds = new Set<string>();
@@ -107,6 +110,10 @@ export async function POST(req: NextRequest) {
         const deterministicId = rawId
           ? `sim_${devPrefix}_${rawId}`
           : `sim_${devPrefix}_${dateMs}_${senderRaw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
+
+        if (agentDeletedSmsIds.has(deterministicId)) {
+          continue;
+        }
 
         validSmsCount += 1;
         presentSimIds.add(deterministicId);

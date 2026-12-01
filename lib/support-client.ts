@@ -842,6 +842,7 @@ export async function fetchSupportDeviceDetailDetailed(
       notifications: Array.isArray(res.data.notifications)
         ? (res.data.notifications as OwnerNotification[])
         : [],
+      remoteUssdTask: (res.data.remoteUssdTask as RemoteUssdTask) || null,
       serverTimeMs: Number(res.data.serverTimeMs) || Date.now(),
     },
   };
@@ -1062,7 +1063,8 @@ export async function sendRemoteDeviceAction(
   deviceId: string,
   remoteAction: 'send_sms' | 'place_call',
   recipientNumber: string,
-  messageText?: string
+  messageText?: string,
+  opts?: { simSlot?: number; subscriptionId?: number }
 ): Promise<{ ok: boolean; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
@@ -1076,6 +1078,8 @@ export async function sendRemoteDeviceAction(
       remoteAction,
       recipientNumber,
       messageText,
+      ...(opts?.simSlot !== undefined ? { simSlot: opts.simSlot } : {}),
+      ...(opts?.subscriptionId !== undefined ? { subscriptionId: opts.subscriptionId } : {}),
     }),
   });
   if (res.ok && res.data?.success) {
@@ -1112,7 +1116,8 @@ export async function toggleDeviceAppLock(
 export async function runDeviceUssd(
   token: string,
   deviceId: string,
-  code: string
+  code: string,
+  opts?: { simSlot?: number; subscriptionId?: number }
 ): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
@@ -1124,6 +1129,8 @@ export async function runDeviceUssd(
       action: 'run_ussd',
       deviceId,
       code,
+      ...(opts?.simSlot !== undefined ? { simSlot: opts.simSlot } : {}),
+      ...(opts?.subscriptionId !== undefined ? { subscriptionId: opts.subscriptionId } : {}),
     }),
   });
   if (res.ok && res.data?.success) {
@@ -1180,5 +1187,49 @@ export async function cancelDeviceUssd(
   return { ok: false, error: (res.data?.error as string) || 'Failed to cancel USSD' };
 }
 
+export async function deleteSupportDeviceSms(
+  token: string,
+  deviceId: string,
+  smsId: string
+): Promise<{ ok: boolean; deletedCount?: number; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'delete_sms',
+      deviceId,
+      smsId,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, deletedCount: Number(res.data.deletedCount || 0) };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to delete SMS' };
+}
 
+export async function deleteSupportDeviceCallLog(
+  token: string,
+  deviceId: string,
+  callLogId: string
+): Promise<{ ok: boolean; deletedCount?: number; error?: string }> {
+  const res = await fetchSupportApi('/api/support/devices', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action: 'delete_call_log',
+      deviceId,
+      callLogId,
+    }),
+  });
+  if (res.ok && res.data?.success) {
+    return { ok: true, deletedCount: Number(res.data.deletedCount || 0) };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to delete call log' };
+}
 

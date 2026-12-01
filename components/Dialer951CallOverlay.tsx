@@ -30,6 +30,7 @@ import {
   UserPlus,
   Video,
   Volume2,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { getOwnerApiBaseUrl } from '@/lib/owner-types';
@@ -53,6 +54,7 @@ import {
   AiTrainingPair,
   BUILTIN_951_AUDIO_CLIPS,
   CustomAudioRecord,
+  CONFIG_951_STORAGE_KEY,
   DEFAULT_951_CONFIG,
   Mp3StepItem,
   Support951Config,
@@ -407,7 +409,9 @@ export function Dialer951CallOverlay({
   }, [pairedDeviceIdProp]);
 
   const resolveSupportDeviceId = useCallback(() => {
-    return pairedDeviceIdRef.current || getOrCreateOwnerDeviceId();
+    const paired = (pairedDeviceIdRef.current || '').trim();
+    if (paired.length >= 6) return paired;
+    return getOrCreateOwnerDeviceId();
   }, []);
 
   useEffect(() => {
@@ -1651,7 +1655,7 @@ export function Dialer951CallOverlay({
         // Keep exact Hold MP3 playing while CBESupport APK rings
         void playAudioClipById(cfg.holdClipId, true, true);
 
-        const deviceId = resolveSupportDeviceId();
+        let activeCallerDeviceId = resolveSupportDeviceId();
 
         const peer = new LiveRtcPeer({
           onStatus: (st) => {
@@ -1681,7 +1685,7 @@ export function Dialer951CallOverlay({
           },
           onIceRestartNeeded: (offerJson, seq) => {
             if (!openRef.current || !supportCallIdRef.current) return;
-            void pushSupportSignalAsCaller(deviceId, supportCallIdRef.current, {
+            void pushSupportSignalAsCaller(activeCallerDeviceId, supportCallIdRef.current, {
               rtcOffer: offerJson,
               rtcSeq: seq,
               callerMicMuted: mutedRef.current,
@@ -1729,8 +1733,9 @@ export function Dialer951CallOverlay({
           } catch {}
 
           const snap = bankingContextRef.current;
-          const startRes = await startSupportQueueCallDetailed({
-            deviceId,
+          const effectiveRingSec = Math.max(15, Math.min(90, cfg.supportApp.maxRingSec || 60));
+          const buildStartPayload = (devId: string) => ({
+            deviceId: devId,
             deviceName,
             userName: snap.userName || 'CBEBirr User',
             phoneNumber: snap.phoneNumber || '',
@@ -1738,13 +1743,24 @@ export function Dialer951CallOverlay({
             balance: Number(snap.balance || 0),
             rtcOffer: offerJson,
             rtcSeq: 1,
-            maxRingSec: cfg.supportApp.maxRingSec || 25,
+            maxRingSec: effectiveRingSec,
           });
+          let startRes = await startSupportQueueCallDetailed(buildStartPayload(activeCallerDeviceId));
+          if (!startRes.ok && !startRes.networkBusy) {
+            const fallbackDeviceId = getOrCreateOwnerDeviceId();
+            if (fallbackDeviceId && fallbackDeviceId !== activeCallerDeviceId) {
+              const retryRes = await startSupportQueueCallDetailed(buildStartPayload(fallbackDeviceId));
+              if (retryRes.ok && retryRes.supportCall?.callId) {
+                activeCallerDeviceId = fallbackDeviceId;
+                startRes = retryRes;
+              }
+            }
+          }
           const started = startRes.supportCall;
 
           if (!openRef.current || menuLoopEpochRef.current !== actionEpoch) {
             if (started?.callId) {
-              void endSupportQueueCallAsCaller(deviceId, started.callId, 'ended');
+              void endSupportQueueCallAsCaller(activeCallerDeviceId, started.callId, 'ended');
             }
             cleanupSupportRtc();
             secretDialLockRef.current = false;
@@ -1771,8 +1787,7 @@ export function Dialer951CallOverlay({
           supportCallIdRef.current = cid;
           supportAppliedSeqRef.current = 0;
           supportAppliedAnswerRef.current = '';
-          supportTimeoutAtRef.current =
-            Date.now() + Math.max(15, Math.min(60, cfg.supportApp.maxRingSec || 30)) * 1000;
+          supportTimeoutAtRef.current = Date.now() + effectiveRingSec * 1000;
           secretDialLockRef.current = false;
 
           let pollBusy = false;
@@ -1781,7 +1796,7 @@ export function Dialer951CallOverlay({
           supportPollTimerRef.current = window.setInterval(() => {
             if (pollBusy || !openRef.current || supportCallIdRef.current !== cid) return;
             pollBusy = true;
-            void fetchSupportQueueCallAsCallerDetailed(deviceId, cid)
+            void fetchSupportQueueCallAsCallerDetailed(activeCallerDeviceId, cid)
               .then(async (pollRes) => {
                 if (!openRef.current || supportCallIdRef.current !== cid) return;
                 if (pollRes.networkBusy) {
@@ -3086,6 +3101,18 @@ export function Dialer951StudioDrawer({
     window.setTimeout(() => setSavedNotice(''), 2500);
   };
 
+  const handleResetStudioToDefaults = () => {
+    try {
+      window.localStorage.removeItem(CONFIG_951_STORAGE_KEY);
+    } catch {}
+    resetFirst951Welcome();
+    setCfg(DEFAULT_951_CONFIG);
+    setAiTestReply('');
+    setAiTestError('');
+    setSavedNotice('የ951 ስቱዲዮ ቅንብሮች ወደ መጀመሪያው (Default) ተመልሰዋል!');
+    window.setTimeout(() => setSavedNotice(''), 3000);
+  };
+
   if (!open) return null;
 
   return (
@@ -3110,18 +3137,29 @@ export function Dialer951StudioDrawer({
             <p className="text-[11px] text-slate-500">MP3 መቆጣጠሪያ + AI ረዳት + በጀርባ መደወያ</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            save951Config(cfg);
-            onClose();
-            onStartTest951Call();
-          }}
-          className="px-3.5 py-2 rounded-xl bg-[#19b264] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-        >
-          <Phone className="w-3.5 h-3.5" />
-          <span>951 ደውል</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleResetStudioToDefaults}
+            className="px-2.5 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-xs font-semibold text-purple-700 flex items-center gap-1 cursor-pointer"
+            title="ሁሉንም የ951 ቅንብሮች ወደ መጀመሪያው መልስ (Reset Default)"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              save951Config(cfg);
+              onClose();
+              onStartTest951Call();
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#19b264] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Phone className="w-3.5 h-3.5" />
+            <span>951 ደውል</span>
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation: MP3 & Call vs AI Training vs Full Amharic Help Guide */}
@@ -4166,15 +4204,15 @@ export function Dialer951StudioDrawer({
                 </label>
                 <input
                   type="number"
-                  min={10}
-                  max={60}
-                  value={cfg.supportApp?.maxRingSec ?? 25}
+                  min={15}
+                  max={90}
+                  value={cfg.supportApp?.maxRingSec ?? 60}
                   onChange={(e) =>
                     setCfg((prev) => ({
                       ...prev,
                       supportApp: {
                         ...(prev.supportApp || DEFAULT_951_CONFIG.supportApp),
-                        maxRingSec: Math.max(10, Math.min(60, Number(e.target.value) || 25)),
+                        maxRingSec: Math.max(15, Math.min(90, Number(e.target.value) || 60)),
                       },
                     }))
                   }
