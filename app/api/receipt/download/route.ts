@@ -7,6 +7,7 @@ import { jsPDF } from 'jspdf';
 export const dynamic = 'force-dynamic';
 import { getReceiptAsync } from '@/lib/receipt-store';
 import { generateMatchedSquareQrPngBuffer } from '@/lib/styled-qr';
+import { amountToWords, wrapReceiptLines } from '@/lib/receipt-format';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -16,52 +17,6 @@ function escapeXml(unsafe: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-function numberToWords(num: number): string {
-  if (isNaN(num) || num <= 0) return 'Zero';
-  const ones = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
-    'Seventeen', 'Eighteen', 'Nineteen',
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  function convertChunk(n: number): string {
-    if (n === 0) return '';
-    if (n < 20) return ones[n];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + ones[n % 10] : '');
-    return ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' ' + convertChunk(n % 100) : '');
-  }
-
-  const intPart = Math.floor(num);
-  if (intPart === 0) return 'Zero';
-
-  const thousands = ['', 'Thousand', 'Million', 'Billion'];
-  let chunkIdx = 0;
-  let temp = intPart;
-  const parts: string[] = [];
-
-  while (temp > 0) {
-    const chunk = temp % 1000;
-    if (chunk !== 0) {
-      const chunkStr = convertChunk(chunk);
-      const label = thousands[chunkIdx];
-      parts.unshift(label ? `${chunkStr} ${label}` : chunkStr);
-    }
-    temp = Math.floor(temp / 1000);
-    chunkIdx++;
-  }
-
-  return parts.join(' ');
-}
-
-function amountToWords(num: number): string {
-  const intPart = Math.floor(num);
-  const centsPart = Math.round((num - intPart) * 100);
-  const intWords = numberToWords(intPart);
-  const centsWords = centsPart > 0 ? numberToWords(centsPart) : 'Zero';
-  return `${intWords} ETB and ${centsWords} Cents .`;
 }
 
 export async function GET(req: NextRequest) {
@@ -81,22 +36,30 @@ export async function GET(req: NextRequest) {
     }
     const userAcc = rawAcc;
     const bank = searchParams.get('bank') || (stored && stored.bank) || '';
-    const reason = searchParams.get('reason') || (stored && stored.reason) || 'Wallet Transfer';
+    const reason = searchParams.get('reason') || (stored && stored.reason) || 'Customer transfer to CBE account';
     const format = searchParams.get('format') || 'pdf';
     const inline = searchParams.get('inline') === '1' || searchParams.get('inline') === 'true';
 
-    const numericAmt = parseFloat(rawAmt) || 740.0;
+    const parsedAmt = parseFloat(rawAmt);
+    const numericAmt = !isNaN(parsedAmt) && parsedAmt >= 0 ? parsedAmt : 0;
     const formattedAmt = numericAmt.toFixed(2);
     const resolvedRef = stored?.ref || ref;
+    const orderId = searchParams.get('orderId') || stored?.orderId || resolvedRef;
     const feeParam = searchParams.get('fee') || searchParams.get('serviceCharge') || (stored && stored.serviceCharge);
     const vatParam = searchParams.get('vat') || (stored && stored.vat);
     const totalPaidParam = searchParams.get('totalPaid') || (stored && stored.totalPaidAmount);
 
-    const isBankOrWallet = Boolean(bank) || Boolean(feeParam) || (reason && (reason.toLowerCase().includes('bank') || reason.toLowerCase().includes('wallet')));
+    const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
+    const isBankOrWallet =
+      Boolean(cleanDestBank) ||
+      Boolean(feeParam && parseFloat(String(feeParam)) > 0) ||
+      (reason && (reason.toLowerCase().includes('bank') || reason.toLowerCase().includes('wallet')));
+
     let serviceCharge = '0.00';
     let vatAmount = '0.00';
     let totalPaid = formattedAmt;
-    let amountInWordsString = amountToWords(numericAmt);
+    // Strictly convert ONLY the actual transferred principal amount (excluding transaction fee & VAT)
+    const amountInWordsString = amountToWords(numericAmt);
 
     if (isBankOrWallet) {
       if (feeParam && !isNaN(parseFloat(feeParam)) && parseFloat(feeParam) > 0) {
@@ -106,7 +69,6 @@ export async function GET(req: NextRequest) {
         serviceCharge = sc >= 0.005 && sc < 0.01 ? '0.01' : sc.toFixed(2);
         vatAmount = v.toFixed(2);
         totalPaid = td.toFixed(2);
-        amountInWordsString = amountToWords(td);
       } else {
         const sc = Math.max(0.005, +(numericAmt * 0.005).toFixed(5));
         const v = +(sc * 0.15).toFixed(5);
@@ -114,7 +76,6 @@ export async function GET(req: NextRequest) {
         serviceCharge = sc >= 0.005 && sc < 0.01 ? '0.01' : sc.toFixed(2);
         vatAmount = v.toFixed(2);
         totalPaid = td.toFixed(2);
-        amountInWordsString = amountToWords(td);
       }
     }
 
@@ -134,91 +95,173 @@ export async function GET(req: NextRequest) {
     const qrTargetUrl = `${qrBase}/r/${encodeURIComponent(resolvedRef)}`;
     const qrBuffer = await generateMatchedSquareQrPngBuffer(qrTargetUrl, 208);
 
-    // High-resolution SVG text overlay mapped onto 1330 x 1824 coordinates
-    // Fonts: Liberation Sans, DejaVu Sans, Noto Sans Ethiopic with XML escaping
+    const upperUser = user.toUpperCase();
+    const debitAccountText = userAcc ? `${userAcc} - ${upperUser}` : upperUser;
+    const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
+    const creditLabel = cleanDestBank
+      ? (cleanDestBank.toLowerCase().endsWith('account') ? cleanDestBank : `${cleanDestBank} Account`)
+      : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
+    const creditAccountText = `${rec} - ${creditLabel}`;
+
+    const customerLines = wrapReceiptLines(upperUser, 25, 2);
+    const creditLines = wrapReceiptLines(creditAccountText, 29, 2);
+    const recvLines = recName ? wrapReceiptLines(recName, 29, 2) : [];
+    const wordsLines = wrapReceiptLines(amountInWordsString, 66, 2);
+    const wordsWrapped = wordsLines.length > 1;
+    const reasonY = wordsWrapped ? 1452 : 1437;
+    const channelY = wordsWrapped ? 1485 : 1470;
+
+    // High-resolution SVG text overlay mapped onto 1330 x 1824 (2x of 665 x 912)
     const svgOverlay = Buffer.from(`
       <svg width="1330" height="1824" xmlns="http://www.w3.org/2000/svg">
-        <style>
-          .val { font-family: 'Liberation Sans', 'DejaVu Sans', 'Noto Sans Ethiopic', 'Noto Sans', Arial, sans-serif; font-size: 22px; fill: #141414; }
-          .boldVal { font-family: 'Liberation Sans', 'DejaVu Sans', 'Noto Sans Ethiopic', 'Noto Sans', Arial, sans-serif; font-size: 20px; font-weight: bold; fill: #141414; }
-          .smVal { font-family: 'Liberation Sans', 'DejaVu Sans', 'Noto Sans Ethiopic', 'Noto Sans', Arial, sans-serif; font-size: 21px; fill: #141414; }
-        </style>
+        <defs>
+          <filter id="png-text-softness-dl" filterUnits="userSpaceOnUse" x="0" y="0" width="1330" height="1824">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="0.56" />
+          </filter>
+        </defs>
 
-        <!-- Customer Name Overlay (top right) -->
-        <rect x="880" y="215" width="400" height="34" fill="white" />
-        <text x="884" y="238" class="val">${escapeXml(user.toUpperCase())}</text>
+        <!-- LAYER 1: CRISP BACKGROUND-MATCHED MASKS -->
+        <g>
+          <rect x="472" y="0" width="412" height="34" fill="#800080" />
+          <rect x="472" y="62" width="412" height="36" fill="#800080" />
+          <rect x="616" y="112" width="120" height="32" fill="#800080" />
 
-        <!-- 1. Debit Account Value -->
-        <text x="884" y="736" class="val">${escapeXml(userAcc)} - ${escapeXml(user.toUpperCase())}</text>
+          <rect x="8" y="166" width="550" height="450" fill="#ffffff" />
+          <rect x="692" y="166" width="628" height="408" fill="#ffffff" />
 
-        <!-- 2. Credit Account Value -->
-        <text x="884" y="768" class="val">${escapeXml(rec)} - ${(() => {
-          const cleanBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
-          if (cleanBank) {
-            return escapeXml(cleanBank.toLowerCase().endsWith('account') ? cleanBank : `${cleanBank} Account`);
-          }
-          const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
-          return isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account';
-        })()}</text>
+          <rect x="510" y="636.4" width="320" height="30" fill="#ffffff" />
+          <rect x="8" y="710" width="230" height="264" fill="#ffffff" />
+          <rect x="870" y="708" width="450" height="268" fill="#ffffff" />
 
-        <!-- 3. Receiver Name Value (Clean white backing so unsaved accounts show completely blank) -->
-        <rect x="880" y="780" width="400" height="30" fill="white" />
-        ${recName ? `<text x="884" y="802" class="val">${escapeXml(recName)}</text>` : ''}
+          <rect x="520" y="1004" width="264" height="28" fill="#800080" />
 
-        <!-- 4. Order ID Value -->
-        <text x="884" y="852" class="val">${escapeXml(resolvedRef)}</text>
+          <rect x="8" y="1071" width="180" height="32" fill="#800080" />
+          <rect x="570" y="1071" width="230" height="30" fill="#800080" />
+          <rect x="1072" y="1071" width="120" height="30" fill="#800080" />
 
-        <!-- 5. Receipt Number in Table -->
-        <text x="32" y="1154" class="val">${escapeXml(resolvedRef)}</text>
+          <rect x="28" y="1126" width="500" height="44" fill="#ffffff" />
+          <rect x="550" y="1126" width="400" height="44" fill="#ffffff" />
+          <rect x="1076" y="1126" width="240" height="44" fill="#ffffff" />
 
-        <!-- 6. Transaction Date in Table -->
-        <text x="570" y="1154" class="val">${escapeXml(date)}</text>
+          <rect x="876" y="1172" width="444" height="244" fill="#ffffff" />
 
-        <!-- 7. Amount in Table (Clean Mask & Value right-aligned at x=1144) -->
-        <rect x="1080" y="1126" width="240" height="38" fill="white" />
-        <text x="1144" y="1154" class="val" text-anchor="end">${escapeXml(formattedAmt)}</text>
+          <rect x="8" y="1376" width="250" height="144" fill="#ffffff" />
+          <rect x="350" y="1376" width="960" height="144" fill="#ffffff" />
 
-        <!-- Solid white mask covering all rows cleanly up to right edge without touching labels (starts at x=1080) -->
-        <rect x="1080" y="1172" width="240" height="252" fill="white" />
+          <rect x="264" y="1546" width="508" height="34.4" fill="#ffffff" />
+          <rect x="224" y="1600" width="596" height="34" fill="#ffffff" />
 
-        <!-- 8. Paid amount -->
-        <text x="1144" y="1204" class="val" text-anchor="end">${escapeXml(formattedAmt)}</text>
+          <rect x="1034" y="1536" width="216" height="216" fill="#ffffff" />
+        </g>
 
-        <!-- 9. Service Charge -->
-        <text x="1144" y="1236" class="val" text-anchor="end">${escapeXml(serviceCharge)}</text>
+        <!-- LAYER 2: 100% SCREENSHOT-MATCHED LAYOUT + BOLD 700 + PNG SOFTNESS -->
+        <g
+          filter="url(#png-text-softness-dl)"
+          font-family="'Liberation Sans', 'DejaVu Sans', 'Noto Sans Ethiopic', 'Noto Sans', Arial, Helvetica, sans-serif"
+          fill="#141414"
+          font-size="22.2"
+          font-weight="700"
+        >
+          <g fill="#ffffff" font-weight="700" text-anchor="middle">
+            <text x="680" y="26" font-size="28.4">Commercial Bank of Ethiopia</text>
+            <text x="680" y="90" font-size="26.4">VAT Invoice/ Customer Receipt</text>
+            <text x="680" y="138" font-size="25">CBEBirr</text>
+          </g>
 
-        <!-- Disaster Response Fee (First line has 0.00, second line 'Fee' has NO number) -->
-        <text x="1144" y="1268" class="val" text-anchor="end">0.00</text>
+          <text x="13" y="191" font-size="25.2" font-weight="700" fill="#080808">Company Address &amp; Other Information</text>
+          <text x="13" y="238">Country: Ethiopia</text>
+          <text x="13" y="269.6">City: Addis Ababa</text>
+          <text x="13" y="302.8">Address: Ras Desta Damtew St, 01, Kirkos</text>
+          <text x="13" y="336">Postal code: 255</text>
+          <text x="13" y="369.2">SWIFT Code: CBETETAA</text>
+          <text x="13" y="402.4">Email: info@cbe.com.et</text>
+          <text x="13" y="435.6">Tel: 251-551-50-04</text>
+          <text x="13" y="468.8">Fax: 251-551-45-22</text>
+          <text x="13" y="502">TIN 0000006966</text>
+          <text x="13" y="533.2">VAT Invoice No:</text>
+          <text x="13" y="570.4">VAT Registration No:011140</text>
+          <text x="13" y="603.6">VAT Registration Date: 01/01/2003</text>
 
-        <!-- VAT -->
-        <text x="1144" y="1334" class="val" text-anchor="end">${escapeXml(vatAmount)}</text>
+          <text x="704" y="191" font-size="25.2" font-weight="700" fill="#080808">Customer Information</text>
+          <text x="704" y="238">Customer Name:</text>
+          ${customerLines.map((line, i) => `<text x="954" y="${238 + i * 24}">${escapeXml(line)}</text>`).join('')}
+          <text x="704" y="269.6">Region:</text>
+          <text x="704" y="302.8">City:</text>
+          <text x="704" y="336">Sub city:</text>
+          <text x="704" y="369.2">Wereda/kebele:</text>
+          <text x="704" y="402.4">VAT Registration No:</text>
+          <text x="704" y="435.6">VAT Registration Date:</text>
+          <text x="704" y="468.8">TIN (TAX ID):</text>
+          <text x="704" y="502">Branch:</text>
+          <text x="708" y="545">TIN (TAX ID):</text>
 
-        <!-- Tip -->
-        <text x="1144" y="1368" class="val" text-anchor="end">0.00</text>
+          <text x="671" y="656" font-size="25" font-weight="700" fill="#141414" text-anchor="middle">Transaction Information</text>
 
-        <!-- 10. Total Paid Amount (Regular weight, matching authentic Image 2) -->
-        <text x="1144" y="1404" class="val" text-anchor="end">${escapeXml(totalPaid)}</text>
+          <text x="13" y="735">Debit Account</text>
+          <text x="887" y="735" font-size="${debitAccountText.length > 33 ? 19.8 : 22.2}">${escapeXml(debitAccountText)}</text>
 
-        <!-- 11. Total Amount in word (cleans existing text if any) -->
-        <rect x="360" y="1415" width="500" height="30" fill="white" />
-        <text x="364" y="1438" class="smVal">${escapeXml(amountInWordsString)}</text>
+          <text x="13" y="771">Credit Account</text>
+          ${creditLines.map((line, i) => `<text x="887" y="${771 + i * 25.6}" font-size="${line.length > 32 ? 19.8 : 22.2}">${escapeXml(line)}</text>`).join('')}
 
-        <!-- 12. Payment Reason (cleans existing text if any) -->
-        <rect x="360" y="1450" width="500" height="30" fill="white" />
-        <text x="364" y="1472" class="smVal">${escapeXml(reason)}</text>
+          <text x="13" y="826">Receiver Name</text>
+          ${recvLines.map((line, i) => `<text x="887" y="${826 + i * 25.6}" font-size="${line.length > 32 ? 19.8 : 22.2}">${escapeXml(line)}</text>`).join('')}
 
-        <!-- Clean white cover over bottom-right QR slot for crisp 33x33 Version 4 QR -->
-        <rect x="1034" y="1536" width="216" height="216" fill="white" />
+          <text x="13" y="895">Order ID</text>
+          <text x="887" y="895">${escapeXml(orderId)}</text>
+
+          <text x="13" y="927">Transaction Status</text>
+          <text x="887" y="927">Completed</text>
+
+          <text x="13" y="960">Reference</text>
+          <text x="887" y="960">ok :</text>
+
+          <text x="657" y="1025" fill="#ffffff" font-size="25" font-weight="700" text-anchor="middle">Transaction Details</text>
+
+          <g fill="#ffffff" font-size="24.4" font-weight="700">
+            <text x="8" y="1092">Receipt Number</text>
+            <text x="589" y="1092">Transaction Date</text>
+            <text x="1085" y="1092">Amount</text>
+          </g>
+
+          <text x="39" y="1156">${escapeXml(resolvedRef)}</text>
+          <text x="604" y="1156">${escapeXml(date)}</text>
+          <text x="1118" y="1156" text-anchor="start">${escapeXml(formattedAmt)}</text>
+
+          <text x="887" y="1222">Paid amount</text>
+          <text x="1103" y="1222" text-anchor="start">${escapeXml(formattedAmt)}</text>
+
+          <text x="887" y="1256">Service Charge</text>
+          <text x="1103" y="1256" text-anchor="start">${escapeXml(serviceCharge)}</text>
+
+          <text x="887" y="1292">VAT</text>
+          <text x="1103" y="1292" text-anchor="start">${escapeXml(vatAmount)}</text>
+
+          <text x="887" y="1330">Tip</text>
+          <text x="1103" y="1330" text-anchor="start">0.00</text>
+
+          <text x="887" y="1364">Total Paid Amount</text>
+          <text x="1103" y="1364" text-anchor="start">${escapeXml(totalPaid)}</text>
+
+          <text x="13" y="1400">Total Amount in word</text>
+          ${wordsLines.map((line, i) => `<text x="371" y="${1400 + i * 23}" font-size="${line.length > 52 ? 19.6 : 21.8}">${escapeXml(line)}</text>`).join('')}
+
+          <text x="13" y="${reasonY}">Payment Reason</text>
+          <text x="371" y="${reasonY}">${escapeXml(reason)}</text>
+
+          <text x="13" y="${channelY}">Payment Channel</text>
+          <text x="371" y="${channelY}">API</text>
+
+          <text x="522" y="1574" font-size="27" font-weight="700" fill="#881288" text-anchor="middle">The Bank you can always rely on!</text>
+          <text x="522" y="1626" font-size="21.6" font-weight="700" text-anchor="middle">© 2026 Commercial Bank of Ethiopia. All rights reserved</text>
+        </g>
       </svg>
     `);
 
-    // Path to the high-resolution clean official receipt template
     const templatePath = path.join(process.cwd(), 'public', 'screens', 'official_receipt_hq.png');
     if (!fs.existsSync(templatePath)) {
       return NextResponse.json({ error: 'Official receipt template not found' }, { status: 404 });
     }
 
-    // Composite template with SVG text overlay and matched crisp square 33x33 live QR
     const compositedPngBuffer = await sharp(templatePath)
       .composite([
         { input: svgOverlay, top: 0, left: 0 },
@@ -238,7 +281,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Default format: PDF matching A4 standard
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const base64Data = compositedPngBuffer.toString('base64');
     doc.addImage(`data:image/png;base64,${base64Data}`, 'PNG', 0, 0, 210, 288, undefined, 'FAST');

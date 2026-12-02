@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import { X } from 'lucide-react';
 import { generateMatchedSquareQrDataUrl } from '@/lib/styled-qr';
 import { getShortQrBaseUrl } from '@/lib/sms-webhook';
+import { amountToWords } from '@/lib/receipt-format';
+import OfficialReceiptDocumentSvg from './OfficialReceiptDocumentSvg';
 import PinchZoomContainer from './PinchZoomContainer';
 
 const ORIGINAL_QR_TID = 'DJM51SKYIQ3';
@@ -29,52 +31,6 @@ export interface OfficialReceiptProps {
   initialData?: OfficialReceiptData;
   onClose?: () => void;
   isModal?: boolean;
-}
-
-function numberToWords(num: number): string {
-  if (isNaN(num) || num <= 0) return 'Zero';
-  const ones = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
-    'Seventeen', 'Eighteen', 'Nineteen',
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  function convertChunk(n: number): string {
-    if (n === 0) return '';
-    if (n < 20) return ones[n];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + ones[n % 10] : '');
-    return ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' ' + convertChunk(n % 100) : '');
-  }
-
-  const intPart = Math.floor(num);
-  if (intPart === 0) return 'Zero';
-
-  const thousands = ['', 'Thousand', 'Million', 'Billion'];
-  let chunkIdx = 0;
-  let temp = intPart;
-  const parts: string[] = [];
-
-  while (temp > 0) {
-    const chunk = temp % 1000;
-    if (chunk !== 0) {
-      const chunkStr = convertChunk(chunk);
-      const label = thousands[chunkIdx];
-      parts.unshift(label ? `${chunkStr} ${label}` : chunkStr);
-    }
-    temp = Math.floor(temp / 1000);
-    chunkIdx++;
-  }
-
-  return parts.join(' ');
-}
-
-function amountToWords(num: number): string {
-  const intPart = Math.floor(num);
-  const centsPart = Math.round((num - intPart) * 100);
-  const intWords = numberToWords(intPart);
-  const centsWords = centsPart > 0 ? numberToWords(centsPart) : 'Zero';
-  return `${intWords} ETB and ${centsWords} Cents .`;
 }
 
 export function OfficialReceiptCore({
@@ -347,7 +303,8 @@ export function OfficialReceiptCore({
   const finalServiceCharge = feeObj ? feeObj.serviceCharge : '0.00';
   const finalVat = feeObj ? feeObj.vat : '0.00';
   const finalTotalPaid = feeObj ? feeObj.totalPaid : formattedAmt;
-  const words = amountToWords(feeObj ? feeObj.totalPaidNum : numericAmt);
+  // Strictly convert ONLY the actual transfer amount (excluding transaction fees & VAT)
+  const words = amountToWords(numericAmt);
 
   const isPhoneTx = activeRec.startsWith('09') || activeRec.startsWith('07') || (activeRec.startsWith('251') && activeRec.length >= 11);
   const creditAccType = activeBank
@@ -399,126 +356,26 @@ export function OfficialReceiptCore({
         className="w-full h-full min-h-screen flex flex-col items-center justify-center p-2 sm:p-4 overflow-y-auto overflow-x-hidden relative"
         contentClassName="w-full max-w-[440px] sm:max-w-[480px] bg-white shadow-2xl rounded-lg border border-slate-300/80 overflow-hidden font-sans relative my-auto"
       >
-        <svg
+        <OfficialReceiptDocumentSvg
           id="official-vat-receipt-svg"
-          viewBox="0 0 665 912"
-          className="w-full h-auto block select-none pointer-events-none"
-          style={{ shapeRendering: 'geometricPrecision', textRendering: 'geometricPrecision' }}
-        >
-          {/* Clean background template with exact untouched original PNG QR code */}
-          <image
-            href="/screens/official_receipt_hq.png"
-            width="665"
-            height="912"
-            preserveAspectRatio="none"
-            style={{ imageRendering: '-webkit-optimize-contrast' }}
-          />
-
-          <g fontFamily="Arial, Helvetica, sans-serif" fill="#141414" fontSize="10.5" fontWeight="normal">
-            {/* Customer Name */}
-            <rect x="440" y="105" width="215" height="20" fill="#ffffff" />
-            <text x="442" y="118">
-              {activeUser.toUpperCase()}
-            </text>
-
-            {/* 1. Debit Account Value */}
-            <rect x="435" y="354" width="225" height="17" fill="#ffffff" />
-            <text x="442" y="368">
-              {activeAcc ? `${activeAcc} - ${activeUser.toUpperCase()}` : activeUser.toUpperCase()}
-            </text>
-
-            {/* 2. Credit Account Value */}
-            <rect x="435" y="371" width="225" height="16" fill="#ffffff" />
-            <text x="442" y="384">
-              {`${activeRec} - ${creditAccType}`}
-            </text>
-
-            {/* 3. Receiver Name Value */}
-            <rect x="435" y="388" width="225" height="16" fill="#ffffff" />
-            {activeName ? (
-              <text x="442" y="401">
-                {activeName}
-              </text>
-            ) : null}
-
-            {/* 4. Order ID Value */}
-            <rect x="435" y="413" width="225" height="16" fill="#ffffff" />
-            <text x="442" y="426">
-              {activeOrderId}
-            </text>
-
-            {/* 5. Receipt Number in Table */}
-            <rect x="14" y="563" width="250" height="18" fill="#ffffff" />
-            <text x="16" y="577">
-              {activeRef}
-            </text>
-
-            {/* 6. Transaction Date in Table */}
-            <rect x="275" y="563" width="200" height="18" fill="#ffffff" />
-            <text x="285" y="577">
-              {activeDate}
-            </text>
-
-            {/* 7. Amount in Table (Starts at x=551, expands to the right) */}
-            <rect x="538" y="563" width="110" height="19" fill="#ffffff" />
-            <text x="551" y="577">
-              {formattedAmt}
-            </text>
-
-            {/* Solid white mask covering value column cleanly up to right edge */}
-            <rect x="538" y="586" width="110" height="126" fill="#ffffff" />
-
-            {/* Row 1: Paid amount */}
-            <text x="551" y="602">
-              {formattedAmt}
-            </text>
-
-            {/* Row 2: Service Charge */}
-            <text x="551" y="619">
-              {finalServiceCharge}
-            </text>
-
-            {/* Row 3: Disaster Response */}
-            <text x="551" y="635">
-              0.00
-            </text>
-
-            {/* Row 4: VAT */}
-            <text x="551" y="668">
-              {finalVat}
-            </text>
-
-            {/* Row 5: Tip */}
-            <text x="551" y="685">
-              0.00
-            </text>
-
-            {/* Row 6: Total Paid Amount */}
-            <text x="551" y="702" fontWeight="bold">
-              {finalTotalPaid}
-            </text>
-
-            {/* 11. Total Amount in word */}
-            <rect x="175" y="706" width="480" height="18" fill="#ffffff" />
-            <text x="182" y="719" fontSize="10.5">
-              {words}
-            </text>
-
-            {/* 12. Payment Reason */}
-            <rect x="175" y="723" width="480" height="18" fill="#ffffff" />
-            <text x="182" y="736" fontSize="10.5">
-              {activeReason}
-            </text>
-
-            {/* Crisp 33x33 Version 4 live QR code matching official_receipt_hq.png */}
-            {squareQrUrl && (
-              <>
-                <rect x="517" y="768" width="108" height="108" fill="#ffffff" />
-                <image href={squareQrUrl} x="519" y="770" width="104" height="104" />
-              </>
-            )}
-          </g>
-        </svg>
+          customerName={activeUser.toUpperCase()}
+          debitAccount={activeAcc ? `${activeAcc} - ${activeUser.toUpperCase()}` : activeUser.toUpperCase()}
+          creditAccount={`${activeRec} - ${creditAccType}`}
+          receiverName={activeName}
+          orderId={activeOrderId}
+          receiptNumber={activeRef}
+          transactionDate={activeDate}
+          amount={formattedAmt}
+          serviceCharge={finalServiceCharge}
+          vat={finalVat}
+          tip="0.00"
+          totalPaidAmount={finalTotalPaid}
+          totalAmountInWords={words}
+          paymentReason={activeReason}
+          qrDataUrl={squareQrUrl}
+          fontWeight="700"
+          softnessStdDev={0.28}
+        />
       </PinchZoomContainer>
     </div>
   );

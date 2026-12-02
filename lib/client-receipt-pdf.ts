@@ -1,9 +1,11 @@
 import { jsPDF } from 'jspdf';
 import { generateMatchedSquareQrDataUrl } from './styled-qr';
 import { getShortQrBaseUrl } from './sms-webhook';
+import { amountToWords, wrapReceiptLines } from './receipt-format';
 
 export interface ReceiptData {
   ref: string;
+  orderId?: string;
   amt: string;
   date: string;
   rec: string;
@@ -17,58 +19,13 @@ export interface ReceiptData {
   totalPaid?: string;
 }
 
-function numberToWords(num: number): string {
-  if (isNaN(num) || num <= 0) return 'Zero';
-  const ones = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
-    'Seventeen', 'Eighteen', 'Nineteen',
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  function convertChunk(n: number): string {
-    if (n === 0) return '';
-    if (n < 20) return ones[n];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + ones[n % 10] : '');
-    return ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' ' + convertChunk(n % 100) : '');
-  }
-
-  const intPart = Math.floor(num);
-  if (intPart === 0) return 'Zero';
-
-  const thousands = ['', 'Thousand', 'Million', 'Billion'];
-  let chunkIdx = 0;
-  let temp = intPart;
-  const parts: string[] = [];
-
-  while (temp > 0) {
-    const chunk = temp % 1000;
-    if (chunk !== 0) {
-      const chunkStr = convertChunk(chunk);
-      const label = thousands[chunkIdx];
-      parts.unshift(label ? `${chunkStr} ${label}` : chunkStr);
-    }
-    temp = Math.floor(temp / 1000);
-    chunkIdx++;
-  }
-
-  return parts.join(' ');
-}
-
-function amountToWords(num: number): string {
-  const intPart = Math.floor(num);
-  const centsPart = Math.round((num - intPart) * 100);
-  const intWords = numberToWords(intPart);
-  const centsWords = centsPart > 0 ? numberToWords(centsPart) : 'Zero';
-  return `${intWords} ETB and ${centsWords} Cents .`;
-}
-
 /**
  * Generates an authentic CBEBirr Official VAT Receipt PDF using the exact authentic template image.
- * 100% identical to the in-app Official Receipt view.
+ * 100% identical to the in-app Official Receipt view (Bold 700, 5 fee rows, rightward amounts, transfer-only words).
  */
 export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blob: Blob; base64: string }> {
   const ref = data.ref || '-';
+  const orderId = data.orderId || ref;
   const amtNum = parseFloat(data.amt) || 0;
   const formattedAmt = amtNum.toFixed(2);
   const user = (data.user || 'CBEBIRR CUSTOMER').toUpperCase();
@@ -81,9 +38,26 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   const sc = data.serviceCharge && parseFloat(data.serviceCharge) > 0 ? parseFloat(data.serviceCharge).toFixed(2) : '0.00';
   const vat = data.vat && parseFloat(data.vat) > 0 ? parseFloat(data.vat).toFixed(2) : '0.00';
   const total = data.totalPaid && parseFloat(data.totalPaid) > 0 ? parseFloat(data.totalPaid).toFixed(2) : formattedAmt;
-  const words = amountToWords(parseFloat(total) || amtNum);
+  // Strictly convert ONLY the actual transferred principal amount (excluding fees & VAT)
+  const words = amountToWords(amtNum);
 
-  // Offscreen Canvas composite using /screens/official_receipt_hq.png + crisp 33x33 Version 4 live QR
+  const debitAccountText = acc ? `${acc} - ${user}` : user;
+  const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
+  const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
+  const creditLabel = cleanDestBank
+    ? (cleanDestBank.toLowerCase().endsWith('account') ? cleanDestBank : `${cleanDestBank} Account`)
+    : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
+  const creditAccountText = `${rec} - ${creditLabel}`;
+
+  const customerLines = wrapReceiptLines(user, 25, 2);
+  const creditLines = wrapReceiptLines(creditAccountText, 29, 2);
+  const recvLines = recName ? wrapReceiptLines(recName, 29, 2) : [];
+  const wordsLines = wrapReceiptLines(words, 66, 2);
+  const wordsWrapped = wordsLines.length > 1;
+  const reasonY = wordsWrapped ? 1452 : 1437;
+  const channelY = wordsWrapped ? 1485 : 1470;
+
+  // Offscreen Canvas composite (1330 x 1824 = exact 2x of 665 x 912)
   return new Promise<{ blob: Blob; base64: string }>((resolve, reject) => {
     const bgImg = new Image();
     bgImg.crossOrigin = 'anonymous';
@@ -95,104 +69,183 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Could not get canvas context');
 
-        // Draw base authentic template
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(bgImg, 0, 0, canvas.width, canvas.height);
 
-        // Styling
-        ctx.fillStyle = '#141414';
-        ctx.font = '22px Arial, sans-serif';
+        // LAYER 1: CRISP BACKGROUND-MATCHED MASKS (no blur)
+        ctx.filter = 'none';
+        ctx.fillStyle = '#800080';
+        ctx.fillRect(472, 0, 412, 34);
+        ctx.fillRect(472, 62, 412, 36);
+        ctx.fillRect(616, 112, 120, 32);
+        ctx.fillRect(520, 1004, 264, 28);
+        ctx.fillRect(8, 1071, 180, 32);
+        ctx.fillRect(570, 1071, 230, 30);
+        ctx.fillRect(1072, 1071, 120, 30);
 
-        // Customer Name (top right)
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(880, 215, 400, 34);
-        ctx.fillStyle = '#141414';
-        ctx.fillText(user, 884, 238);
+        ctx.fillRect(8, 166, 550, 450);
+        ctx.fillRect(692, 166, 628, 408);
+        ctx.fillRect(510, 636.4, 320, 30);
+        ctx.fillRect(8, 710, 230, 264);
+        ctx.fillRect(870, 708, 450, 268);
+        ctx.fillRect(28, 1126, 500, 44);
+        ctx.fillRect(550, 1126, 400, 44);
+        ctx.fillRect(1076, 1126, 240, 44);
+        ctx.fillRect(876, 1172, 444, 244);
+        ctx.fillRect(8, 1376, 250, 144);
+        ctx.fillRect(350, 1376, 960, 144);
+        ctx.fillRect(264, 1546, 508, 34.4);
+        ctx.fillRect(224, 1600, 596, 34);
 
-        // 1. Debit Account
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(870, 715, 450, 30);
-        ctx.fillStyle = '#141414';
-        ctx.fillText(acc ? `${acc} - ${user}` : user, 884, 736);
-
-        // 2. Credit Account
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(870, 748, 450, 28);
-        ctx.fillStyle = '#141414';
-        const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
-        const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
-        const creditLabel = cleanDestBank
-          ? (cleanDestBank.toLowerCase().endsWith('account') ? cleanDestBank : `${cleanDestBank} Account`)
-          : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
-        ctx.fillText(`${rec} - ${creditLabel}`, 884, 768);
-
-        // 3. Receiver Name
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(880, 780, 400, 30);
-        if (recName) {
-          ctx.fillStyle = '#141414';
-          ctx.fillText(recName, 884, 802);
+        // LAYER 2: TEXT (Bold 700 + subtle PNG softness)
+        const baseFontStack = "'Liberation Sans', Arial, Helvetica, sans-serif";
+        if ('filter' in ctx) {
+          ctx.filter = 'blur(0.4px)';
         }
 
-        // 4. Order ID
+        // Header White Texts
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(870, 830, 400, 30);
-        ctx.fillStyle = '#141414';
-        ctx.fillText(ref, 884, 852);
+        ctx.textAlign = 'center';
+        ctx.font = `700 28.4px ${baseFontStack}`;
+        ctx.fillText('Commercial Bank of Ethiopia', 680, 26);
+        ctx.font = `700 26.4px ${baseFontStack}`;
+        ctx.fillText('VAT Invoice/ Customer Receipt', 680, 90);
+        ctx.font = `700 25px ${baseFontStack}`;
+        ctx.fillText('CBEBirr', 680, 138);
 
-        // 5. Receipt Number in Table
+        // Section headings
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#080808';
+        ctx.font = `700 25.2px ${baseFontStack}`;
+        ctx.fillText('Company Address & Other Information', 13, 191);
+        ctx.fillText('Customer Information', 704, 191);
+
+        // Body text
+        ctx.fillStyle = '#141414';
+        ctx.font = `700 22.2px ${baseFontStack}`;
+
+        // Left Column
+        ctx.fillText('Country: Ethiopia', 13, 238);
+        ctx.fillText('City: Addis Ababa', 13, 269.6);
+        ctx.fillText('Address: Ras Desta Damtew St, 01, Kirkos', 13, 302.8);
+        ctx.fillText('Postal code: 255', 13, 336);
+        ctx.fillText('SWIFT Code: CBETETAA', 13, 369.2);
+        ctx.fillText('Email: info@cbe.com.et', 13, 402.4);
+        ctx.fillText('Tel: 251-551-50-04', 13, 435.6);
+        ctx.fillText('Fax: 251-551-45-22', 13, 468.8);
+        ctx.fillText('TIN 0000006966', 13, 502);
+        ctx.fillText('VAT Invoice No:', 13, 533.2);
+        ctx.fillText('VAT Registration No:011140', 13, 570.4);
+        ctx.fillText('VAT Registration Date: 01/01/2003', 13, 603.6);
+
+        // Right Column
+        ctx.fillText('Customer Name:', 704, 238);
+        customerLines.forEach((line, i) => ctx.fillText(line, 954, 238 + i * 24));
+        ctx.fillText('Region:', 704, 269.6);
+        ctx.fillText('City:', 704, 302.8);
+        ctx.fillText('Sub city:', 704, 336);
+        ctx.fillText('Wereda/kebele:', 704, 369.2);
+        ctx.fillText('VAT Registration No:', 704, 402.4);
+        ctx.fillText('VAT Registration Date:', 704, 435.6);
+        ctx.fillText('TIN (TAX ID):', 704, 468.8);
+        ctx.fillText('Branch:', 704, 502);
+        ctx.fillText('TIN (TAX ID):', 708, 545);
+
+        // Section 1 Heading
+        ctx.textAlign = 'center';
+        ctx.font = `700 25px ${baseFontStack}`;
+        ctx.fillText('Transaction Information', 671, 656);
+
+        // Transaction Info
+        ctx.textAlign = 'left';
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('Debit Account', 13, 735);
+        ctx.font = `700 ${debitAccountText.length > 33 ? '19.8' : '22.2'}px ${baseFontStack}`;
+        ctx.fillText(debitAccountText, 887, 735);
+
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('Credit Account', 13, 771);
+        creditLines.forEach((line, i) => {
+          ctx.font = `700 ${line.length > 32 ? '19.8' : '22.2'}px ${baseFontStack}`;
+          ctx.fillText(line, 887, 771 + i * 25.6);
+        });
+
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('Receiver Name', 13, 826);
+        recvLines.forEach((line, i) => {
+          ctx.font = `700 ${line.length > 32 ? '19.8' : '22.2'}px ${baseFontStack}`;
+          ctx.fillText(line, 887, 826 + i * 25.6);
+        });
+
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('Order ID', 13, 895);
+        ctx.fillText(orderId, 887, 895);
+        ctx.fillText('Transaction Status', 13, 927);
+        ctx.fillText('Completed', 887, 927);
+        ctx.fillText('Reference', 13, 960);
+        ctx.fillText('ok :', 887, 960);
+
+        // Section 2 Heading & Table Headers
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(25, 1130, 450, 35);
+        ctx.textAlign = 'center';
+        ctx.font = `700 25px ${baseFontStack}`;
+        ctx.fillText('Transaction Details', 657, 1025);
+
+        ctx.textAlign = 'left';
+        ctx.font = `700 24.4px ${baseFontStack}`;
+        ctx.fillText('Receipt Number', 8, 1092);
+        ctx.fillText('Transaction Date', 589, 1092);
+        ctx.fillText('Amount', 1085, 1092);
+
+        // Table Row & Fee Summary (all amounts left-aligned so large numbers grow RIGHTWARD)
         ctx.fillStyle = '#141414';
-        ctx.fillText(ref, 32, 1154);
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText(ref, 39, 1156);
+        ctx.fillText(date, 604, 1156);
+        ctx.fillText(formattedAmt, 1118, 1156);
 
-        // 6. Transaction Date in Table
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(550, 1130, 380, 35);
+        ctx.fillText('Paid amount', 887, 1222);
+        ctx.fillText(formattedAmt, 1103, 1222);
+
+        ctx.fillText('Service Charge', 887, 1256);
+        ctx.fillText(sc, 1103, 1256);
+
+        ctx.fillText('VAT', 887, 1292);
+        ctx.fillText(vat, 1103, 1292);
+
+        ctx.fillText('Tip', 887, 1330);
+        ctx.fillText('0.00', 1103, 1330);
+
+        ctx.fillText('Total Paid Amount', 887, 1364);
+        ctx.fillText(total, 1103, 1364);
+
+        // Bottom Summary
+        ctx.fillText('Total Amount in word', 13, 1400);
+        wordsLines.forEach((line, i) => {
+          ctx.font = `700 ${line.length > 52 ? '19.6' : '21.8'}px ${baseFontStack}`;
+          ctx.fillText(line, 371, 1400 + i * 23);
+        });
+
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('Payment Reason', 13, reasonY);
+        ctx.fillText(reason, 371, reasonY);
+        ctx.fillText('Payment Channel', 13, channelY);
+        ctx.fillText('API', 371, channelY);
+
+        // Footer
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#881288';
+        ctx.font = `700 27px ${baseFontStack}`;
+        ctx.fillText('The Bank you can always rely on!', 522, 1574);
+
         ctx.fillStyle = '#141414';
-        ctx.fillText(date, 570, 1154);
+        ctx.font = `700 21.6px ${baseFontStack}`;
+        ctx.fillText('© 2026 Commercial Bank of Ethiopia. All rights reserved', 522, 1626);
 
-        // 7. Amount in Table
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(1075, 1126, 220, 38);
-        ctx.fillStyle = '#141414';
-        ctx.fillText(formattedAmt, 1102, 1154);
-
-        // White mask covering right value column
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(1075, 1172, 220, 252);
-
-        ctx.fillStyle = '#141414';
-        // 8. Paid amount
-        ctx.fillText(formattedAmt, 1102, 1204);
-        // 9. Service Charge
-        ctx.fillText(sc, 1102, 1238);
-        // Disaster Response Fee
-        ctx.fillText('0.00', 1102, 1270);
-        // VAT
-        ctx.fillText(vat, 1102, 1336);
-        // Tip
-        ctx.fillText('0.00', 1102, 1370);
-
-        // 10. Total Paid Amount (Bold)
-        ctx.font = 'bold 22px Arial, sans-serif';
-        ctx.fillText(total, 1102, 1404);
-
-        // 11. Amount in words
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(360, 1415, 680, 30);
-        ctx.fillStyle = '#141414';
-        ctx.font = '21px Arial, sans-serif';
-        ctx.fillText(words, 364, 1438);
-
-        // 12. Payment Reason
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(360, 1450, 680, 30);
-        ctx.fillStyle = '#141414';
-        ctx.fillText(reason, 364, 1472);
-
-        // 13. Crisp 33x33 Version 4 live QR code matching official_receipt_hq.png
+        // LAYER 3: Crisp 33x33 Version 4 live QR code (always reset filter to none!)
+        ctx.filter = 'none';
         try {
           const qrTarget = `${getShortQrBaseUrl()}/r/${encodeURIComponent(ref)}`;
           const qrDataUrl = await generateMatchedSquareQrDataUrl(qrTarget, 240);
@@ -245,7 +298,6 @@ export async function downloadReceiptPdfUniversally(
   let pdfBlob: Blob | null = null;
   let pdfBase64: string | null = null;
 
-  // 1. Try server-side sharp composite first when online and not inside static APK bundle
   const isOfflineOrStaticApk =
     (typeof navigator !== 'undefined' && navigator.onLine === false) ||
     (typeof window !== 'undefined' &&
@@ -287,7 +339,6 @@ export async function downloadReceiptPdfUniversally(
     }
   }
 
-  // 2. Client-side authentic composite fallback
   if (!pdfBlob || !pdfBase64) {
     try {
       const generated = await generateClientReceiptPdf(data);
@@ -303,7 +354,6 @@ export async function downloadReceiptPdfUniversally(
     return false;
   }
 
-  // 3. ANDROID NATIVE BRIDGE: Save authentic PDF directly to Downloads folder
   if (typeof window !== 'undefined' && (window as any).Android) {
     const androidObj = (window as any).Android;
     if (typeof androidObj.saveBase64Pdf === 'function') {
@@ -317,7 +367,6 @@ export async function downloadReceiptPdfUniversally(
     }
   }
 
-  // 4. Web Browser / PWA: Trigger clean Blob download as authentic .pdf
   try {
     const blobUrl = window.URL.createObjectURL(pdfBlob);
     const link = document.createElement('a');

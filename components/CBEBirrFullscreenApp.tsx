@@ -20,10 +20,12 @@ import {
   generateMatchedSquareQrDataUrl,
 } from '@/lib/styled-qr';
 import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
+import { amountToWords as formatAmountInWords } from '@/lib/receipt-format';
+import OfficialReceiptDocumentSvg from './OfficialReceiptDocumentSvg';
 import SamsungMessagesApp from './SamsungMessagesApp';
 import PinchZoomContainer from './PinchZoomContainer';
 import OwnerControlDashboard from './OwnerControlDashboard';
-import ProportionalScreenStage from './ProportionalScreenStage';
+import { PngSlice, sliceTopPct, sliceHeightPct } from './PngSlice';
 import { CBE_UI_TEXT, CbeLang } from '@/lib/cbe-ui-i18n';
 import {
   CallSession,
@@ -397,52 +399,6 @@ function generateTxRef() {
   // Generates randomized changing numbers after 'FT' on every transaction
   const randNum = Math.floor(1000000000 + Math.random() * 9000000000);
   return `FT${randNum}`;
-}
-
-function numberToWords(num: number): string {
-  if (isNaN(num) || num <= 0) return 'Zero';
-  const ones = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
-    'Seventeen', 'Eighteen', 'Nineteen'
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  function convertChunk(n: number): string {
-    if (n === 0) return '';
-    if (n < 20) return ones[n];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + ones[n % 10] : '');
-    return ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' ' + convertChunk(n % 100) : '');
-  }
-
-  const intPart = Math.floor(num);
-  if (intPart === 0) return 'Zero';
-
-  const thousands = ['', 'Thousand', 'Million', 'Billion'];
-  let chunkIdx = 0;
-  let temp = intPart;
-  const parts: string[] = [];
-
-  while (temp > 0) {
-    const chunk = temp % 1000;
-    if (chunk !== 0) {
-      const chunkStr = convertChunk(chunk);
-      const label = thousands[chunkIdx];
-      parts.unshift(label ? `${chunkStr} ${label}` : chunkStr);
-    }
-    temp = Math.floor(temp / 1000);
-    chunkIdx++;
-  }
-
-  return parts.join(' ');
-}
-
-function amountToWords(num: number): string {
-  const intPart = Math.floor(num);
-  const centsPart = Math.round((num - intPart) * 100);
-  const intWords = numberToWords(intPart);
-  const centsWords = centsPart > 0 ? numberToWords(centsPart) : 'Zero';
-  return `${intWords} ETB and ${centsWords} Cents .`;
 }
 
 export default function CBEBirrFullscreenApp() {
@@ -4411,7 +4367,9 @@ export default function CBEBirrFullscreenApp() {
     };
 
     const applyStableDimensions = (w: number, h: number) => {
-      const frameW = Math.max(1, Math.round(w * 100) / 100);
+      const targetFrameW =
+        w > 520 ? Math.min(w, Math.max(380, Math.min(460, Math.round(h * 0.5)))) : w;
+      const frameW = Math.max(1, Math.round(targetFrameW * 100) / 100);
       const frameH = Math.max(1, Math.round(h * 100) / 100);
       document.documentElement.style.setProperty('--stable-app-height', `${h}px`);
       document.documentElement.style.setProperty('--stable-app-width', `${w}px`);
@@ -7350,7 +7308,7 @@ export default function CBEBirrFullscreenApp() {
       <div
         ref={innerFrameRef}
         style={{
-          width: 'var(--stable-app-width, 100vw)',
+          width: 'var(--cbe-frame-w, min(100vw, 460px))',
           height: 'var(--stable-app-height, 100vh)',
           flexShrink: 0,
           containerType: 'inline-size',
@@ -8049,17 +8007,18 @@ export default function CBEBirrFullscreenApp() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.06, ease: 'easeOut' }}
               onClick={() => setSplashStep(2)}
-              className="absolute inset-0 w-full h-full cursor-pointer bg-white"
+              className="absolute inset-0 w-full h-full cursor-pointer bg-white flex flex-col justify-between overflow-hidden"
             >
-              <ProportionalScreenStage align="center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/screen_1_splash.png"
-                  alt="CBEBirr Splash 1"
-                  className="w-full h-full pointer-events-none block"
-                  draggable={false}
-                />
-              </ProportionalScreenStage>
+              <div className="flex-1 min-h-0" />
+              <PngSlice
+                src="/screens/screen_1_splash.png"
+                alt="CBEBirr Splash 1"
+                naturalWidth={720}
+                naturalHeight={1527}
+                sliceY={430}
+                sliceHeight={660}
+              />
+              <div className="flex-1 min-h-0" />
             </motion.div>
           )}
 
@@ -8072,18 +8031,18 @@ export default function CBEBirrFullscreenApp() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.06, ease: 'easeOut' }}
               onClick={() => setCurrentStep(2)}
-              className="absolute inset-0 w-full h-full cursor-pointer bg-white"
+              className="absolute inset-0 w-full h-full cursor-pointer bg-white flex flex-col justify-between overflow-hidden"
             >
-              <ProportionalScreenStage align="center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/screen_splash_2.png"
-                  alt="Welcome to CBEBirr"
-                  style={{ clipPath: 'inset(0.2% 0 0 0)' }}
-                  className="w-full h-full pointer-events-none block"
-                  draggable={false}
-                />
-              </ProportionalScreenStage>
+              <div className="flex-1 min-h-0" />
+              <PngSlice
+                src="/screens/screen_splash_2.png"
+                alt="Welcome to CBEBirr"
+                naturalWidth={720}
+                naturalHeight={1527}
+                sliceY={660}
+                sliceHeight={450}
+              />
+              <div className="flex-1 min-h-0" />
             </motion.div>
           )}
 
@@ -8095,155 +8054,170 @@ export default function CBEBirrFullscreenApp() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.06, ease: 'easeOut' }}
-              className="absolute inset-0 w-full h-full bg-white"
+              className="absolute inset-0 w-full h-full bg-[#e7e7e8] overflow-y-auto overflow-x-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Underlying exact Phone Number PNG */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+              <div className="w-full min-h-full flex flex-col justify-between">
+                <PngSlice
                   src="/screens/screen_2_phone_clean.png"
                   alt="CBEBirr Phone Login"
-                  className="w-full h-full pointer-events-none block"
-                  draggable={false}
-                />
-
-              {/* Animated Horizontal Marquee for 'Welcome to CBEBirr Plus app!' */}
-              {/* Strictly bounded to entry & exit points (left: 20.0%, width: 58.0%) */}
-              {/* As 'Welcome to' enters from the right, it simultaneously begins exiting from the left (Duration: 3.5s) */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '25.6%',
-                  left: '20.0%',
-                  width: '58.0%',
-                  height: '2.8%',
-                }}
-                className="overflow-hidden flex items-center pointer-events-none z-10"
-              >
-                <motion.div
-                  animate={{ x: ['0%', '-50%'] }}
-                  transition={{
-                    repeat: Infinity,
-                    repeatType: 'loop',
-                    duration: 2.8,
-                    ease: 'linear',
-                  }}
-                  style={{ width: '200%' }}
-                  className="flex whitespace-nowrap shrink-0 h-full items-center"
+                  naturalWidth={720}
+                  naturalHeight={1527}
+                  sliceY={0}
+                  sliceHeight={1065}
                 >
-                  <div style={{ width: '50%' }} className="flex items-center shrink-0">
-                    <span
-                      style={{ fontSize: '2.75cqw', fontWeight: 700 }}
-                      className="text-[#8c288e] tracking-tight select-none leading-none"
+                  {/* Animated Horizontal Marquee for 'Welcome to CBEBirr Plus app!' */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(25.6, 1527, 0, 1065),
+                      left: '20.0%',
+                      width: '58.0%',
+                      height: sliceHeightPct(2.8, 1527, 1065),
+                    }}
+                    className="overflow-hidden flex items-center pointer-events-none z-10"
+                  >
+                    <motion.div
+                      animate={{ x: ['0%', '-50%'] }}
+                      transition={{
+                        repeat: Infinity,
+                        repeatType: 'loop',
+                        duration: 2.8,
+                        ease: 'linear',
+                      }}
+                      style={{ width: '200%' }}
+                      className="flex whitespace-nowrap shrink-0 h-full items-center"
                     >
-                      Welcome to CBEBirr Plus app!
-                    </span>
+                      <div style={{ width: '50%' }} className="flex items-center shrink-0">
+                        <span
+                          style={{ fontSize: '2.75cqw', fontWeight: 700 }}
+                          className="text-[#8c288e] tracking-tight select-none leading-none"
+                        >
+                          Welcome to CBEBirr Plus app!
+                        </span>
+                      </div>
+                      <div style={{ width: '50%' }} className="flex items-center shrink-0">
+                        <span
+                          style={{ fontSize: '2.75cqw', fontWeight: 700 }}
+                          className="text-[#8c288e] tracking-tight select-none leading-none"
+                        >
+                          Welcome to CBEBirr Plus app!
+                        </span>
+                      </div>
+                    </motion.div>
                   </div>
-                  <div style={{ width: '50%' }} className="flex items-center shrink-0">
-                    <span
-                      style={{ fontSize: '2.75cqw', fontWeight: 700 }}
-                      className="text-[#8c288e] tracking-tight select-none leading-none"
-                    >
-                      Welcome to CBEBirr Plus app!
-                    </span>
+
+                  {/* Interactive Phone Number Input: Allows user to type or change phone number */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(36.2, 1527, 0, 1065),
+                      left: '24.2%',
+                      width: '65.0%',
+                      height: sliceHeightPct(4.6, 1527, 1065),
+                    }}
+                    className={`flex items-center bg-[#ebe8ec] rounded-r-2xl overflow-hidden ${isLoggingIn ? 'pointer-events-none' : ''}`}
+                  >
+                    <input
+                      type="tel"
+                      disabled={isLoggingIn}
+                      value={phoneNumber}
+                      onChange={(e) => {
+                        let clean = e.target.value.replace(/\D/g, '');
+                        if (clean.startsWith('251')) clean = clean.slice(3);
+                        if (clean.startsWith('0')) clean = clean.slice(1);
+                        clean = clean.slice(0, 9);
+                        setPhoneNumber(clean);
+                        try {
+                          if (typeof window !== 'undefined') {
+                            localStorage.setItem('cbebirr_phone_number', clean);
+                          }
+                        } catch {}
+                      }}
+                      style={{ fontSize: '2.74cqw', fontWeight: 400, letterSpacing: '0.02em' }}
+                      className="w-full h-full bg-[#ebe8ec] text-[#222222] px-[2.4cqw] border-0 outline-none select-text flex items-center leading-normal"
+                      placeholder="9..."
+                      autoComplete="tel"
+                    />
                   </div>
-                </motion.div>
-              </div>
 
-              {/* Interactive Phone Number Input: Allows user to type or change phone number */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '36.2%',
-                  left: '24.2%',
-                  width: '65.0%',
-                  height: '4.6%',
-                }}
-                className={`flex items-center bg-[#ebe8ec] rounded-r-2xl overflow-hidden ${isLoggingIn ? 'pointer-events-none' : ''}`}
-              >
-                <input
-                  type="tel"
-                  disabled={isLoggingIn}
-                  value={phoneNumber}
-                  onChange={(e) => {
-                    let clean = e.target.value.replace(/\D/g, '');
-                    if (clean.startsWith('251')) clean = clean.slice(3);
-                    if (clean.startsWith('0')) clean = clean.slice(1);
-                    clean = clean.slice(0, 9);
-                    setPhoneNumber(clean);
-                    try {
-                      if (typeof window !== 'undefined') {
-                        localStorage.setItem('cbebirr_phone_number', clean);
-                      }
-                    } catch {}
-                  }}
-                  style={{ fontSize: '2.74cqw', fontWeight: 400, letterSpacing: '0.02em' }}
-                  className="w-full h-full bg-[#ebe8ec] text-[#222222] px-[2.4cqw] border-0 outline-none select-text flex items-center leading-normal"
-                  placeholder="9..."
-                  autoComplete="tel"
+                  {/* NEXT BUTTON Hotspot: Located directly under phone number */}
+                  <button
+                    type="button"
+                    disabled={isLoggingIn}
+                    onClick={handleNextFromPhonePage}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(47.5, 1527, 0, 1065),
+                      left: '9.0%',
+                      width: '82.0%',
+                      height: sliceHeightPct(6.5, 1527, 1065),
+                    }}
+                    aria-label="Next to PIN Page"
+                    className={`cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 ${isLoggingIn ? 'pointer-events-none' : ''}`}
+                  />
+
+                  {/* Login page chatbot banner - inert visual only as requested (clicking does nothing) */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(56.9, 1527, 0, 1065),
+                      left: '18.0%',
+                      width: '64.0%',
+                      height: sliceHeightPct(2.5, 1527, 1065),
+                      zIndex: 15,
+                    }}
+                    className="overflow-hidden flex items-center justify-center select-none pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/assets/cbe_login_chatbot_banner.png"
+                      alt="Do you have any question? Chatbot"
+                      className="w-full h-full object-fill pointer-events-none block"
+                      draggable={false}
+                    />
+                  </div>
+
+                  {/* Clean background patch masking the original lower Chatbot position so it does not appear twice */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(66.8, 1527, 0, 1065),
+                      left: '18.0%',
+                      width: '64.0%',
+                      height: sliceHeightPct(2.6, 1527, 1065),
+                      zIndex: 14,
+                    }}
+                    className="overflow-hidden pointer-events-none select-none"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/assets/cbe_login_clean_bg_patch.png"
+                      alt=""
+                      className="w-full h-full object-fill pointer-events-none block"
+                      draggable={false}
+                    />
+                  </div>
+                </PngSlice>
+
+                {/* Flexible Middle Breathing Space */}
+                <div
+                  className="flex-1 min-h-0 w-full"
+                  style={{ background: 'linear-gradient(180deg, #e9e9ea 0%, #e7e7e8 100%)' }}
+                />
+
+                {/* Bottom Anchored Offline USSD / Exchange Rate & Footer */}
+                <PngSlice
+                  src="/screens/screen_2_phone_clean.png"
+                  alt="CBEBirr Footer Controls"
+                  naturalWidth={720}
+                  naturalHeight={1527}
+                  sliceY={1310}
+                  sliceHeight={217}
                 />
               </div>
 
-              {/* NEXT BUTTON Hotspot: Located directly under phone number */}
-              <button
-                type="button"
-                disabled={isLoggingIn}
-                onClick={handleNextFromPhonePage}
-                style={{
-                  position: 'absolute',
-                  top: '47.5%',
-                  left: '9.0%',
-                  width: '82.0%',
-                  height: '6.5%',
-                }}
-                aria-label="Next to PIN Page"
-                className={`cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 ${isLoggingIn ? 'pointer-events-none' : ''}`}
-              />
-
-              {/* Login page chatbot banner - inert visual only as requested (clicking does nothing) */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '56.9%',
-                  left: '18.0%',
-                  width: '64.0%',
-                  height: '2.5%',
-                  zIndex: 15,
-                }}
-                className="overflow-hidden flex items-center justify-center select-none pointer-events-none"
-                aria-hidden="true"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/assets/cbe_login_chatbot_banner.png"
-                  alt="Do you have any question? Chatbot"
-                  className="w-full h-full object-fill pointer-events-none block"
-                  draggable={false}
-                />
-              </div>
-
-              {/* Clean background patch masking the original lower Chatbot position so it does not appear twice */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '66.8%',
-                  left: '18.0%',
-                  width: '64.0%',
-                  height: '2.6%',
-                  zIndex: 14,
-                }}
-                className="overflow-hidden pointer-events-none select-none"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/assets/cbe_login_clean_bg_patch.png"
-                  alt=""
-                  className="w-full h-full object-fill pointer-events-none block"
-                  draggable={false}
-                />
-              </div>
-
-              {/* CBE Birr Authenticated Loading Box (exact match with Screenshot_20261027-145909_9889e698.png & Screenshot_20261022-221139_a22748fd.png) */}
+              {/* CBE Birr Authenticated Loading Box */}
               <AnimatePresence>
                 {isLoggingIn && (
                   <motion.div
@@ -8252,23 +8226,20 @@ export default function CBEBirrFullscreenApp() {
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
                     transition={{ duration: 0.16 }}
-                    style={{
-                      position: 'absolute',
-                      top: '44.34%',
-                      left: '37.78%',
-                      width: '24.31%',
-                      height: '8.32%',
-                    }}
-                    className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center z-30 pointer-events-auto"
+                    className="fixed inset-0 z-30 flex items-center justify-center pointer-events-auto"
+                    style={{ position: 'absolute' }}
                   >
-                    <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
-                      {/* Authentic CBE dots turning on & off sequentially in turn (chaser animation) */}
-                      <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
+                    <div
+                      style={{ width: '24.31cqw', aspectRatio: '175 / 127' }}
+                      className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
+                    >
+                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
+                      </div>
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
-              </ProportionalScreenStage>
             </motion.div>
           )}
 
@@ -8280,317 +8251,330 @@ export default function CBEBirrFullscreenApp() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.06, ease: 'easeOut' }}
-              className="absolute inset-0 w-full h-full bg-[#ccc9cd] flex flex-col overflow-hidden select-none"
+              className="absolute inset-0 w-full h-full bg-[#ccc9cd] overflow-y-auto overflow-x-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Underlying exact PIN Screen PNG */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+              <div className="w-full min-h-full flex flex-col justify-between">
+                {/* Top Slice: Chevron, Authentication header, PIN Input Box */}
+                <PngSlice
                   src="/screens/screen_3_pin.png"
-                  alt="CBEBirr PIN Authentication"
-                  className="w-full h-full pointer-events-none block select-none"
-                  draggable={false}
-                />
-
-              {/* Hotspot: Top Purple Chevron-Down (Back to Phone page) */}
-              <button
-                type="button"
-                onClick={handleBackToPhone}
-                style={{
-                  position: 'absolute',
-                  top: '6.8%',
-                  left: '44.0%',
-                  width: '12.0%',
-                  height: '4.8%',
-                }}
-                aria-label="Back to Phone Number Page"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-              />
-
-              {/* Center Input Display (PIN placeholder or stars or numbers) */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '25.41%',
-                  left: '26.0%',
-                  width: '46.0%',
-                  height: '5.83%',
-                }}
-                className="z-20 flex items-center justify-center pointer-events-none select-none"
-              >
-                {!pin ? (
-                  <span
-                    style={{ fontSize: '2.65cqw', fontWeight: 400 }}
-                    className="text-[#8e8c8f] tracking-normal"
-                  >
-                    PIN
-                  </span>
-                ) : showLoginPin ? (
-                  <span
-                    style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
-                    className="text-[#1c1b1f] font-bold"
-                  >
-                    {pin}
-                  </span>
-                ) : (
-                  <span
-                    style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
-                    className="text-[#1c1b1f] font-bold"
-                  >
-                    {'*'.repeat(pin.length)}
-                  </span>
-                )}
-              </div>
-
-              {/* Eye Icon Toggle Button (Show/Hide PIN) */}
-              <button
-                type="button"
-                onClick={() => setShowLoginPin((prev) => !prev)}
-                style={{
-                  position: 'absolute',
-                  top: '26.2%',
-                  left: '73.0%',
-                  width: '8.5%',
-                  height: '4.2%',
-                }}
-                aria-label={showLoginPin ? "Hide PIN" : "Show PIN"}
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 flex items-center justify-center p-0"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={showLoginPin ? "/assets/eye_open_icon.png" : "/assets/eye_off_icon.png"}
-                  alt={showLoginPin ? "Show PIN" : "Hide PIN"}
-                  className="w-full h-full object-contain pointer-events-none select-none block"
-                  draggable={false}
-                />
-              </button>
-
-              {/* Incorrect PIN feedback message */}
-              {pinError && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  style={{
-                    position: 'absolute',
-                    top: '32.5%',
-                    left: '12%',
-                    width: '76%',
-                    fontSize: '2.6cqw',
-                  }}
-                  className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                  alt="CBEBirr PIN Authentication Top"
+                  naturalWidth={720}
+                  naturalHeight={1527}
+                  sliceY={0}
+                  sliceHeight={515}
                 >
-                  {pinError}
-                </motion.div>
-              )}
-
-              {/* KEYPAD ON-SCREEN BUTTONS HOTSPOTS */}
-              {/* Row 1: Keys 1, 2, 3 */}
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('1')}
-                style={{
-                  position: 'absolute',
-                  top: '62.61%',
-                  left: '2.78%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="1"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('2')}
-                style={{
-                  position: 'absolute',
-                  top: '62.61%',
-                  left: '35.28%',
-                  width: '29.44%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="2"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('3')}
-                style={{
-                  position: 'absolute',
-                  top: '62.61%',
-                  left: '67.92%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="3"
-              />
-
-              {/* Row 2: Keys 4, 5, 6 */}
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('4')}
-                style={{
-                  position: 'absolute',
-                  top: '69.42%',
-                  left: '2.78%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="4"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('5')}
-                style={{
-                  position: 'absolute',
-                  top: '69.42%',
-                  left: '35.28%',
-                  width: '29.44%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="5"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('6')}
-                style={{
-                  position: 'absolute',
-                  top: '69.42%',
-                  left: '67.92%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="6"
-              />
-
-              {/* Row 3: Keys 7, 8, 9 */}
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('7')}
-                style={{
-                  position: 'absolute',
-                  top: '76.23%',
-                  left: '2.78%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="7"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('8')}
-                style={{
-                  position: 'absolute',
-                  top: '76.23%',
-                  left: '35.28%',
-                  width: '29.44%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="8"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('9')}
-                style={{
-                  position: 'absolute',
-                  top: '76.23%',
-                  left: '67.92%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="9"
-              />
-
-              {/* Row 4: Keys Clear, 0, Backspace */}
-              <button
-                type="button"
-                onClick={handleClearPinClick}
-                style={{
-                  position: 'absolute',
-                  top: '83.04%',
-                  left: '2.78%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="Clear"
-              />
-              <button
-                type="button"
-                onClick={() => handleKeypadClick('0')}
-                style={{
-                  position: 'absolute',
-                  top: '83.04%',
-                  left: '35.28%',
-                  width: '29.44%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="0"
-              />
-              <button
-                type="button"
-                onClick={handleBackspaceClick}
-                style={{
-                  position: 'absolute',
-                  top: '83.04%',
-                  left: '67.92%',
-                  width: '29.31%',
-                  height: '6.42%',
-                }}
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
-                aria-label="Backspace"
-              />
-
-              {/* Active Next Button Image (Shown ONLY when exactly 4 digits entered) */}
-              {pin.length === 4 && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '89.91%',
-                    left: '3.06%',
-                    width: '93.89%',
-                    height: '7.47%',
-                  }}
-                  className="pointer-events-none select-none z-10 animate-in fade-in duration-100"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/assets/next_button_active.png"
-                    alt="Next Button Active"
-                    className="w-full h-full object-fill pointer-events-none select-none block rounded-2xl"
-                    draggable={false}
+                  {/* Hotspot: Top Purple Chevron-Down (Back to Phone page) */}
+                  <button
+                    type="button"
+                    onClick={handleBackToPhone}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(6.8, 1527, 0, 515),
+                      left: '44.0%',
+                      width: '12.0%',
+                      height: sliceHeightPct(4.8, 1527, 515),
+                    }}
+                    aria-label="Back to Phone Number Page"
+                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
                   />
-                </div>
-              )}
 
-              {/* Next Button Hotspot (Clickable only when pin.length === 4) */}
-              <button
-                type="button"
-                onClick={handleNextFromPinPage}
-                disabled={pin.length < 4}
-                style={{
-                  position: 'absolute',
-                  top: '89.91%',
-                  left: '3.06%',
-                  width: '93.89%',
-                  height: '7.47%',
-                }}
-                aria-label="Next"
-                className={`border-0 outline-none rounded-2xl z-20 transition-all ${
-                  pin.length === 4
-                    ? 'cursor-pointer bg-transparent active:opacity-75'
-                    : 'cursor-not-allowed bg-transparent'
-                }`}
-              />
-              </ProportionalScreenStage>
+                  {/* Center Input Display (PIN placeholder or stars or numbers) */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(25.41, 1527, 0, 515),
+                      left: '26.0%',
+                      width: '46.0%',
+                      height: sliceHeightPct(5.83, 1527, 515),
+                    }}
+                    className="z-20 flex items-center justify-center pointer-events-none select-none"
+                  >
+                    {!pin ? (
+                      <span
+                        style={{ fontSize: '2.65cqw', fontWeight: 400 }}
+                        className="text-[#8e8c8f] tracking-normal"
+                      >
+                        PIN
+                      </span>
+                    ) : showLoginPin ? (
+                      <span
+                        style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
+                        className="text-[#1c1b1f] font-bold"
+                      >
+                        {pin}
+                      </span>
+                    ) : (
+                      <span
+                        style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
+                        className="text-[#1c1b1f] font-bold"
+                      >
+                        {'*'.repeat(pin.length)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Eye Icon Toggle Button (Show/Hide PIN) */}
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPin((prev) => !prev)}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(26.2, 1527, 0, 515),
+                      left: '73.0%',
+                      width: '8.5%',
+                      height: sliceHeightPct(4.2, 1527, 515),
+                    }}
+                    aria-label={showLoginPin ? "Hide PIN" : "Show PIN"}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 flex items-center justify-center p-0"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={showLoginPin ? "/assets/eye_open_icon.png" : "/assets/eye_off_icon.png"}
+                      alt={showLoginPin ? "Show PIN" : "Hide PIN"}
+                      className="w-full h-full object-contain pointer-events-none select-none block"
+                      draggable={false}
+                    />
+                  </button>
+
+                  {/* Incorrect PIN feedback message */}
+                  {pinError && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(32.5, 1527, 0, 515),
+                        left: '12%',
+                        width: '76%',
+                        fontSize: '2.6cqw',
+                      }}
+                      className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                    >
+                      {pinError}
+                    </motion.div>
+                  )}
+                </PngSlice>
+
+                {/* Flexible Uniform #ccc9cd Middle Gap */}
+                <div className="flex-1 min-h-0 w-full bg-[#ccc9cd]" />
+
+                {/* Bottom Slice: Numeric Keypad & Next Button */}
+                <PngSlice
+                  src="/screens/screen_3_pin.png"
+                  alt="CBEBirr PIN Keypad"
+                  naturalWidth={720}
+                  naturalHeight={1527}
+                  sliceY={925}
+                  sliceHeight={602}
+                >
+                  {/* Row 1: Keys 1, 2, 3 */}
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('1')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(62.61, 1527, 925, 602),
+                      left: '2.78%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('2')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(62.61, 1527, 925, 602),
+                      left: '35.28%',
+                      width: '29.44%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('3')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(62.61, 1527, 925, 602),
+                      left: '67.92%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="3"
+                  />
+
+                  {/* Row 2: Keys 4, 5, 6 */}
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('4')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(69.42, 1527, 925, 602),
+                      left: '2.78%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="4"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('5')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(69.42, 1527, 925, 602),
+                      left: '35.28%',
+                      width: '29.44%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="5"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('6')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(69.42, 1527, 925, 602),
+                      left: '67.92%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="6"
+                  />
+
+                  {/* Row 3: Keys 7, 8, 9 */}
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('7')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(76.23, 1527, 925, 602),
+                      left: '2.78%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="7"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('8')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(76.23, 1527, 925, 602),
+                      left: '35.28%',
+                      width: '29.44%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="8"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('9')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(76.23, 1527, 925, 602),
+                      left: '67.92%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="9"
+                  />
+
+                  {/* Row 4: Keys Clear, 0, Backspace */}
+                  <button
+                    type="button"
+                    onClick={handleClearPinClick}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(83.04, 1527, 925, 602),
+                      left: '2.78%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="Clear"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleKeypadClick('0')}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(83.04, 1527, 925, 602),
+                      left: '35.28%',
+                      width: '29.44%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="0"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBackspaceClick}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(83.04, 1527, 925, 602),
+                      left: '67.92%',
+                      width: '29.31%',
+                      height: sliceHeightPct(6.42, 1527, 602),
+                    }}
+                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 rounded-2xl transition-colors z-20"
+                    aria-label="Backspace"
+                  />
+
+                  {/* Active Next Button Image (Shown ONLY when exactly 4 digits entered) */}
+                  {pin.length === 4 && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(89.91, 1527, 925, 602),
+                        left: '3.06%',
+                        width: '93.89%',
+                        height: sliceHeightPct(7.47, 1527, 602),
+                      }}
+                      className="pointer-events-none select-none z-10 animate-in fade-in duration-100"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/assets/next_button_active.png"
+                        alt="Next Button Active"
+                        className="w-full h-full object-fill pointer-events-none select-none block rounded-2xl"
+                        draggable={false}
+                      />
+                    </div>
+                  )}
+
+                  {/* Next Button Hotspot (Clickable only when pin.length === 4) */}
+                  <button
+                    type="button"
+                    onClick={handleNextFromPinPage}
+                    disabled={pin.length < 4}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(89.91, 1527, 925, 602),
+                      left: '3.06%',
+                      width: '93.89%',
+                      height: sliceHeightPct(7.47, 1527, 602),
+                    }}
+                    aria-label="Next"
+                    className={`border-0 outline-none rounded-2xl z-20 transition-all ${
+                      pin.length === 4
+                        ? 'cursor-pointer bg-transparent active:opacity-75'
+                        : 'cursor-not-allowed bg-transparent'
+                    }`}
+                  />
+                </PngSlice>
+              </div>
             </motion.div>
           )}
 
@@ -9520,42 +9504,42 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               </div>
 
-              {/* FLOATING QR CODE BUTTON */}
-              <div
-                style={{
-                  position: 'absolute',
-                  bottom: '12.0%',
-                  right: '4.2%',
-                  width: '28.3%',
-                  zIndex: 25,
-                }}
-                className="pointer-events-auto cursor-pointer active:scale-95 transition-transform drop-shadow-xl select-none relative"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/clean/floating_qr_notext.png"
-                  alt="QR code"
-                  className="w-full h-auto block select-none pointer-events-none"
-                  draggable={false}
-                />
-                <div
-                  style={{ position: 'absolute', top: '0%', left: '42%', width: '50%', height: '100%' }}
-                  className="pointer-events-none select-none flex items-center"
-                >
-                  <span
-                    style={{ fontSize: '2.35cqw', fontWeight: 500, color: '#ffffff' }}
-                    className="leading-none whitespace-nowrap font-sans"
-                  >
-                    {CBE_UI_TEXT.home.qrCode[appLang]}
-                  </span>
-                </div>
-              </div>
-
-              {/* 3. FIXED BOTTOM: PURPLE NAVIGATION BAR (CLEAN PNG + CRISP BILINGUAL LABELS) */}
+              {/* 3. FIXED BOTTOM: PURPLE NAVIGATION BAR + ANCHORED FLOATING QR BUTTON */}
               <div
                 className="shrink-0 w-full z-20 select-none relative bg-white"
                 style={{ aspectRatio: '720 / 167' }}
               >
+                {/* FLOATING QR CODE BUTTON (Anchored reliably right above the navigation bar on all screen heights) */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '-16.5cqw',
+                    right: '4.2%',
+                    width: '28.3%',
+                    zIndex: 25,
+                  }}
+                  className="pointer-events-auto cursor-pointer active:scale-95 transition-transform drop-shadow-xl select-none"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/screens/clean/floating_qr_notext.png"
+                    alt="QR code"
+                    className="w-full h-auto block select-none pointer-events-none"
+                    draggable={false}
+                  />
+                  <div
+                    style={{ position: 'absolute', top: '0%', left: '42%', width: '50%', height: '100%' }}
+                    className="pointer-events-none select-none flex items-center"
+                  >
+                    <span
+                      style={{ fontSize: '2.35cqw', fontWeight: 500, color: '#ffffff' }}
+                      className="leading-none whitespace-nowrap font-sans"
+                    >
+                      {CBE_UI_TEXT.home.qrCode[appLang]}
+                    </span>
+                  </div>
+                </div>
+
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/screens/clean/home_bottom_nav_notext.png"
@@ -10372,301 +10356,305 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden"
             >
-              <ProportionalScreenStage align="center">
-                {/* Entire Send Money Screen PNG (screen_cbe_send_money_clean.png) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/screen_cbe_send_money_clean.png"
-                  alt="CBEBirr Send Money to CBE Account"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
+              <div
+                className="w-full h-full overflow-y-auto overflow-x-hidden"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+              >
+                <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
+                  <PngSlice
+                    src="/screens/screen_cbe_send_money_clean.png"
+                    alt="CBEBirr Send Money to CBE Account"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={830}
+                  >
+                    {/* Hotspot: Back Button (Top Left Arrow) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferError('');
+                        setReceiverAccount('');
+                        setCustomVerifiedReceiverName('');
+                        setSendAmount('');
+                        setSendReason('');
+                        setTransferPin('');
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        left: '2.5%',
+                        width: '18.0%',
+                        height: sliceHeightPct(5.2, 1527, 830),
+                      }}
+                      aria-label="Back to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
+                    />
 
-              {/* Hotspot: Back Button (Top Left Arrow) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setTransferError('');
-                  setReceiverAccount('');
-                  setCustomVerifiedReceiverName('');
-                  setSendAmount('');
-                  setSendReason('');
-                  setTransferPin('');
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '1.2%',
-                  left: '2.5%',
-                  width: '18.0%',
-                  height: '5.2%',
-                }}
-                aria-label="Back to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-              />
+                    {/* Hotspot: Top Search Icon (Long-press ONLY to open Saved Receivers Management) */}
+                    <button
+                      type="button"
+                      onPointerDown={startSearchLongPress}
+                      onPointerUp={endSearchLongPress}
+                      onPointerCancel={cancelSearchLongPress}
+                      onPointerLeave={cancelSearchLongPress}
+                      onTouchStart={startSearchLongPress}
+                      onTouchEnd={endSearchLongPress}
+                      onMouseDown={startSearchLongPress}
+                      onMouseUp={endSearchLongPress}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        left: '82.5%',
+                        width: '10.5%',
+                        height: sliceHeightPct(5.2, 1527, 830),
+                      }}
+                      aria-label="Manage Saved Receivers (Long-press)"
+                      title="Long press to manage saved receivers"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
+                    />
 
-              {/* Hotspot: Top Search Icon (Long-press ONLY to open Saved Receivers Management) */}
-              <button
-                type="button"
-                onPointerDown={startSearchLongPress}
-                onPointerUp={endSearchLongPress}
-                onPointerCancel={cancelSearchLongPress}
-                onPointerLeave={cancelSearchLongPress}
-                onTouchStart={startSearchLongPress}
-                onTouchEnd={endSearchLongPress}
-                onMouseDown={startSearchLongPress}
-                onMouseUp={endSearchLongPress}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '1.2%',
-                  left: '82.5%',
-                  width: '10.5%',
-                  height: '5.2%',
-                }}
-                aria-label="Manage Saved Receivers (Long-press)"
-                title="Long press to manage saved receivers"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
-              />
+                    {/* Hotspot: Top Header Language Switcher (EN) */}
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        left: '91.5%',
+                        width: '7.5%',
+                        height: sliceHeightPct(5.2, 1527, 830),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
+                    />
 
-              {/* Hotspot: Top Header Language Switcher (EN) */}
-              <button
-                type="button"
-                onClick={() => {}}
-                style={{
-                  position: 'absolute',
-                  top: '1.2%',
-                  left: '91.5%',
-                  width: '7.5%',
-                  height: '5.2%',
-                }}
-                aria-label="Change Language"
-                title="Change Language / ቋንቋ ይምረጡ"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-              />
-              
+                    {/* Interactive Input: Receivers Account Number (Strictly 13 Digits) */}
+                    <input
+                      type="text"
+                      disabled={isTransferring}
+                      inputMode="numeric"
+                      maxLength={13}
+                      value={receiverAccount}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, '').slice(0, 13);
+                        setReceiverAccount(raw);
+                        if (transferError) setTransferError('');
 
-              {/* Interactive Input: Receivers Account Number (Strictly 13 Digits) */}
-              <input
-                type="text"
-                disabled={isTransferring}
-                inputMode="numeric"
-                maxLength={13}
-                value={receiverAccount}
-                onChange={(e) => {
-                  const raw = e.target.value.replace(/[^0-9]/g, '').slice(0, 13);
-                  setReceiverAccount(raw);
-                  if (transferError) setTransferError('');
+                        // Auto-match saved receivers immediately
+                        const matched = savedAccountReceivers.find(
+                          (r) => r.accountNumber.replace(/\D/g, '') === raw
+                        );
+                        if (matched) {
+                          setCustomVerifiedReceiverName(matched.accountName);
+                          // Mark USSD as handled so it never triggers for saved accounts!
+                          hasTriggeredUssdForAccountRef.current = true;
+                          hasResolvedUssdNameRef.current = true;
+                        } else {
+                          // Unsaved accounts strictly remain empty (bado) per user instruction
+                          setCustomVerifiedReceiverName('');
+                          hasTriggeredUssdForAccountRef.current = false;
+                          hasResolvedUssdNameRef.current = false;
+                        }
+                      }}
+                      placeholder="Receivers Account Number"
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(15.0, 1527, 0, 830),
+                        left: '21.5%',
+                        width: '60.0%',
+                        height: sliceHeightPct(3.0, 1527, 830),
+                        fontSize: '2.68cqw',
+                        fontWeight: 400,
+                      }}
+                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                    />
 
-                  // Auto-match saved receivers immediately
-                  const matched = savedAccountReceivers.find(
-                    (r) => r.accountNumber.replace(/\D/g, '') === raw
-                  );
-                  if (matched) {
-                    setCustomVerifiedReceiverName(matched.accountName);
-                    // Mark USSD as handled so it never triggers for saved accounts!
-                    hasTriggeredUssdForAccountRef.current = true;
-                    hasResolvedUssdNameRef.current = true;
-                  } else {
-                    // Unsaved accounts strictly remain empty (bado) per user instruction
-                    setCustomVerifiedReceiverName('');
-                    hasTriggeredUssdForAccountRef.current = false;
-                    hasResolvedUssdNameRef.current = false;
-                  }
-                }}
-                placeholder="Receivers Account Number"
-                style={{
-                  position: 'absolute',
-                  top: '15.0%',
-                  left: '21.5%',
-                  width: '60.0%',
-                  height: '3.0%',
-                  fontSize: '2.68cqw',
-                  fontWeight: 400,
-                }}
-                className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
-              />
+                    {/* Hotspot: QR Code Icon on right of Receivers Account (Clicking does NOTHING per user request) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Strictly does nothing per user request - clicking QR icon must not open saved receivers
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(14.5, 1527, 0, 830),
+                        left: '81.5%',
+                        width: '9.5%',
+                        height: sliceHeightPct(4.5, 1527, 830),
+                      }}
+                      aria-label="QR Code Icon"
+                      className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
+                    />
 
-              {/* Hotspot: QR Code Icon on right of Receivers Account (Clicking does NOTHING per user request) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Strictly does nothing per user request - clicking QR icon must not open saved receivers
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '14.5%',
-                  left: '81.5%',
-                  width: '9.5%',
-                  height: '4.5%',
-                }}
-                aria-label="QR Code Icon"
-                className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
-              />
+                    {/* Receiver Name: Displayed cleanly below the account box (Saved name or CBE customer) */}
+                    {activeReceiverName && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(21.02, 1527, 0, 830),
+                          left: '5.0%',
+                          width: '90.0%',
+                          height: sliceHeightPct(2.4, 1527, 830),
+                          fontSize: '2.85cqw',
+                          fontWeight: 500,
+                        }}
+                        className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
+                      >
+                        <span>{activeReceiverName}</span>
+                      </div>
+                    )}
 
-              {/* Receiver Name: Displayed cleanly below the account box (Saved name or CBE customer) */}
-              {activeReceiverName && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '21.02%',
-                    left: '5.0%',
-                    width: '90.0%',
-                    height: '2.4%',
-                    fontSize: '2.85cqw',
-                    fontWeight: 500,
-                  }}
-                  className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
-                >
-                  <span>{activeReceiverName}</span>
+                    {/* Interactive Input: Amount (Tapping triggers USSD *847# execution when 13-digit account is entered) */}
+                    <input
+                      type="number"
+                      disabled={isTransferring || isResolvingUssdReceiver}
+                      inputMode="decimal"
+                      value={sendAmount}
+                      onChange={(e) => {
+                        setSendAmount(e.target.value);
+                        if (transferError) setTransferError('');
+                      }}
+                      onFocus={handleAmountFieldInteraction}
+                      onClick={handleAmountFieldInteraction}
+                      onTouchEnd={handleAmountFieldInteraction}
+                      placeholder="Amount"
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(27.1, 1527, 0, 830),
+                        left: '21.5%',
+                        width: '60.0%',
+                        height: sliceHeightPct(3.5, 1527, 830),
+                        fontSize: '2.68cqw',
+                        fontWeight: 400,
+                      }}
+                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                    />
+
+                    {/* Calculator Icon Hotspot */}
+                    <button
+                      type="button"
+                      disabled={isTransferring}
+                      onClick={() => openCalculator('cbe_account', sendAmount)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(26.8, 1527, 0, 830),
+                        left: '83.0%',
+                        width: '8.5%',
+                        height: sliceHeightPct(4.0, 1527, 830),
+                      }}
+                      title="Calculator"
+                      aria-label="Calculator"
+                      className={`cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-lg ${isTransferring ? 'pointer-events-none' : ''}`}
+                    />
+
+                    {/* Interactive Input: Reason */}
+                    <input
+                      type="text"
+                      disabled={isTransferring}
+                      value={sendReason}
+                      onChange={(e) => {
+                        setSendReason(e.target.value);
+                        if (transferError) setTransferError('');
+                      }}
+                      placeholder="Reason"
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(37.3, 1527, 0, 830),
+                        left: '21.5%',
+                        width: '70.0%',
+                        height: sliceHeightPct(3.5, 1527, 830),
+                        fontSize: '2.68cqw',
+                        fontWeight: 400,
+                      }}
+                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                    />
+
+                    {/* Inline Error Alert if validation fails */}
+                    {transferError && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(41.3, 1527, 0, 830),
+                          left: '8.0%',
+                          width: '84.0%',
+                          fontSize: '2.6cqw',
+                        }}
+                        className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
+                      >
+                        {transferError}
+                      </div>
+                    )}
+
+                    {/* Hotspot: Send Money Button (Proceeds to Step 7 PIN Authentication) */}
+                    <button
+                      type="button"
+                      disabled={isTransferring}
+                      onClick={handleProceedToTransferPin}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(44.3, 1527, 0, 830),
+                        left: '8.0%',
+                        width: '84.0%',
+                        height: sliceHeightPct(5.2, 1527, 830),
+                      }}
+                      aria-label="Send Money"
+                      className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
+                    />
+                  </PngSlice>
+                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
-              )}
-
-              {/* Interactive Input: Amount (Tapping triggers USSD *847# execution when 13-digit account is entered) */}
-              <input
-                type="number"
-                disabled={isTransferring || isResolvingUssdReceiver}
-                inputMode="decimal"
-                value={sendAmount}
-                onChange={(e) => {
-                  setSendAmount(e.target.value);
-                  if (transferError) setTransferError('');
-                }}
-                onFocus={handleAmountFieldInteraction}
-                onClick={handleAmountFieldInteraction}
-                onTouchEnd={handleAmountFieldInteraction}
-                placeholder="Amount"
-                style={{
-                  position: 'absolute',
-                  top: '27.1%',
-                  left: '21.5%',
-                  width: '60.0%',
-                  height: '3.5%',
-                  fontSize: '2.68cqw',
-                  fontWeight: 400,
-                }}
-                className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
-              />
-
-              {/* Calculator Icon Hotspot */}
-              <button
-                type="button"
-                disabled={isTransferring}
-                onClick={() => openCalculator('cbe_account', sendAmount)}
-                style={{
-                  position: 'absolute',
-                  top: '26.8%',
-                  left: '83.0%',
-                  width: '8.5%',
-                  height: '4.0%',
-                }}
-                title="Calculator"
-                aria-label="Calculator"
-                className={`cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-lg ${isTransferring ? 'pointer-events-none' : ''}`}
-              />
-
-              {/* Interactive Input: Reason */}
-              <input
-                type="text"
-                disabled={isTransferring}
-                value={sendReason}
-                onChange={(e) => {
-                  setSendReason(e.target.value);
-                  if (transferError) setTransferError('');
-                }}
-                placeholder="Reason"
-                style={{
-                  position: 'absolute',
-                  top: '37.3%',
-                  left: '21.5%',
-                  width: '70.0%',
-                  height: '3.5%',
-                  fontSize: '2.68cqw',
-                  fontWeight: 400,
-                }}
-                className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
-              />
-
-              {/* Inline Error Alert if validation fails */}
-              {transferError && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '41.3%',
-                    left: '8.0%',
-                    width: '84.0%',
-                    fontSize: '2.6cqw',
-                  }}
-                  className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
-                >
-                  {transferError}
-                </div>
-              )}
-
-              {/* Hotspot: Send Money Button (Proceeds to Step 7 PIN Authentication) */}
-              <button
-                type="button"
-                disabled={isTransferring}
-                onClick={handleProceedToTransferPin}
-                style={{
-                  position: 'absolute',
-                  top: '44.3%',
-                  left: '8.0%',
-                  width: '84.0%',
-                  height: '5.2%',
-                }}
-                aria-label="Send Money"
-                className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
-              />
+              </div>
 
               {/* CBE Birr Authenticated Transfer Loading Box (matching wallet_transfer_loding_page__b5910de2.png & loding__d053620a.png) */}
               <AnimatePresence>
                 {isTransferring && (
-                  <motion.div
-                    key="transfer-loading-popup"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.16 }}
-                    style={{
-                      position: 'absolute',
-                      top: '41.5%',
-                      left: '33.3%',
-                      width: '33.4%',
-                      height: '11.0%',
-                    }}
-                    className="bg-[#8c288e] rounded-2xl shadow-[0_6px_28px_rgba(0,0,0,0.32)] border border-white/10 flex items-center justify-center z-40 pointer-events-auto p-2"
-                  >
-                    <div className="relative w-[13cqw] h-[13cqw] flex items-center justify-center pointer-events-none select-none">
-                      {/* 1. Only the authentic cropped yellow ring spinner rotating in fluid animation style, keeping its place */}
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src="/assets/aistudio/cbe_transfer_ring_spinner.png"
-                        alt="Loading"
-                        className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none block"
-                        style={{
-                          animation: 'cbeSmoothSpin 1.1s cubic-bezier(0.4, 0.0, 0.2, 1) infinite',
-                        }}
-                      />
+                  <div className="absolute inset-0 z-40 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="transfer-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{
+                        width: '33.4cqw',
+                        aspectRatio: '240 / 168',
+                      }}
+                      className="bg-[#8c288e] rounded-2xl shadow-[0_6px_28px_rgba(0,0,0,0.32)] border border-white/10 flex items-center justify-center p-2"
+                    >
+                      <div className="relative w-[13cqw] h-[13cqw] flex items-center justify-center pointer-events-none select-none">
+                        {/* 1. Only the authentic cropped yellow ring spinner rotating in fluid animation style, keeping its place */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src="/assets/aistudio/cbe_transfer_ring_spinner.png"
+                          alt="Loading"
+                          className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none block"
+                          style={{
+                            animation: 'cbeSmoothSpin 1.1s cubic-bezier(0.4, 0.0, 0.2, 1) infinite',
+                          }}
+                        />
 
-                      {/* 2. Original cropped CBE static logo anchored firmly at center */}
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src="/assets/aistudio/cbe_transfer_logo_static.png"
-                        alt="CBE"
-                        className="w-[7.5cqw] h-[7.5cqw] object-contain pointer-events-none select-none relative z-10 block"
-                      />
-                    </div>
-                  </motion.div>
+                        {/* 2. Original cropped CBE static logo anchored firmly at center */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src="/assets/aistudio/cbe_transfer_logo_static.png"
+                          alt="CBE"
+                          className="w-[7.5cqw] h-[7.5cqw] object-contain pointer-events-none select-none relative z-10 block"
+                        />
+                      </div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
-              </ProportionalScreenStage>
 
               {/* AUTHENTIC CBE FULL-SCREEN LOADING SYSTEM FOR USSD RECEIVER RESOLUTION */}
               {/* 100% opaque full-screen cover so NOTHING of USSD or background is visible until name is set & USSD cancels */}
@@ -11022,397 +11010,413 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               ) : (
                 /* ORIGINAL CLEAN TRANSFER PIN SCREEN FOR CBE SEND MONEY & PHONE NUMBER */
-                <ProportionalScreenStage
-                  align="center"
-                  className="select-none"
+                <div
+                  className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#ccc9cd] select-none"
+                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
                 >
-                  {/* Underlying exact clean Transfer PIN Screen PNG */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/screens/screen_transfer_pin_clean.png"
-                    alt="CBEBirr Transfer PIN Authentication"
-                    className="w-full h-full pointer-events-none block select-none"
-                    draggable={false}
-                  />
-
-                  {/* Hotspot: Top Bar Back Button (rounded outline) */}
-                  <button
-                    type="button"
-                    onClick={handleBackFromTransferPin}
-                    style={{
-                      position: 'absolute',
-                      top: '1.2%',
-                      left: '2.8%',
-                      width: '9.5%',
-                      height: '5.5%',
-                    }}
-                    aria-label="Back to Transfer Page"
-                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
-                  />
-
-                  {/* Hotspot: Top Right Language Switcher (EN / አማ) */}
-                  <button
-                    type="button"
-                    onClick={() => {}}
-                    style={{
-                      position: 'absolute',
-                      top: '1.2%',
-                      right: '3.5%',
-                      width: '9.0%',
-                      height: '5.5%',
-                    }}
-                    aria-label="Change Language"
-                    title="Change Language / ቋንቋ ይምረጡ"
-                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-                  />
-
-                  {/* Hotspot: Top Purple Chevron-Down (Back to originating transfer page) */}
-                  <button
-                    type="button"
-                    onClick={handleBackFromTransferPin}
-                    style={{
-                      position: 'absolute',
-                      top: '6.8%',
-                      left: '44.0%',
-                      width: '12.0%',
-                      height: '4.2%',
-                    }}
-                    aria-label="Back to Transfer Page"
-                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-                  />
-
-                  {/* Center Input Display (PIN placeholder or stars or numbers) */}
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '25.0%',
-                      left: '26.0%',
-                      width: '48.0%',
-                      height: '5.2%',
-                    }}
-                    className="z-20 flex items-center justify-center pointer-events-none select-none"
-                  >
-                    {!transferPin ? (
-                      <span
-                        style={{ fontSize: '2.65cqw', fontWeight: 400 }}
-                        className="text-[#8e8c8f] tracking-normal"
-                      >
-                        PIN
-                      </span>
-                    ) : showTransferPin ? (
-                      <span
-                        style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
-                        className="text-[#1c1b1f] font-bold"
-                      >
-                        {transferPin}
-                      </span>
-                    ) : (
-                      <span
-                        style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
-                        className="text-[#1c1b1f] font-bold"
-                      >
-                        {'*'.repeat(transferPin.length)}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Eye Icon Toggle Button (Show/Hide PIN) */}
-                  <button
-                    type="button"
-                    onClick={() => setShowTransferPin((prev) => !prev)}
-                    style={{
-                      position: 'absolute',
-                      top: '25.0%',
-                      left: '73.0%',
-                      width: '9.0%',
-                      height: '5.2%',
-                    }}
-                    aria-label={showTransferPin ? "Hide PIN" : "Show PIN"}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 flex items-center justify-center p-0"
-                  />
-
-                  {/* Incorrect PIN feedback message */}
-                  {transferPinError && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0 }}
-                      style={{
-                        position: 'absolute',
-                        top: '31.5%',
-                        left: '12%',
-                        width: '76%',
-                        fontSize: '2.6cqw',
-                      }}
-                      className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                  <div className="min-h-full w-full flex flex-col justify-between">
+                    <PngSlice
+                      src="/screens/screen_transfer_pin_clean.png"
+                      alt="CBEBirr Transfer PIN Authentication Header"
+                      naturalWidth={720}
+                      naturalHeight={1527}
+                      sliceY={0}
+                      sliceHeight={468}
                     >
-                      {transferPinError}
-                    </motion.div>
-                  )}
+                      {/* Hotspot: Top Bar Back Button (rounded outline) */}
+                      <button
+                        type="button"
+                        onClick={handleBackFromTransferPin}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(1.2, 1527, 0, 468),
+                          left: '2.8%',
+                          width: '9.5%',
+                          height: sliceHeightPct(5.5, 1527, 468),
+                        }}
+                        aria-label="Back to Transfer Page"
+                        className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
+                      />
 
-                  {/* Card 1: Recipient Name & Account Number (Dynamic Injection into white card) */}
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '49.1%',
-                      left: '15.3%',
-                      width: '68.0%',
-                      height: '8.8%',
-                    }}
-                    className="z-10 flex flex-col justify-center pointer-events-none select-none"
-                  >
-                    {transferSource === 'phone_number' ? (
-                      phoneReceiverName ? (
-                        <>
+                      {/* Hotspot: Top Right Language Switcher (EN / አማ) */}
+                      <button
+                        type="button"
+                        onClick={() => {}}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(1.2, 1527, 0, 468),
+                          right: '3.5%',
+                          width: '9.0%',
+                          height: sliceHeightPct(5.5, 1527, 468),
+                        }}
+                        aria-label="Change Language"
+                        title="Change Language / ቋንቋ ይምረጡ"
+                        className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
+                      />
+
+                      {/* Hotspot: Top Purple Chevron-Down (Back to originating transfer page) */}
+                      <button
+                        type="button"
+                        onClick={handleBackFromTransferPin}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(6.8, 1527, 0, 468),
+                          left: '44.0%',
+                          width: '12.0%',
+                          height: sliceHeightPct(4.2, 1527, 468),
+                        }}
+                        aria-label="Back to Transfer Page"
+                        className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
+                      />
+
+                      {/* Center Input Display (PIN placeholder or stars or numbers) */}
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(25.0, 1527, 0, 468),
+                          left: '26.0%',
+                          width: '48.0%',
+                          height: sliceHeightPct(5.2, 1527, 468),
+                        }}
+                        className="z-20 flex items-center justify-center pointer-events-none select-none"
+                      >
+                        {!transferPin ? (
                           <span
-                            style={{ fontSize: '2.70cqw', fontWeight: 400 }}
-                            className="text-[#1c1b1f] leading-tight"
+                            style={{ fontSize: '2.65cqw', fontWeight: 400 }}
+                            className="text-[#8e8c8f] tracking-normal"
                           >
-                            Name
+                            PIN
                           </span>
+                        ) : showTransferPin ? (
                           <span
-                            style={{ fontSize: '2.85cqw', fontWeight: 400 }}
-                            className="text-[#1c1b1f] leading-tight truncate mt-[0.5cqw]"
+                            style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
+                            className="text-[#1c1b1f] font-bold"
                           >
-                            {phoneReceiverName}
+                            {transferPin}
                           </span>
-                        </>
-                      ) : null
-                    ) : (
-                      <>
-                        {displayReceiverName ? (
+                        ) : (
                           <span
-                            style={{ fontSize: '2.85cqw', fontWeight: 400 }}
-                            className="text-[#1c1b1f] leading-tight truncate"
+                            style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
+                            className="text-[#1c1b1f] font-bold"
                           >
-                            {displayReceiverName}
+                            {'*'.repeat(transferPin.length)}
                           </span>
-                        ) : null}
+                        )}
+                      </div>
+
+                      {/* Eye Icon Toggle Button (Show/Hide PIN) */}
+                      <button
+                        type="button"
+                        onClick={() => setShowTransferPin((prev) => !prev)}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(25.0, 1527, 0, 468),
+                          left: '73.0%',
+                          width: '9.0%',
+                          height: sliceHeightPct(5.2, 1527, 468),
+                        }}
+                        aria-label={showTransferPin ? "Hide PIN" : "Show PIN"}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 flex items-center justify-center p-0"
+                      />
+
+                      {/* Incorrect PIN feedback message */}
+                      {transferPinError && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0 }}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(31.5, 1527, 0, 468),
+                            left: '12%',
+                            width: '76%',
+                            fontSize: '2.6cqw',
+                          }}
+                          className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                        >
+                          {transferPinError}
+                        </motion.div>
+                      )}
+                    </PngSlice>
+
+                    <div
+                      className="flex-1 min-h-0 w-full"
+                      style={{ background: 'linear-gradient(180deg, #ccc9cd 0%, #d1cfcf 100%)' }}
+                    />
+
+                    <PngSlice
+                      src="/screens/screen_transfer_pin_clean.png"
+                      alt="CBEBirr Transfer PIN Keypad"
+                      naturalWidth={720}
+                      naturalHeight={1527}
+                      sliceY={730}
+                      sliceHeight={797}
+                    >
+                      {/* Card 1: Recipient Name & Account Number (Dynamic Injection into white card) */}
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(49.1, 1527, 730, 797),
+                          left: '15.3%',
+                          width: '68.0%',
+                          height: sliceHeightPct(8.8, 1527, 797),
+                        }}
+                        className="z-10 flex flex-col justify-center pointer-events-none select-none"
+                      >
+                        {transferSource === 'phone_number' ? (
+                          phoneReceiverName ? (
+                            <>
+                              <span
+                                style={{ fontSize: '2.70cqw', fontWeight: 400 }}
+                                className="text-[#1c1b1f] leading-tight"
+                              >
+                                Name
+                              </span>
+                              <span
+                                style={{ fontSize: '2.85cqw', fontWeight: 400 }}
+                                className="text-[#1c1b1f] leading-tight truncate mt-[0.5cqw]"
+                              >
+                                {phoneReceiverName}
+                              </span>
+                            </>
+                          ) : null
+                        ) : (
+                          <>
+                            {displayReceiverName ? (
+                              <span
+                                style={{ fontSize: '2.85cqw', fontWeight: 400 }}
+                                className="text-[#1c1b1f] leading-tight truncate"
+                              >
+                                {displayReceiverName}
+                              </span>
+                            ) : null}
+                            <span
+                              style={{ fontSize: '2.00cqw', fontWeight: 400 }}
+                              className="text-[#1c1b1f] font-sans leading-tight mt-[0.8cqw]"
+                            >
+                              {receiverAccount || '-'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Card 2: Amount Label & Value (Dynamic Injection into white card) */}
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(57.0, 1527, 730, 797),
+                          left: '15.3%',
+                          width: '68.0%',
+                          height: sliceHeightPct(8.2, 1527, 797),
+                        }}
+                        className="z-10 flex flex-col justify-center pointer-events-none select-none"
+                      >
+                        <span
+                          style={{ fontSize: '2.70cqw', fontWeight: 400 }}
+                          className="text-[#1c1b1f] leading-tight"
+                        >
+                          Amount
+                        </span>
                         <span
                           style={{ fontSize: '2.00cqw', fontWeight: 400 }}
-                          className="text-[#1c1b1f] font-sans leading-tight mt-[0.8cqw]"
+                          className="text-[#1c1b1f] leading-tight mt-[0.5cqw]"
                         >
-                          {receiverAccount || '-'}
+                          {transferSource === 'phone_number'
+                            ? (phoneSendAmount || '5')
+                            : (sendAmount || '5')}
                         </span>
-                      </>
-                    )}
+                      </div>
+
+                      {/* 4-ROW IN-APP NUMBER PAD */}
+                      {/* Row 1: Keys 1, 2, 3 */}
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('1')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(70.6, 1527, 730, 797),
+                          left: '2.8%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('2')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(70.6, 1527, 730, 797),
+                          left: '35.3%',
+                          width: '29.4%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="2"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('3')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(70.6, 1527, 730, 797),
+                          left: '67.9%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="3"
+                      />
+
+                      {/* Row 2: Keys 4, 5, 6 */}
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('4')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(78.2, 1527, 730, 797),
+                          left: '2.8%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="4"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('5')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(78.2, 1527, 730, 797),
+                          left: '35.3%',
+                          width: '29.4%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('6')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(78.2, 1527, 730, 797),
+                          left: '67.9%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="6"
+                      />
+
+                      {/* Row 3: Keys 7, 8, 9 */}
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('7')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(85.8, 1527, 730, 797),
+                          left: '2.8%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="7"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('8')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(85.8, 1527, 730, 797),
+                          left: '35.3%',
+                          width: '29.4%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="8"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('9')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(85.8, 1527, 730, 797),
+                          left: '67.9%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="9"
+                      />
+
+                      {/* Row 4: Key Backspace (⌫), Key 0, Key Next */}
+                      <button
+                        type="button"
+                        onClick={handleTransferBackspace}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(92.8, 1527, 730, 797),
+                          left: '2.8%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="Backspace"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => handleTransferKeypadClick('0')}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(92.8, 1527, 730, 797),
+                          left: '35.3%',
+                          width: '29.4%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
+                        aria-label="0"
+                      />
+
+                      {transferPin.length === 4 && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(92.8, 1527, 730, 797),
+                            left: '67.9%',
+                            width: '29.3%',
+                            height: sliceHeightPct(6.0, 1527, 797),
+                            fontSize: '3.0cqw',
+                          }}
+                          className="bg-[#8b278e] rounded-[2.6cqw] flex items-center justify-center text-white font-bold shadow-md pointer-events-none z-15"
+                        >
+                          Next
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleProceedToTransferSubmit}
+                        disabled={transferPin.length < 4}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(92.8, 1527, 730, 797),
+                          left: '67.9%',
+                          width: '29.3%',
+                          height: sliceHeightPct(6.0, 1527, 797),
+                        }}
+                        className={`z-20 border-0 outline-none rounded-xl transition-all ${
+                          transferPin.length === 4
+                            ? 'cursor-pointer active:scale-95'
+                            : 'cursor-not-allowed opacity-0'
+                        }`}
+                        aria-label="Next"
+                      />
+                    </PngSlice>
                   </div>
-
-                  {/* Card 2: Amount Label & Value (Dynamic Injection into white card) */}
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '57.0%',
-                      left: '15.3%',
-                      width: '68.0%',
-                      height: '8.2%',
-                    }}
-                    className="z-10 flex flex-col justify-center pointer-events-none select-none"
-                  >
-                    <span
-                      style={{ fontSize: '2.70cqw', fontWeight: 400 }}
-                      className="text-[#1c1b1f] leading-tight"
-                    >
-                      Amount
-                    </span>
-                    <span
-                      style={{ fontSize: '2.00cqw', fontWeight: 400 }}
-                      className="text-[#1c1b1f] leading-tight mt-[0.5cqw]"
-                    >
-                      {transferSource === 'phone_number'
-                        ? (phoneSendAmount || '5')
-                        : (sendAmount || '5')}
-                    </span>
-                  </div>
-
-                  {/* 4-ROW IN-APP NUMBER PAD */}
-                  {/* Row 1: Keys 1, 2, 3 */}
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('1')}
-                    style={{
-                      position: 'absolute',
-                      top: '70.6%',
-                      left: '2.8%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="1"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('2')}
-                    style={{
-                      position: 'absolute',
-                      top: '70.6%',
-                      left: '35.3%',
-                      width: '29.4%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="2"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('3')}
-                    style={{
-                      position: 'absolute',
-                      top: '70.6%',
-                      left: '67.9%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="3"
-                  />
-
-                  {/* Row 2: Keys 4, 5, 6 */}
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('4')}
-                    style={{
-                      position: 'absolute',
-                      top: '78.2%',
-                      left: '2.8%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="4"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('5')}
-                    style={{
-                      position: 'absolute',
-                      top: '78.2%',
-                      left: '35.3%',
-                      width: '29.4%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('6')}
-                    style={{
-                      position: 'absolute',
-                      top: '78.2%',
-                      left: '67.9%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="6"
-                  />
-
-                  {/* Row 3: Keys 7, 8, 9 */}
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('7')}
-                    style={{
-                      position: 'absolute',
-                      top: '85.8%',
-                      left: '2.8%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="7"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('8')}
-                    style={{
-                      position: 'absolute',
-                      top: '85.8%',
-                      left: '35.3%',
-                      width: '29.4%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="8"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('9')}
-                    style={{
-                      position: 'absolute',
-                      top: '85.8%',
-                      left: '67.9%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="9"
-                  />
-
-                  {/* Row 4: Key Backspace (⌫), Key 0, Key Next */}
-                  <button
-                    type="button"
-                    onClick={handleTransferBackspace}
-                    style={{
-                      position: 'absolute',
-                      top: '92.8%',
-                      left: '2.8%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="Backspace"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => handleTransferKeypadClick('0')}
-                    style={{
-                      position: 'absolute',
-                      top: '92.8%',
-                      left: '35.3%',
-                      width: '29.4%',
-                      height: '6.0%',
-                    }}
-                    className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/10 rounded-xl transition-colors z-20"
-                    aria-label="0"
-                  />
-
-                  {transferPin.length === 4 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '92.8%',
-                        left: '67.9%',
-                        width: '29.3%',
-                        height: '6.0%',
-                        fontSize: '3.0cqw',
-                      }}
-                      className="bg-[#8b278e] rounded-[2.6cqw] flex items-center justify-center text-white font-bold shadow-md pointer-events-none z-15"
-                    >
-                      Next
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleProceedToTransferSubmit}
-                    disabled={transferPin.length < 4}
-                    style={{
-                      position: 'absolute',
-                      top: '92.8%',
-                      left: '67.9%',
-                      width: '29.3%',
-                      height: '6.0%',
-                    }}
-                    className={`z-20 border-0 outline-none rounded-xl transition-all ${
-                      transferPin.length === 4
-                        ? 'cursor-pointer active:scale-95'
-                        : 'cursor-not-allowed opacity-0'
-                    }`}
-                    aria-label="Next"
-                  />
-                </ProportionalScreenStage>
+                </div>
               )}
             </motion.div>
           )}
@@ -11427,221 +11431,238 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#ffffff] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Entire Receipt Screen PNG (receipt_page.png) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/receipt_page.png"
-                  alt="CBEBirr Transaction Receipt"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
-
-              {/* Unified Transaction Summary + QR Card Overlay (scales proportionally with frame width, zero clipping at any system font size) */}
               <div
-                style={{
-                  position: 'absolute',
-                  top: '23.4%',
-                  left: '6.8%',
-                  width: '86.4%',
-                  height: '31.0%',
-                  backgroundColor: '#eeeeee',
-                  WebkitTextSizeAdjust: '100%',
-                  textSizeAdjust: '100%',
-                }}
-                className="pointer-events-none z-10 select-none flex flex-col justify-between"
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-white"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                <div
-                  style={{
-                    fontSize: '2.95cqw',
-                    lineHeight: 1.42,
-                    paddingLeft: '4.2%',
-                    paddingRight: '4.2%',
-                    paddingTop: '1.2%',
-                  }}
-                  className="text-[#1a1a1a] font-normal shrink-0"
-                >
-                  <p className="m-0">
-                    <span>ETB </span>
-                    <span className="font-bold">
-                      {transferSource === 'phone_number'
-                        ? (phoneSendAmount ? parseFloat(phoneSendAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
-                        : transferSource === 'other_banks'
-                        ? (bankAmount ? parseFloat(bankAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
-                        : transferSource === 'other_wallets'
-                        ? (walletAmount ? parseFloat(walletAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
-                        : (sendAmount ? parseFloat(sendAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : (selectedTx?.amount ? parseFloat(String(selectedTx.amount)).toFixed(2) : '10.00'))}
-                    </span>
-                    <span> has been debited from </span>
-                    <span className="font-bold">{userName || 'CBEBirr Customer'}</span>
-                    <span> for </span>
-                    <span className="font-bold">
-                      {transferSource === 'phone_number'
-                        ? (phoneReceiverName || '')
-                        : transferSource === 'other_banks'
-                        ? (bankReceiverName || '')
-                        : transferSource === 'other_wallets'
-                        ? (walletReceiverName || '')
-                        : (displayReceiverName || '')}
-                    </span>
-                    <span> on </span>
-                    <span className="font-bold">{transactionDate}</span>
-                    <span> with transaction ID: </span>
-                    <span className="font-bold">{transactionRef || selectedTx?.ref || '-'}</span>
-                    <span> via CBEBirr mobile app&apos;s </span>
-                    <span className="font-bold">
-                      {transferSource === 'other_banks'
-                        ? (selectedBank ? `Transfer to ${selectedBank.name}` : 'Transfer to Other Bank')
-                        : transferSource === 'other_wallets'
-                        ? (selectedWallet ? `Transfer to ${selectedWallet.name}` : 'Transfer to Other Wallet & Micro Finance')
-                        : transferSource === 'phone_number'
-                        ? 'Send Money'
-                        : 'Transfer to CBE Bank Account'}
-                    </span>
-                    <span>.</span>
-                  </p>
-                </div>
+                <div className="min-h-full w-full flex flex-col justify-between bg-white">
+                  <PngSlice
+                    src="/screens/receipt_page.png"
+                    alt="CBEBirr Transaction Receipt Header"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={1035}
+                  >
+                    {/* Unified Transaction Summary + QR Card Overlay (scales proportionally with frame width, zero clipping at any system font size) */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(23.4, 1527, 0, 1035),
+                        left: '6.8%',
+                        width: '86.4%',
+                        height: sliceHeightPct(31.0, 1527, 1035),
+                        backgroundColor: '#eeeeee',
+                        WebkitTextSizeAdjust: '100%',
+                        textSizeAdjust: '100%',
+                      }}
+                      className="pointer-events-none z-10 select-none flex flex-col justify-between"
+                    >
+                      <div
+                        style={{
+                          fontSize: '2.95cqw',
+                          lineHeight: 1.42,
+                          paddingLeft: '4.2%',
+                          paddingRight: '4.2%',
+                          paddingTop: '1.2%',
+                        }}
+                        className="text-[#1a1a1a] font-normal shrink-0"
+                      >
+                        <p className="m-0">
+                          <span>ETB </span>
+                          <span className="font-bold">
+                            {transferSource === 'phone_number'
+                              ? (phoneSendAmount ? parseFloat(phoneSendAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
+                              : transferSource === 'other_banks'
+                              ? (bankAmount ? parseFloat(bankAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
+                              : transferSource === 'other_wallets'
+                              ? (walletAmount ? parseFloat(walletAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : '10.00')
+                              : (sendAmount ? parseFloat(sendAmount).toLocaleString('en-US', { minimumFractionDigits: 2 }) : (selectedTx?.amount ? parseFloat(String(selectedTx.amount)).toFixed(2) : '10.00'))}
+                          </span>
+                          <span> has been debited from </span>
+                          <span className="font-bold">{userName || 'CBEBirr Customer'}</span>
+                          <span> for </span>
+                          <span className="font-bold">
+                            {transferSource === 'phone_number'
+                              ? (phoneReceiverName || '')
+                              : transferSource === 'other_banks'
+                              ? (bankReceiverName || '')
+                              : transferSource === 'other_wallets'
+                              ? (walletReceiverName || '')
+                              : (displayReceiverName || '')}
+                          </span>
+                          <span> on </span>
+                          <span className="font-bold">{transactionDate}</span>
+                          <span> with transaction ID: </span>
+                          <span className="font-bold">{transactionRef || selectedTx?.ref || '-'}</span>
+                          <span> via CBEBirr mobile app&apos;s </span>
+                          <span className="font-bold">
+                            {transferSource === 'other_banks'
+                              ? (selectedBank ? `Transfer to ${selectedBank.name}` : 'Transfer to Other Bank')
+                              : transferSource === 'other_wallets'
+                              ? (selectedWallet ? `Transfer to ${selectedWallet.name}` : 'Transfer to Other Wallet & Micro Finance')
+                              : transferSource === 'phone_number'
+                              ? 'Send Money'
+                              : 'Transfer to CBE Bank Account'}
+                          </span>
+                          <span>.</span>
+                        </p>
+                      </div>
 
-                {/* Exact 33x33 Version 4 CBE Styled QR centered cleanly below summary text */}
-                <div className="flex-1 min-h-0 w-full flex items-center justify-center pt-[2%] pb-[1.5%]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={receiptQrDataUrl || '/assets/cbe_authentic_receipt_qr_exact.png'}
-                    alt="Transaction Receipt QR Code"
-                    style={{
-                      maxHeight: '94%',
-                      maxWidth: '46%',
-                      aspectRatio: '1 / 1',
-                      pointerEvents: 'none',
-                    }}
-                    className="h-full w-auto object-contain select-none block"
-                    draggable={false}
-                  />
+                      {/* Exact 33x33 Version 4 CBE Styled QR centered cleanly below summary text */}
+                      <div className="flex-1 min-h-0 w-full flex items-center justify-center pt-[2%] pb-[1.5%]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={receiptQrDataUrl || '/assets/cbe_authentic_receipt_qr_exact.png'}
+                          alt="Transaction Receipt QR Code"
+                          style={{
+                            maxHeight: '94%',
+                            maxWidth: '46%',
+                            aspectRatio: '1 / 1',
+                            pointerEvents: 'none',
+                          }}
+                          className="h-full w-auto object-contain select-none block"
+                          draggable={false}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Hotspot on receipt preview card / QR area: Tapping shows 3s CBE loading then opens Step 9 Official Receipt */}
+                    <button
+                      type="button"
+                      onClick={() => openOfficialReceiptWithLoading(8)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(23.0, 1527, 0, 1035),
+                        left: '8.0%',
+                        width: '84.0%',
+                        height: sliceHeightPct(44.5, 1527, 1035),
+                      }}
+                      aria-label="View Official Receipt"
+                      className="cursor-pointer bg-transparent border-0 outline-none z-20 active:opacity-80 transition-opacity"
+                    />
+                  </PngSlice>
+
+                  <div className="flex-1 min-h-0 w-full bg-white" />
+
+                  <PngSlice
+                    src="/screens/receipt_page.png"
+                    alt="CBEBirr Transaction Receipt Actions"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={1285}
+                    sliceHeight={242}
+                  >
+                    {/* Hotspot: Receipt button -> Shows 3s CBE loading then opens Step 9 Official Receipt Page */}
+                    <button
+                      type="button"
+                      onClick={() => openOfficialReceiptWithLoading(8)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(84.2, 1527, 1285, 242),
+                        left: '16.0%',
+                        width: '18.0%',
+                        height: sliceHeightPct(6.5, 1527, 242),
+                      }}
+                      aria-label="View Official Receipt"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Hotspot: Download button */}
+                    <button
+                      type="button"
+                      onClick={handleDownloadReceipt}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(84.2, 1527, 1285, 242),
+                        left: '41.0%',
+                        width: '18.0%',
+                        height: sliceHeightPct(6.5, 1527, 242),
+                      }}
+                      aria-label="Download Receipt"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Hotspot: Share button */}
+                    <button
+                      type="button"
+                      onClick={handleShareReceipt}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(84.2, 1527, 1285, 242),
+                        left: '66.0%',
+                        width: '18.0%',
+                        height: sliceHeightPct(6.5, 1527, 242),
+                      }}
+                      aria-label="Share Receipt"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Hotspot: Back to Home button (Left bottom) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelOfficialReceiptLoading();
+                        setReceiverAccount('');
+                        setSendAmount('');
+                        setSendReason('');
+                        setTransferPin('');
+                        setTransferError('');
+                        setSelectedWallet(null);
+                        setWalletAccountNumber('');
+                        setWalletReceiverName('');
+                        setWalletAmount('');
+                        setWalletReason('');
+                        setWalletTransferError('');
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(92.0, 1527, 1285, 242),
+                        left: '6.8%',
+                        width: '41.5%',
+                        height: sliceHeightPct(5.8, 1527, 242),
+                      }}
+                      aria-label="Back to home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-2xl"
+                    />
+
+                    {/* Hotspot: Close button (Right bottom) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelOfficialReceiptLoading();
+                        setReceiverAccount('');
+                        setSendAmount('');
+                        setSendReason('');
+                        setTransferPin('');
+                        setTransferError('');
+                        setSelectedWallet(null);
+                        setWalletAccountNumber('');
+                        setWalletReceiverName('');
+                        setWalletAmount('');
+                        setWalletReason('');
+                        setWalletTransferError('');
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(92.0, 1527, 1285, 242),
+                        left: '51.7%',
+                        width: '41.5%',
+                        height: sliceHeightPct(5.8, 1527, 242),
+                      }}
+                      aria-label="Close"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-2xl"
+                    />
+                  </PngSlice>
                 </div>
               </div>
-
-              {/* Hotspot on receipt preview card / QR area: Tapping shows 3s CBE loading then opens Step 9 Official Receipt */}
-              <button
-                type="button"
-                onClick={() => openOfficialReceiptWithLoading(8)}
-                style={{
-                  position: 'absolute',
-                  top: '23.0%',
-                  left: '8.0%',
-                  width: '84.0%',
-                  height: '45.0%',
-                }}
-                aria-label="View Official Receipt"
-                className="cursor-pointer bg-transparent border-0 outline-none z-20 active:opacity-80 transition-opacity"
-              />
-
-              {/* Hotspot: Receipt button -> Shows 3s CBE loading then opens Step 9 Official Receipt Page */}
-              <button
-                type="button"
-                onClick={() => openOfficialReceiptWithLoading(8)}
-                style={{
-                  position: 'absolute',
-                  top: '84.2%',
-                  left: '16.0%',
-                  width: '18.0%',
-                  height: '6.5%',
-                }}
-                aria-label="View Official Receipt"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Hotspot: Download button */}
-              <button
-                type="button"
-                onClick={handleDownloadReceipt}
-                style={{
-                  position: 'absolute',
-                  top: '84.2%',
-                  left: '41.0%',
-                  width: '18.0%',
-                  height: '6.5%',
-                }}
-                aria-label="Download Receipt"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Hotspot: Share button */}
-              <button
-                type="button"
-                onClick={handleShareReceipt}
-                style={{
-                  position: 'absolute',
-                  top: '84.2%',
-                  left: '66.0%',
-                  width: '18.0%',
-                  height: '6.5%',
-                }}
-                aria-label="Share Receipt"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Hotspot: Back to Home button (Left bottom) */}
-              <button
-                type="button"
-                onClick={() => {
-                  cancelOfficialReceiptLoading();
-                  setReceiverAccount('');
-                  setSendAmount('');
-                  setSendReason('');
-                  setTransferPin('');
-                  setTransferError('');
-                  setSelectedWallet(null);
-                  setWalletAccountNumber('');
-                  setWalletReceiverName('');
-                  setWalletAmount('');
-                  setWalletReason('');
-                  setWalletTransferError('');
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '92.0%',
-                  left: '6.8%',
-                  width: '41.5%',
-                  height: '5.8%',
-                }}
-                aria-label="Back to home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-2xl"
-              />
-
-              {/* Hotspot: Close button (Right bottom) */}
-              <button
-                type="button"
-                onClick={() => {
-                  cancelOfficialReceiptLoading();
-                  setReceiverAccount('');
-                  setSendAmount('');
-                  setSendReason('');
-                  setTransferPin('');
-                  setTransferError('');
-                  setSelectedWallet(null);
-                  setWalletAccountNumber('');
-                  setWalletReceiverName('');
-                  setWalletAmount('');
-                  setWalletReason('');
-                  setWalletTransferError('');
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '92.0%',
-                  left: '51.7%',
-                  width: '41.5%',
-                  height: '5.8%',
-                }}
-                aria-label="Close"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-2xl"
-              />
 
               {/* CBE Birr 3-Second Loading Box before opening Official Receipt */}
               <AnimatePresence>
                 {isOpeningOfficialReceipt && (
-                  <div className="absolute inset-0 z-50 pointer-events-auto">
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
                     <motion.div
                       key="official-receipt-loading-popup"
                       initial={{ opacity: 0, scale: 0.94 }}
@@ -11649,11 +11670,8 @@ export default function CBEBirrFullscreenApp() {
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
                       style={{
-                        position: 'absolute',
-                        top: '44.34%',
-                        left: '37.78%',
-                        width: '24.31%',
-                        height: '8.32%',
+                        width: '24.31cqw',
+                        aspectRatio: '175 / 127',
                       }}
                       className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
                     >
@@ -11680,7 +11698,6 @@ export default function CBEBirrFullscreenApp() {
                   {receiptToast}
                 </div>
               )}
-              </ProportionalScreenStage>
             </motion.div>
           )}
 
@@ -11744,23 +11761,7 @@ export default function CBEBirrFullscreenApp() {
                 className="flex-1 w-full overflow-y-auto overflow-x-hidden p-2 sm:p-2.5 flex flex-col items-center justify-start bg-[#ece7ef]"
                 contentClassName="w-full bg-white rounded-md shadow-md border border-slate-300 overflow-hidden relative"
               >
-                  <svg
-                    id="official-vat-receipt-svg"
-                    viewBox="0 0 665 912"
-                    className="w-full h-auto block select-none pointer-events-none"
-                    style={{ shapeRendering: 'geometricPrecision', textRendering: 'geometricPrecision' }}
-                  >
-                    {/* Clean background template with high-definition crisp scaling */}
-                    <image
-                      href="/screens/official_receipt_hq.png"
-                      width="665"
-                      height="912"
-                      preserveAspectRatio="none"
-                      style={{ imageRendering: '-webkit-optimize-contrast' }}
-                    />
-
-                    {/* Exact real-time transaction vector text with complete white masking of underlying PNG details */}
-                    {(() => {
+                  {(() => {
                       const activeTx = selectedTx || (transactions.length > 0 ? transactions[0] : null);
                       const isPhoneTx = Boolean(
                         (activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07') || activeTx.creditAccountType?.includes('E-money'))) ||
@@ -11836,7 +11837,8 @@ export default function CBEBirrFullscreenApp() {
                       const formattedVat = isNaN(rawVat) || rawVat <= 0 ? '0.00' : rawVat.toFixed(2);
                       const rawTotal = feeData ? parseFloat(feeData.totalPaid) : rawAmt;
                       const displayTotalPaid = isNaN(rawTotal) ? displayAmt : rawTotal.toFixed(2);
-                      const displayWords = amountToWords(feeData ? feeData.totalPaidNum : rawAmt);
+                      // Strictly convert ONLY the actual transfer amount (excluding transaction fees & VAT)
+                      const displayWords = formatAmountInWords(rawAmt);
 
                       const activeReason = activeTx?.reason
                         || (resolvedDestBank ? `Transfer to ${resolvedDestBank}` : null)
@@ -11845,119 +11847,28 @@ export default function CBEBirrFullscreenApp() {
                           : (isPhoneTx ? (phoneReason || 'Wallet Transfer') : (sendReason || 'Customer transfer to CBE account')));
 
                       return (
-                        <g fontFamily="Arial, Helvetica, sans-serif" fill="#141414" fontSize="10.5" fontWeight="normal">
-                          {/* Customer Name */}
-                          <rect x="440" y="105" width="215" height="20" fill="#ffffff" />
-                          <text x="442" y="118">
-                            {activeCustomerName}
-                          </text>
-
-                          {/* 1. Debit Account Value */}
-                          <rect x="435" y="354" width="225" height="17" fill="#ffffff" />
-                          <text x="442" y="368">
-                            {activeDebitAcc}
-                          </text>
-
-                          {/* 2. Credit Account Value */}
-                          <rect x="435" y="371" width="225" height="16" fill="#ffffff" />
-                          <text x="442" y="384">
-                            {`${activeRecAcc} - ${activeCreditAccType}`}
-                          </text>
-
-                          {/* 3. Receiver Name Value */}
-                          <rect x="435" y="388" width="225" height="16" fill="#ffffff" />
-                          {activeReceiverName ? (
-                            <text x="442" y="401">
-                              {activeReceiverName}
-                            </text>
-                          ) : null}
-
-                          {/* 4. Order ID Value */}
-                          <rect x="435" y="413" width="225" height="16" fill="#ffffff" />
-                          <text x="442" y="426">
-                            {activeOrderId}
-                          </text>
-
-                          {/* 5. Receipt Number in Table */}
-                          <rect x="14" y="563" width="250" height="18" fill="#ffffff" />
-                          <text x="16" y="577">
-                            {activeRef}
-                          </text>
-
-                          {/* 6. Transaction Date in Table */}
-                          <rect x="275" y="563" width="200" height="18" fill="#ffffff" />
-                          <text x="285" y="577">
-                            {activeDate}
-                          </text>
-
-                          {/* 7. Amount in Table (Starts at x=551, expands to the right) */}
-                          <rect x="538" y="563" width="110" height="19" fill="#ffffff" />
-                          <text x="551" y="577">
-                            {displayAmt}
-                          </text>
-
-                          {/* Solid white mask covering value column cleanly up to right edge (labels end at x=522) */}
-                          <rect x="538" y="586" width="110" height="126" fill="#ffffff" />
-
-                          {/* Row 1: Paid amount */}
-                          <text x="551" y="602">
-                            {displayAmt}
-                          </text>
-
-                          {/* Row 2: Service Charge */}
-                          <text x="551" y="619">
-                            {formattedServiceCharge}
-                          </text>
-
-                          {/* Row 3: Disaster Response */}
-                          <text x="551" y="635">
-                            0.00
-                          </text>
-
-                          {/* Row 4: VAT */}
-                          <text x="551" y="668">
-                            {formattedVat}
-                          </text>
-
-                          {/* Row 5: Tip */}
-                          <text x="551" y="685">
-                            0.00
-                          </text>
-
-                          {/* Row 6: Total Paid Amount */}
-                          <text x="551" y="702" fontWeight="bold">
-                            {displayTotalPaid}
-                          </text>
-
-                          {/* 11. Total Amount in word */}
-                          <rect x="175" y="706" width="480" height="18" fill="#ffffff" />
-                          <text x="182" y="719" fontSize="10.5">
-                            {displayWords}
-                          </text>
-
-                          {/* 12. Payment Reason */}
-                          <rect x="175" y="723" width="480" height="18" fill="#ffffff" />
-                          <text x="182" y="736" fontSize="10.5">
-                            {activeReason}
-                          </text>
-
-                          {/* Crisp 33x33 Version 4 live QR code matching official_receipt_hq.png */}
-                          {officialReceiptQrDataUrl && (
-                            <>
-                              <rect x="517" y="768" width="108" height="108" fill="#ffffff" />
-                              <image
-                                href={officialReceiptQrDataUrl}
-                                x="519"
-                                y="770"
-                                width="104"
-                                height="104"
-                              />
-                            </>
-                          )}
-                        </g>
+                        <OfficialReceiptDocumentSvg
+                          id="official-vat-receipt-svg"
+                          customerName={activeCustomerName}
+                          debitAccount={activeDebitAcc}
+                          creditAccount={`${activeRecAcc} - ${activeCreditAccType}`}
+                          receiverName={activeReceiverName}
+                          orderId={activeOrderId}
+                          receiptNumber={activeRef}
+                          transactionDate={activeDate}
+                          amount={displayAmt}
+                          serviceCharge={formattedServiceCharge}
+                          vat={formattedVat}
+                          tip="0.00"
+                          totalPaidAmount={displayTotalPaid}
+                          totalAmountInWords={displayWords}
+                          paymentReason={activeReason}
+                          qrDataUrl={officialReceiptQrDataUrl}
+                          fontWeight="700"
+                          softnessStdDev={0.28}
+                        />
                       );
                     })()}
-                  </svg>
               </PinchZoomContainer>
 
               {/* Action Toast Feedback */}
@@ -12496,357 +12407,379 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#e0e0e0] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Clean Text-Free CBEBeje Screen PNG + Crisp Bilingual Overlays */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/clean/cbe_beje_notext.png"
-                  alt="CBEBeje Screen"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
-
-              {/* Crisp Header Title: CBEBeje / ሲቢኢበጄ */}
               <div
-                style={{
-                  position: 'absolute',
-                  top: '3.45%',
-                  left: '20.0%',
-                  width: '60.0%',
-                  height: '2.5%',
-                }}
-                className="pointer-events-none select-none flex items-center justify-center z-10"
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#e0e0e0]"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                <span
-                  style={{ fontSize: '2.8cqw', fontWeight: 700 }}
-                  className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
-                >
-                  {CBE_UI_TEXT.cbebeje.headerTitle[appLang]}
-                </span>
-              </div>
-
-              {/* Top Bar: Search Icon */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(appLang === 'am' ? 'ፈልግ (Search CBEBeje)' : 'Search CBEBeje');
-                  setTimeout(() => setReceiptToast(''), 2000);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '2.4%',
-                  right: '13.5%',
-                  width: '9.0%',
-                  height: '4.2%',
-                }}
-                aria-label="Search"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-              />
-
-              {/* Top Bar: Interactive Language Toggle (EN / አማ) */}
-              <button
-                type="button"
-                onClick={toggleAppLang}
-                style={{
-                  position: 'absolute',
-                  top: '2.95%',
-                  right: '1.8%',
-                  width: '7.5%',
-                  height: '3.6%',
-                }}
-                aria-label="Change Language"
-                title="Change Language / ቋንቋ ይምረጡ"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center"
-              >
-                <span
-                  style={{ fontSize: '2.3cqw', fontWeight: 600 }}
-                  className="text-white leading-none whitespace-nowrap font-sans"
-                >
-                  {CBE_UI_TEXT.langBadge[appLang]}
-                </span>
-              </button>
-
-              {/* Crisp Sub-Tab Labels: Ordinary / Overdraft */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '31.75%',
-                  left: '33.4%',
-                  width: '16.0%',
-                }}
-                className="pointer-events-none select-none flex justify-center z-10"
-              >
-                <span
-                  style={{
-                    fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
-                    fontWeight: 700,
-                    color: cbeBejeTab === 'ordinary' ? '#822284' : '#a8a8a8',
-                  }}
-                  className="leading-none whitespace-nowrap font-sans"
-                >
-                  {CBE_UI_TEXT.cbebeje.ordinaryTab[appLang]}
-                </span>
-              </div>
-
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '31.75%',
-                  left: '50.5%',
-                  width: '16.0%',
-                }}
-                className="pointer-events-none select-none flex justify-center z-10"
-              >
-                <span
-                  style={{
-                    fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
-                    fontWeight: 700,
-                    color: cbeBejeTab === 'overdraft' ? '#822284' : '#a8a8a8',
-                  }}
-                  className="leading-none whitespace-nowrap font-sans"
-                >
-                  {CBE_UI_TEXT.cbebeje.overdraftTab[appLang]}
-                </span>
-              </div>
-
-              {/* Crisp Service Card Titles & Descriptions */}
-              {CBE_UI_TEXT.cbebeje.cards.map((card) => (
-                <div
-                  key={card.id}
-                  style={{
-                    position: 'absolute',
-                    top: `${card.topPct}%`,
-                    left: '23.8%',
-                    width: '62.0%',
-                  }}
-                  className="pointer-events-none select-none flex flex-col gap-[0.65cqw] z-10"
-                >
-                  <span
-                    style={{ fontSize: '2.55cqw', fontWeight: 700, color: '#1f1f1f' }}
-                    className="leading-tight whitespace-nowrap font-sans"
+                <div className="min-h-full w-full flex flex-col justify-between bg-[#e0e0e0]">
+                  <PngSlice
+                    src="/screens/clean/cbe_beje_notext.png"
+                    alt="CBEBeje Screen"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={1068}
                   >
-                    {card.title[appLang]}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: appLang === 'am' ? '1.95cqw' : '2.02cqw',
-                      fontWeight: 400,
-                      color: '#555555',
-                    }}
-                    className="leading-[1.3] font-sans"
+                    {/* Crisp Header Title: CBEBeje / ሲቢኢበጄ */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(3.45, 1527, 0, 1068),
+                        left: '20.0%',
+                        width: '60.0%',
+                        height: sliceHeightPct(2.5, 1527, 1068),
+                      }}
+                      className="pointer-events-none select-none flex items-center justify-center z-10"
+                    >
+                      <span
+                        style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                        className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
+                      >
+                        {CBE_UI_TEXT.cbebeje.headerTitle[appLang]}
+                      </span>
+                    </div>
+
+                    {/* Top Bar: Search Icon */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(appLang === 'am' ? 'ፈልግ (Search CBEBeje)' : 'Search CBEBeje');
+                        setTimeout(() => setReceiptToast(''), 2000);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(2.4, 1527, 0, 1068),
+                        right: '13.5%',
+                        width: '9.0%',
+                        height: sliceHeightPct(4.2, 1527, 1068),
+                      }}
+                      aria-label="Search"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
+                    />
+
+                    {/* Top Bar: Interactive Language Toggle (EN / አማ) */}
+                    <button
+                      type="button"
+                      onClick={toggleAppLang}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(2.95, 1527, 0, 1068),
+                        right: '1.8%',
+                        width: '7.5%',
+                        height: sliceHeightPct(3.6, 1527, 1068),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center"
+                    >
+                      <span
+                        style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                        className="text-white leading-none whitespace-nowrap font-sans"
+                      >
+                        {CBE_UI_TEXT.langBadge[appLang]}
+                      </span>
+                    </button>
+
+                    {/* Crisp Sub-Tab Labels: Ordinary / Overdraft */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(31.75, 1527, 0, 1068),
+                        left: '33.4%',
+                        width: '16.0%',
+                      }}
+                      className="pointer-events-none select-none flex justify-center z-10"
+                    >
+                      <span
+                        style={{
+                          fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
+                          fontWeight: 700,
+                          color: cbeBejeTab === 'ordinary' ? '#822284' : '#a8a8a8',
+                        }}
+                        className="leading-none whitespace-nowrap font-sans"
+                      >
+                        {CBE_UI_TEXT.cbebeje.ordinaryTab[appLang]}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(31.75, 1527, 0, 1068),
+                        left: '50.5%',
+                        width: '16.0%',
+                      }}
+                      className="pointer-events-none select-none flex justify-center z-10"
+                    >
+                      <span
+                        style={{
+                          fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
+                          fontWeight: 700,
+                          color: cbeBejeTab === 'overdraft' ? '#822284' : '#a8a8a8',
+                        }}
+                        className="leading-none whitespace-nowrap font-sans"
+                      >
+                        {CBE_UI_TEXT.cbebeje.overdraftTab[appLang]}
+                      </span>
+                    </div>
+
+                    {/* Crisp Service Card Titles & Descriptions */}
+                    {CBE_UI_TEXT.cbebeje.cards.map((card) => (
+                      <div
+                        key={card.id}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(card.topPct, 1527, 0, 1068),
+                          left: '23.8%',
+                          width: '62.0%',
+                        }}
+                        className="pointer-events-none select-none flex flex-col gap-[0.65cqw] z-10"
+                      >
+                        <span
+                          style={{ fontSize: '2.55cqw', fontWeight: 700, color: '#1f1f1f' }}
+                          className="leading-tight whitespace-nowrap font-sans"
+                        >
+                          {card.title[appLang]}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: appLang === 'am' ? '1.95cqw' : '2.02cqw',
+                            fontWeight: 400,
+                            color: '#555555',
+                          }}
+                          className="leading-[1.3] font-sans"
+                        >
+                          {card.description[appLang]}
+                        </span>
+                      </div>
+                    ))}
+
+                    {/* Ordinary Tab Hotspot */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCbeBejeTab('ordinary');
+                        setReceiptToast(appLang === 'am' ? 'መደበኛ የቁጠባ ሂሳብ' : 'Ordinary Savings Account');
+                        setTimeout(() => setReceiptToast(''), 2000);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(24.2, 1527, 0, 1068),
+                        left: '34.0%',
+                        width: '15.0%',
+                        height: sliceHeightPct(9.5, 1527, 1068),
+                      }}
+                      aria-label="Ordinary Tab"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform z-20 rounded-full"
+                    />
+
+                    {/* Overdraft Tab Hotspot */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCbeBejeTab('overdraft');
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? 'የኦቨርድራፍት አገልግሎት - ንቁ ብድር የለም'
+                            : 'Overdraft Credit Service - No Active Overdraft'
+                        );
+                        setTimeout(() => setReceiptToast(''), 2200);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(24.2, 1527, 0, 1068),
+                        left: '51.5%',
+                        width: '15.0%',
+                        height: sliceHeightPct(9.5, 1527, 1068),
+                      }}
+                      aria-label="Overdraft Tab"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform z-20 rounded-full"
+                    />
+
+                    {/* Card 1: Micro Saving */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? 'ማይክሮ ቁጠባ: 7% የወለድ ተመን'
+                            : 'Micro Saving: 7% Annual Interest'
+                        );
+                        setTimeout(() => setReceiptToast(''), 2500);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(39.0, 1527, 0, 1068),
+                        left: '3.0%',
+                        width: '94.0%',
+                        height: sliceHeightPct(8.8, 1527, 1068),
+                      }}
+                      aria-label="Micro Saving"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
+                    />
+
+                    {/* Card 2: Micro Loan */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? 'ማይክሮ ብድር: ማይክሮ ብድር በቀላሉ ያግኙ'
+                            : 'Micro Loan: Assistance to Process Micro Loan Easily'
+                        );
+                        setTimeout(() => setReceiptToast(''), 2500);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(49.4, 1527, 0, 1068),
+                        left: '3.0%',
+                        width: '94.0%',
+                        height: sliceHeightPct(8.8, 1527, 1068),
+                      }}
+                      aria-label="Micro Loan"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
+                    />
+
+                    {/* Card 3: Fixed Saving */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? 'ቋሚ ቁጠባ: 8%+ የወለድ ተመን በሲቢኢ ብር'
+                            : 'Fixed Saving: Earn 8%+ Interest with CBEBirr'
+                        );
+                        setTimeout(() => setReceiptToast(''), 2500);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(59.8, 1527, 0, 1068),
+                        left: '3.0%',
+                        width: '94.0%',
+                        height: sliceHeightPct(8.8, 1527, 1068),
+                      }}
+                      aria-label="Fixed Saving"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
+                    />
+                  </PngSlice>
+
+                  <div className="flex-1 min-h-0 w-full bg-[#e0e0e0]" />
+
+                  <PngSlice
+                    src="/screens/clean/cbe_beje_notext.png"
+                    alt="CBEBeje Bottom Navigation"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={1335}
+                    sliceHeight={192}
                   >
-                    {card.description[appLang]}
-                  </span>
+                    {/* Crisp Bottom Nav Labels (Inactive Tabs; center CBEBeje has raised logo) */}
+                    {[
+                      { label: CBE_UI_TEXT.nav.home[appLang], left: '0%' },
+                      { label: CBE_UI_TEXT.nav.pay[appLang], left: '20%' },
+                      { label: CBE_UI_TEXT.nav.miniApps[appLang], left: '60%' },
+                      { label: CBE_UI_TEXT.nav.others[appLang], left: '80%' },
+                    ].map((tab) => (
+                      <div
+                        key={tab.left}
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(96.65, 1527, 1335, 192),
+                          left: tab.left,
+                          width: '20%',
+                        }}
+                        className="pointer-events-none select-none flex justify-center z-20"
+                      >
+                        <span
+                          style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                          className="text-white leading-none whitespace-nowrap font-sans"
+                        >
+                          {tab.label}
+                        </span>
+                      </div>
+                    ))}
+
+                    {/* Bottom Navigation Bar Hotspots */}
+                    {/* Tab 1: Home */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(4)}
+                      style={{
+                        position: 'absolute',
+                        bottom: '0%',
+                        left: '0.0%',
+                        width: '20.0%',
+                        height: sliceHeightPct(11.0, 1527, 192),
+                      }}
+                      aria-label="Go to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                    />
+
+                    {/* Tab 2: Pay */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(14)}
+                      style={{
+                        position: 'absolute',
+                        bottom: '0%',
+                        left: '20.0%',
+                        width: '20.0%',
+                        height: sliceHeightPct(11.0, 1527, 192),
+                      }}
+                      aria-label="Go to Pay Page"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                    />
+
+                    {/* Tab 3: CBEBeje (Center Active) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(appLang === 'am' ? 'ሲቢኢበጄ' : 'CBEBeje Active');
+                        setTimeout(() => setReceiptToast(''), 1500);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        bottom: '0%',
+                        left: '40.0%',
+                        width: '20.0%',
+                        height: sliceHeightPct(12.5, 1527, 192),
+                      }}
+                      aria-label="CBEBeje Active Tab"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                    />
+
+                    {/* Tab 4: Mini Apps */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(13)}
+                      style={{
+                        position: 'absolute',
+                        bottom: '0%',
+                        left: '60.0%',
+                        width: '20.0%',
+                        height: sliceHeightPct(11.0, 1527, 192),
+                      }}
+                      aria-label="Go to Mini Apps"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                    />
+
+                    {/* Tab 5: Others */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(5)}
+                      style={{
+                        position: 'absolute',
+                        bottom: '0%',
+                        left: '80.0%',
+                        width: '20.0%',
+                        height: sliceHeightPct(11.0, 1527, 192),
+                      }}
+                      aria-label="Go to Others Page"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                    />
+                  </PngSlice>
                 </div>
-              ))}
-
-              {/* Ordinary Tab Hotspot */}
-              <button
-                type="button"
-                onClick={() => {
-                  setCbeBejeTab('ordinary');
-                  setReceiptToast(appLang === 'am' ? 'መደበኛ የቁጠባ ሂሳብ' : 'Ordinary Savings Account');
-                  setTimeout(() => setReceiptToast(''), 2000);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '24.2%',
-                  left: '34.0%',
-                  width: '15.0%',
-                  height: '9.5%',
-                }}
-                aria-label="Ordinary Tab"
-                className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform z-20 rounded-full"
-              />
-
-              {/* Overdraft Tab Hotspot */}
-              <button
-                type="button"
-                onClick={() => {
-                  setCbeBejeTab('overdraft');
-                  setReceiptToast(
-                    appLang === 'am'
-                      ? 'የኦቨርድራፍት አገልግሎት - ንቁ ብድር የለም'
-                      : 'Overdraft Credit Service - No Active Overdraft'
-                  );
-                  setTimeout(() => setReceiptToast(''), 2200);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '24.2%',
-                  left: '51.5%',
-                  width: '15.0%',
-                  height: '9.5%',
-                }}
-                aria-label="Overdraft Tab"
-                className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform z-20 rounded-full"
-              />
-
-              {/* Card 1: Micro Saving */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(
-                    appLang === 'am'
-                      ? 'ማይክሮ ቁጠባ: 7% የወለድ ተመን'
-                      : 'Micro Saving: 7% Annual Interest'
-                  );
-                  setTimeout(() => setReceiptToast(''), 2500);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '39.0%',
-                  left: '3.0%',
-                  width: '94.0%',
-                  height: '8.8%',
-                }}
-                aria-label="Micro Saving"
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
-              />
-
-              {/* Card 2: Micro Loan */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(
-                    appLang === 'am'
-                      ? 'ማይክሮ ብድር: ማይክሮ ብድር በቀላሉ ያግኙ'
-                      : 'Micro Loan: Assistance to Process Micro Loan Easily'
-                  );
-                  setTimeout(() => setReceiptToast(''), 2500);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '49.4%',
-                  left: '3.0%',
-                  width: '94.0%',
-                  height: '8.8%',
-                }}
-                aria-label="Micro Loan"
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
-              />
-
-              {/* Card 3: Fixed Saving */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(
-                    appLang === 'am'
-                      ? 'ቋሚ ቁጠባ: 8%+ የወለድ ተመን በሲቢኢ ብር'
-                      : 'Fixed Saving: Earn 8%+ Interest with CBEBirr'
-                  );
-                  setTimeout(() => setReceiptToast(''), 2500);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '59.8%',
-                  left: '3.0%',
-                  width: '94.0%',
-                  height: '8.8%',
-                }}
-                aria-label="Fixed Saving"
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
-              />
-
-              {/* Crisp Bottom Nav Labels (Inactive Tabs; center CBEBeje has raised logo) */}
-              {[
-                { label: CBE_UI_TEXT.nav.home[appLang], left: '0%' },
-                { label: CBE_UI_TEXT.nav.pay[appLang], left: '20%' },
-                { label: CBE_UI_TEXT.nav.miniApps[appLang], left: '60%' },
-                { label: CBE_UI_TEXT.nav.others[appLang], left: '80%' },
-              ].map((tab) => (
-                <div
-                  key={tab.left}
-                  style={{ position: 'absolute', top: '96.65%', left: tab.left, width: '20%' }}
-                  className="pointer-events-none select-none flex justify-center z-20"
-                >
-                  <span
-                    style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
-                    className="text-white leading-none whitespace-nowrap font-sans"
-                  >
-                    {tab.label}
-                  </span>
-                </div>
-              ))}
-
-              {/* Bottom Navigation Bar Hotspots */}
-              {/* Tab 1: Home */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(4)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '0.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
-
-              {/* Tab 2: Pay */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(14)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '20.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Pay Page"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
-
-              {/* Tab 3: CBEBeje (Center Active) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(appLang === 'am' ? 'ሲቢኢበጄ' : 'CBEBeje Active');
-                  setTimeout(() => setReceiptToast(''), 1500);
-                }}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '40.0%',
-                  width: '20.0%',
-                  height: '12.5%',
-                }}
-                aria-label="CBEBeje Active Tab"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
-
-              {/* Tab 4: Mini Apps */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(13)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '60.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Mini Apps"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
-
-              {/* Tab 5: Others */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(5)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '80.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Others Page"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+              </div>
 
               {/* Action Toast Feedback */}
               {receiptToast && (
@@ -12863,7 +12796,6 @@ export default function CBEBirrFullscreenApp() {
                   {receiptToast}
                 </div>
               )}
-              </ProportionalScreenStage>
             </motion.div>
           )}
 
@@ -12877,225 +12809,257 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#e0e0e0] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Clean Text-Free Mini Apps Screen PNG + Crisp Bilingual Overlays */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/clean/mini_apps_notext.png"
-                  alt="Mini Apps Screen"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
-
-              {/* Crisp Header Title: Mini Apps / ሚኒ አፕስ */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '2.25%',
-                  left: '20.0%',
-                  width: '60.0%',
-                  height: '2.4%',
-                }}
-                className="pointer-events-none select-none flex items-center justify-center z-10"
+              {/* 1. FIXED TOP HEADER */}
+              <PngSlice
+                src="/screens/clean/mini_apps_notext.png"
+                alt="Mini Apps Header"
+                naturalWidth={720}
+                naturalHeight={1527}
+                sliceY={0}
+                sliceHeight={105}
+                className="shrink-0 z-20"
               >
-                <span
-                  style={{ fontSize: '2.8cqw', fontWeight: 700 }}
-                  className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
-                >
-                  {CBE_UI_TEXT.miniApps.headerTitle[appLang]}
-                </span>
-              </div>
-
-              {/* Top Bar: Search Icon */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(appLang === 'am' ? 'ፈልግ (Search Mini Apps)' : 'Search Mini Apps');
-                  setTimeout(() => setReceiptToast(''), 2000);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '1.8%',
-                  right: '13.5%',
-                  width: '9.0%',
-                  height: '3.6%',
-                }}
-                aria-label="Search"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-              />
-
-              {/* Top Bar: Interactive Language Toggle (EN / አማ) */}
-              <button
-                type="button"
-                onClick={toggleAppLang}
-                style={{
-                  position: 'absolute',
-                  top: '1.8%',
-                  right: '1.8%',
-                  width: '7.5%',
-                  height: '3.4%',
-                }}
-                aria-label="Language Toggle"
-                title="Change Language / ቋንቋ ይምረጡ"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30 rounded-lg flex items-center justify-center"
-              >
-                <span
-                  style={{ fontSize: '2.3cqw', fontWeight: 600 }}
-                  className="text-white leading-none whitespace-nowrap font-sans"
-                >
-                  {CBE_UI_TEXT.langBadge[appLang]}
-                </span>
-              </button>
-
-              {/* Crisp Labels for all 20 Mini App Cards */}
-              {CBE_UI_TEXT.miniApps.items.map((item) => (
+                {/* Crisp Header Title: Mini Apps / ሚኒ አፕስ */}
                 <div
-                  key={`label-${item.id}`}
                   style={{
                     position: 'absolute',
-                    top: `${item.textTopPct}%`,
-                    left: item.cardLeft,
-                    width: '29.2%',
+                    top: sliceTopPct(2.25, 1527, 0, 105),
+                    left: '20.0%',
+                    width: '60.0%',
+                    height: sliceHeightPct(2.4, 1527, 105),
                   }}
-                  className="pointer-events-none select-none flex justify-center px-[0.8cqw] z-10"
+                  className="pointer-events-none select-none flex items-center justify-center z-10"
                 >
                   <span
-                    style={{
-                      fontSize: appLang === 'am' ? '1.85cqw' : '1.98cqw',
-                      fontWeight: 400,
-                      color: '#3f3f3f',
-                    }}
-                    className="leading-tight text-center whitespace-nowrap overflow-hidden text-ellipsis max-w-full font-sans"
+                    style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                    className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                   >
-                    {item.label[appLang]}
+                    {CBE_UI_TEXT.miniApps.headerTitle[appLang]}
                   </span>
                 </div>
-              ))}
 
-              {/* 20 Interactive Mini App Card Hotspots */}
-              {CBE_UI_TEXT.miniApps.items.map((item) => (
+                {/* Top Bar: Search Icon */}
                 <button
-                  key={item.id}
                   type="button"
                   onClick={() => {
-                    setReceiptToast(
-                      appLang === 'am'
-                        ? `${item.label.am} እየተከፈተ ነው...`
-                        : `Opening ${item.enName}...`
-                    );
-                    setTimeout(() => setReceiptToast(''), 2200);
+                    setReceiptToast(appLang === 'am' ? 'ፈልግ (Search Mini Apps)' : 'Search Mini Apps');
+                    setTimeout(() => setReceiptToast(''), 2000);
                   }}
                   style={{
                     position: 'absolute',
-                    top: item.cardTop,
-                    left: item.cardLeft,
-                    width: '29.2%',
-                    height: '9.4%',
+                    top: sliceTopPct(1.8, 1527, 0, 105),
+                    right: '13.5%',
+                    width: '9.0%',
+                    height: sliceHeightPct(3.6, 1527, 105),
                   }}
-                  aria-label={item.enName}
-                  className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform rounded-2xl z-20"
+                  aria-label="Search"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
                 />
-              ))}
 
-              {/* Crisp Bottom Nav Labels (Inactive Tabs; Mini Apps is active raised icon) */}
-              {[
-                { label: CBE_UI_TEXT.nav.home[appLang], left: '0%' },
-                { label: CBE_UI_TEXT.nav.pay[appLang], left: '20%' },
-                { label: CBE_UI_TEXT.nav.cbebeje[appLang], left: '40%' },
-                { label: CBE_UI_TEXT.nav.others[appLang], left: '80%' },
-              ].map((tab) => (
-                <div
-                  key={tab.left}
-                  style={{ position: 'absolute', top: '96.65%', left: tab.left, width: '20%' }}
-                  className="pointer-events-none select-none flex justify-center z-20"
+                {/* Top Bar: Interactive Language Toggle (EN / አማ) */}
+                <button
+                  type="button"
+                  onClick={toggleAppLang}
+                  style={{
+                    position: 'absolute',
+                    top: sliceTopPct(1.8, 1527, 0, 105),
+                    right: '1.8%',
+                    width: '7.5%',
+                    height: sliceHeightPct(3.4, 1527, 105),
+                  }}
+                  aria-label="Language Toggle"
+                  title="Change Language / ቋንቋ ይምረጡ"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30 rounded-lg flex items-center justify-center"
                 >
                   <span
-                    style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                    style={{ fontSize: '2.3cqw', fontWeight: 600 }}
                     className="text-white leading-none whitespace-nowrap font-sans"
                   >
-                    {tab.label}
+                    {CBE_UI_TEXT.langBadge[appLang]}
                   </span>
-                </div>
-              ))}
+                </button>
+              </PngSlice>
 
-              {/* Bottom Navigation Bar */}
-              {/* Tab 1: Home */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(4)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '0.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+              {/* 2. SCROLLABLE MIDDLE GRID */}
+              <div
+                className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden bg-[#e0e0e0] touch-pan-y"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none', WebkitOverflowScrolling: 'touch' }}
+              >
+                <PngSlice
+                  src="/screens/clean/mini_apps_notext.png"
+                  alt="Mini Apps Grid"
+                  naturalWidth={720}
+                  naturalHeight={1527}
+                  sliceY={105}
+                  sliceHeight={1180}
+                >
+                  {/* Crisp Labels for all 20 Mini App Cards */}
+                  {CBE_UI_TEXT.miniApps.items.map((item) => (
+                    <div
+                      key={`label-${item.id}`}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(item.textTopPct, 1527, 105, 1180),
+                        left: item.cardLeft,
+                        width: '29.2%',
+                      }}
+                      className="pointer-events-none select-none flex justify-center px-[0.8cqw] z-10"
+                    >
+                      <span
+                        style={{
+                          fontSize: appLang === 'am' ? '1.85cqw' : '1.98cqw',
+                          fontWeight: 400,
+                          color: '#3f3f3f',
+                        }}
+                        className="leading-tight text-center whitespace-nowrap overflow-hidden text-ellipsis max-w-full font-sans"
+                      >
+                        {item.label[appLang]}
+                      </span>
+                    </div>
+                  ))}
 
-              {/* Tab 2: Pay */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(14)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '20.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Pay Page"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+                  {/* 20 Interactive Mini App Card Hotspots */}
+                  {CBE_UI_TEXT.miniApps.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? `${item.label.am} እየተከፈተ ነው...`
+                            : `Opening ${item.enName}...`
+                        );
+                        setTimeout(() => setReceiptToast(''), 2200);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(parseFloat(item.cardTop), 1527, 105, 1180),
+                        left: item.cardLeft,
+                        width: '29.2%',
+                        height: sliceHeightPct(9.4, 1527, 1180),
+                      }}
+                      aria-label={item.enName}
+                      className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 transition-transform rounded-2xl z-20"
+                    />
+                  ))}
+                </PngSlice>
+              </div>
 
-              {/* Tab 3: CBEBeje */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(12)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '40.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to CBEBeje"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+              {/* 3. FIXED BOTTOM NAVIGATION BAR */}
+              <PngSlice
+                src="/screens/clean/mini_apps_notext.png"
+                alt="Mini Apps Bottom Navigation"
+                naturalWidth={720}
+                naturalHeight={1527}
+                sliceY={1336}
+                sliceHeight={191}
+                className="shrink-0 z-20"
+              >
+                {/* Crisp Bottom Nav Labels (Inactive Tabs; Mini Apps is active raised icon) */}
+                {[
+                  { label: CBE_UI_TEXT.nav.home[appLang], left: '0%' },
+                  { label: CBE_UI_TEXT.nav.pay[appLang], left: '20%' },
+                  { label: CBE_UI_TEXT.nav.cbebeje[appLang], left: '40%' },
+                  { label: CBE_UI_TEXT.nav.others[appLang], left: '80%' },
+                ].map((tab) => (
+                  <div
+                    key={tab.left}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(96.65, 1527, 1336, 191),
+                      left: tab.left,
+                      width: '20%',
+                    }}
+                    className="pointer-events-none select-none flex justify-center z-20"
+                  >
+                    <span
+                      style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                      className="text-white leading-none whitespace-nowrap font-sans"
+                    >
+                      {tab.label}
+                    </span>
+                  </div>
+                ))}
 
-              {/* Tab 4: Mini Apps (Active Raised Button) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceiptToast(appLang === 'am' ? 'ሚኒ አፕስ' : 'Mini Apps Active');
-                  setTimeout(() => setReceiptToast(''), 1500);
-                }}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '60.0%',
-                  width: '20.0%',
-                  height: '12.5%',
-                }}
-                aria-label="Mini Apps Active Tab"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+                {/* Bottom Navigation Bar */}
+                {/* Tab 1: Home */}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(4)}
+                  style={{
+                    position: 'absolute',
+                    bottom: '0%',
+                    left: '0.0%',
+                    width: '20.0%',
+                    height: sliceHeightPct(11.0, 1527, 191),
+                  }}
+                  aria-label="Go to Home"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                />
 
-              {/* Tab 5: Others */}
-              <button
-                type="button"
-                onClick={() => setCurrentStep(5)}
-                style={{
-                  position: 'absolute',
-                  bottom: '0%',
-                  left: '80.0%',
-                  width: '20.0%',
-                  height: '11.0%',
-                }}
-                aria-label="Go to Others Page"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
-              />
+                {/* Tab 2: Pay */}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(14)}
+                  style={{
+                    position: 'absolute',
+                    bottom: '0%',
+                    left: '20.0%',
+                    width: '20.0%',
+                    height: sliceHeightPct(11.0, 1527, 191),
+                  }}
+                  aria-label="Go to Pay Page"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                />
+
+                {/* Tab 3: CBEBeje */}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(12)}
+                  style={{
+                    position: 'absolute',
+                    bottom: '0%',
+                    left: '40.0%',
+                    width: '20.0%',
+                    height: sliceHeightPct(11.0, 1527, 191),
+                  }}
+                  aria-label="Go to CBEBeje"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                />
+
+                {/* Tab 4: Mini Apps (Active Raised Button) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptToast(appLang === 'am' ? 'ሚኒ አፕስ' : 'Mini Apps Active');
+                    setTimeout(() => setReceiptToast(''), 1500);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    bottom: '0%',
+                    left: '60.0%',
+                    width: '20.0%',
+                    height: sliceHeightPct(12.5, 1527, 191),
+                  }}
+                  aria-label="Mini Apps Active Tab"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                />
+
+                {/* Tab 5: Others */}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(5)}
+                  style={{
+                    position: 'absolute',
+                    bottom: '0%',
+                    left: '80.0%',
+                    width: '20.0%',
+                    height: sliceHeightPct(11.0, 1527, 191),
+                  }}
+                  aria-label="Go to Others Page"
+                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30"
+                />
+              </PngSlice>
 
               {/* Action Toast Feedback */}
               {receiptToast && (
@@ -13112,7 +13076,6 @@ export default function CBEBirrFullscreenApp() {
                   {receiptToast}
                 </div>
               )}
-              </ProportionalScreenStage>
             </motion.div>
           )}
 
@@ -13397,317 +13360,322 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Underlying Base Image (Screenshot_20261105-141425.png) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/screens/screen_send_money_phone.png"
-                  alt="Send Money By Phone Number"
-                  className="w-full h-full block pointer-events-none"
-                  draggable={false}
-                />
-
-              {/* Hotspot: Top Header Back Button (Navigates to Home Step 4) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setPhoneTransferError('');
-                  setPhoneReceiverNumber('');
-                  setPhoneReceiverName('');
-                  setPhoneSendAmount('');
-                  setPhoneReason('');
-                  setTransferPin('');
-                  hasTriggeredUssdForPhoneRef.current = false;
-                  hasResolvedPhoneUssdNameRef.current = false;
-                  setIsResolvingPhoneUssdReceiver(false);
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '1.2%',
-                  left: '2.5%',
-                  width: '16.0%',
-                  height: '5.2%',
-                }}
-                aria-label="Back to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
-              />
-
-              {/* Hotspot: Top Header Search / Saved Contacts (Long-press ONLY) */}
-              <button
-                type="button"
-                onPointerDown={startSearchLongPress}
-                onPointerUp={endSearchLongPress}
-                onPointerCancel={cancelSearchLongPress}
-                onPointerLeave={cancelSearchLongPress}
-                onTouchStart={startSearchLongPress}
-                onTouchEnd={endSearchLongPress}
-                onMouseDown={startSearchLongPress}
-                onMouseUp={endSearchLongPress}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '1.5%',
-                  left: '81.0%',
-                  width: '10.0%',
-                  height: '4.8%',
-                }}
-                aria-label="Manage Receivers (Long-press)"
-                title="Long press to manage saved receivers"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
-              />
-
-              {/* Hotspot: Top Header Language Switcher (EN) */}
-              <button
-                type="button"
-                onClick={() => {}}
-                style={{
-                  position: 'absolute',
-                  top: '1.2%',
-                  left: '91.0%',
-                  width: '8.0%',
-                  height: '5.2%',
-                }}
-                aria-label="Change Language"
-                title="Change Language / ቋንቋ ይምረጡ"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-              />
-
-              {/* Field 1: Receivers Phone Input Area (Strictly 10 digits, e.g. 0969096909) */}
               <div
-                style={{
-                  position: 'absolute',
-                  top: '12.9%',
-                  left: '21.4%',
-                  width: '59.7%',
-                  height: '5.4%',
-                }}
-                className="z-20 flex items-center bg-transparent"
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  disabled={isPhoneTransferring}
-                  value={phoneReceiverNumber}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/\D/g, '').slice(0, 10);
-                    setPhoneReceiverNumber(raw);
-                    if (phoneTransferError) setPhoneTransferError('');
-                    if (raw.length === 10) {
-                      const matched = savedPhoneReceivers.find((r) => {
-                        const d = r.accountNumber.replace(/\D/g, '');
-                        return d === raw || (d.length >= 9 && d.slice(-9) === raw.slice(-9));
-                      });
-                      if (matched) {
-                        setPhoneReceiverName(matched.accountName);
-                        // Mark USSD as handled so it never triggers for saved phone numbers!
-                        hasTriggeredUssdForPhoneRef.current = true;
-                        hasResolvedPhoneUssdNameRef.current = true;
-                      } else {
-                        // Unsaved phone number: strictly empty until USSD resolves
+                <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
+                  <PngSlice
+                    src="/screens/screen_send_money_phone.png"
+                    alt="Send Money By Phone Number"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={800}
+                  >
+                    {/* Hotspot: Top Header Back Button (Navigates to Home Step 4) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneTransferError('');
+                        setPhoneReceiverNumber('');
                         setPhoneReceiverName('');
+                        setPhoneSendAmount('');
+                        setPhoneReason('');
+                        setTransferPin('');
                         hasTriggeredUssdForPhoneRef.current = false;
                         hasResolvedPhoneUssdNameRef.current = false;
-                      }
-                    } else {
-                      setPhoneReceiverName('');
-                      hasTriggeredUssdForPhoneRef.current = false;
-                      hasResolvedPhoneUssdNameRef.current = false;
-                    }
-                  }}
-                  placeholder="Receivers Phone"
-                  style={{ fontSize: '2.68cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
-                />
-              </div>
+                        setIsResolvingPhoneUssdReceiver(false);
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.2, 1527, 0, 800),
+                        left: '2.5%',
+                        width: '16.0%',
+                        height: sliceHeightPct(5.2, 1527, 800),
+                      }}
+                      aria-label="Back to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
+                    />
 
-              {/* Hotspot: QR Code Icon on right of Receivers Phone (Clicking does NOTHING per user request) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Strictly does nothing per user request - clicking QR icon must not open saved receivers
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '12.8%',
-                  left: '81.5%',
-                  width: '9.5%',
-                  height: '5.5%',
-                }}
-                aria-label="QR Code Icon"
-                className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
-              />
+                    {/* Hotspot: Top Header Search / Saved Contacts (Long-press ONLY) */}
+                    <button
+                      type="button"
+                      onPointerDown={startSearchLongPress}
+                      onPointerUp={endSearchLongPress}
+                      onPointerCancel={cancelSearchLongPress}
+                      onPointerLeave={cancelSearchLongPress}
+                      onTouchStart={startSearchLongPress}
+                      onTouchEnd={endSearchLongPress}
+                      onMouseDown={startSearchLongPress}
+                      onMouseUp={endSearchLongPress}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.5, 1527, 0, 800),
+                        left: '81.0%',
+                        width: '10.0%',
+                        height: sliceHeightPct(4.8, 1527, 800),
+                      }}
+                      aria-label="Manage Receivers (Long-press)"
+                      title="Long press to manage saved receivers"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
+                    />
 
-              {/* Receiver Name: Displayed cleanly below the phone input box (Saved or USSD-resolved receiver name) */}
-              {phoneReceiverNumber.length === 10 && phoneReceiverName ? (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '19.2%',
-                    left: '5.0%',
-                    width: '90.0%',
-                    height: '2.4%',
-                    fontSize: '2.85cqw',
-                    fontWeight: 500,
-                  }}
-                  className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
-                >
-                  <span>{phoneReceiverName}</span>
+                    {/* Hotspot: Top Header Language Switcher (EN) */}
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.2, 1527, 0, 800),
+                        left: '91.0%',
+                        width: '8.0%',
+                        height: sliceHeightPct(5.2, 1527, 800),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
+                    />
+
+                    {/* Field 1: Receivers Phone Input Area (Strictly 10 digits, e.g. 0969096909) */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(12.9, 1527, 0, 800),
+                        left: '21.4%',
+                        width: '59.7%',
+                        height: sliceHeightPct(5.4, 1527, 800),
+                      }}
+                      className="z-20 flex items-center bg-transparent"
+                    >
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        disabled={isPhoneTransferring}
+                        value={phoneReceiverNumber}
+                        onChange={(e) => {
+                          const raw = e.target.value.replace(/\D/g, '').slice(0, 10);
+                          setPhoneReceiverNumber(raw);
+                          if (phoneTransferError) setPhoneTransferError('');
+                          if (raw.length === 10) {
+                            const matched = savedPhoneReceivers.find((r) => {
+                              const d = r.accountNumber.replace(/\D/g, '');
+                              return d === raw || (d.length >= 9 && d.slice(-9) === raw.slice(-9));
+                            });
+                            if (matched) {
+                              setPhoneReceiverName(matched.accountName);
+                              // Mark USSD as handled so it never triggers for saved phone numbers!
+                              hasTriggeredUssdForPhoneRef.current = true;
+                              hasResolvedPhoneUssdNameRef.current = true;
+                            } else {
+                              // Unsaved phone number: strictly empty until USSD resolves
+                              setPhoneReceiverName('');
+                              hasTriggeredUssdForPhoneRef.current = false;
+                              hasResolvedPhoneUssdNameRef.current = false;
+                            }
+                          } else {
+                            setPhoneReceiverName('');
+                            hasTriggeredUssdForPhoneRef.current = false;
+                            hasResolvedPhoneUssdNameRef.current = false;
+                          }
+                        }}
+                        placeholder="Receivers Phone"
+                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
+                      />
+                    </div>
+
+                    {/* Hotspot: QR Code Icon on right of Receivers Phone (Clicking does NOTHING per user request) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Strictly does nothing per user request - clicking QR icon must not open saved receivers
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(12.8, 1527, 0, 800),
+                        left: '81.5%',
+                        width: '9.5%',
+                        height: sliceHeightPct(5.5, 1527, 800),
+                      }}
+                      aria-label="QR Code Icon"
+                      className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
+                    />
+
+                    {/* Receiver Name: Displayed cleanly below the phone input box (Saved or USSD-resolved receiver name) */}
+                    {phoneReceiverNumber.length === 10 && phoneReceiverName ? (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(19.2, 1527, 0, 800),
+                          left: '5.0%',
+                          width: '90.0%',
+                          height: sliceHeightPct(2.4, 1527, 800),
+                          fontSize: '2.85cqw',
+                          fontWeight: 500,
+                        }}
+                        className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
+                      >
+                        <span>{phoneReceiverName}</span>
+                      </div>
+                    ) : null}
+
+                    {/* Field 2: Amount Input Area (Tapping triggers Send Money USSD execution when 10-digit unsaved phone is entered) */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(25.1, 1527, 0, 800),
+                        left: '21.0%',
+                        width: '60.5%',
+                        height: sliceHeightPct(5.4, 1527, 800),
+                      }}
+                      className="z-20 flex items-center bg-transparent"
+                    >
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={isPhoneTransferring || isResolvingPhoneUssdReceiver}
+                        value={phoneSendAmount}
+                        onChange={(e) => {
+                          const raw = e.target.value.replace(/[^0-9.]/g, '');
+                          setPhoneSendAmount(raw);
+                          if (phoneTransferError) setPhoneTransferError('');
+                        }}
+                        onFocus={handlePhoneAmountFieldInteraction}
+                        onClick={handlePhoneAmountFieldInteraction}
+                        onTouchEnd={handlePhoneAmountFieldInteraction}
+                        placeholder="Amount"
+                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                        className={`w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784] ${isPhoneTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                      />
+                    </div>
+
+                    {/* Hotspot: Calculator quick amount button on right of Amount */}
+                    <button
+                      type="button"
+                      disabled={isPhoneTransferring}
+                      onClick={() => openCalculator('phone_number', phoneSendAmount)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(25.0, 1527, 0, 800),
+                        left: '81.5%',
+                        width: '9.5%',
+                        height: sliceHeightPct(5.5, 1527, 800),
+                      }}
+                      aria-label="Calculator"
+                      title="Calculator"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Field 3: Reason Input Area */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(35.2, 1527, 0, 800),
+                        left: '21.0%',
+                        width: '69.5%',
+                        height: sliceHeightPct(5.4, 1527, 800),
+                      }}
+                      className="z-20 flex items-center bg-transparent"
+                    >
+                      <input
+                        type="text"
+                        disabled={isPhoneTransferring}
+                        value={phoneReason}
+                        onChange={(e) => setPhoneReason(e.target.value)}
+                        placeholder="Reason"
+                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
+                      />
+                    </div>
+
+                    {/* Error Message Display */}
+                    {phoneTransferError && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(41.2, 1527, 0, 800),
+                          left: '9.0%',
+                          width: '82.0%',
+                          fontSize: '2.6cqw',
+                        }}
+                        className="text-[#d32f2f] font-medium text-center z-20"
+                      >
+                        {phoneTransferError}
+                      </div>
+                    )}
+
+                    {/* Hotspot: Solid Purple "Send Money" CTA Button */}
+                    <button
+                      type="button"
+                      disabled={isPhoneTransferring}
+                      onClick={() => {
+                        const clean = phoneReceiverNumber.replace(/\D/g, '');
+                        if (clean.length < 9) {
+                          setPhoneTransferError('እባክዎ ትክክለኛ የስልክ ቁጥር ያስገቡ (09... ወይም 07...)');
+                          return;
+                        }
+                        const amt = parseFloat(phoneSendAmount);
+                        if (isNaN(amt) || amt <= 0) {
+                          setPhoneTransferError('እባክዎ የሚተላለፍ የገንዘብ መጠን ያስገቡ');
+                          return;
+                        }
+                        if (amt > balance) {
+                          setPhoneTransferError('በቂ ያልሆነ ሂሳብ (Insufficient balance)');
+                          return;
+                        }
+                        setPhoneTransferError('');
+                        setTransferSource('phone_number');
+                        setTransferPin('');
+                        setCurrentStep(7);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(43.5, 1527, 0, 800),
+                        left: '9.2%',
+                        width: '81.5%',
+                        height: sliceHeightPct(5.2, 1527, 800),
+                      }}
+                      aria-label="Send Money"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                    />
+                  </PngSlice>
+                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
-              ) : null}
-
-              {/* Field 2: Amount Input Area (Tapping triggers Send Money USSD execution when 10-digit unsaved phone is entered) */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '25.1%',
-                  left: '21.0%',
-                  width: '60.5%',
-                  height: '5.4%',
-                }}
-                className="z-20 flex items-center bg-transparent"
-              >
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  disabled={isPhoneTransferring || isResolvingPhoneUssdReceiver}
-                  value={phoneSendAmount}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/[^0-9.]/g, '');
-                    setPhoneSendAmount(raw);
-                    if (phoneTransferError) setPhoneTransferError('');
-                  }}
-                  onFocus={handlePhoneAmountFieldInteraction}
-                  onClick={handlePhoneAmountFieldInteraction}
-                  onTouchEnd={handlePhoneAmountFieldInteraction}
-                  placeholder="Amount"
-                  style={{ fontSize: '2.68cqw', fontWeight: 400 }}
-                  className={`w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784] ${isPhoneTransferring ? 'pointer-events-none opacity-60' : ''}`}
-                />
               </div>
-
-              {/* Hotspot: Calculator quick amount button on right of Amount */}
-              <button
-                type="button"
-                disabled={isPhoneTransferring}
-                onClick={() => openCalculator('phone_number', phoneSendAmount)}
-                style={{
-                  position: 'absolute',
-                  top: '25.0%',
-                  left: '81.5%',
-                  width: '9.5%',
-                  height: '5.5%',
-                }}
-                aria-label="Calculator"
-                title="Calculator"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Field 3: Reason Input Area */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '35.2%',
-                  left: '21.0%',
-                  width: '69.5%',
-                  height: '5.4%',
-                }}
-                className="z-20 flex items-center bg-transparent"
-              >
-                <input
-                  type="text"
-                  disabled={isPhoneTransferring}
-                  value={phoneReason}
-                  onChange={(e) => setPhoneReason(e.target.value)}
-                  placeholder="Reason"
-                  style={{ fontSize: '2.68cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
-                />
-              </div>
-
-              {/* Error Message Display */}
-              {phoneTransferError && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '41.2%',
-                    left: '9.0%',
-                    width: '82.0%',
-                    fontSize: '2.6cqw',
-                  }}
-                  className="text-[#d32f2f] font-medium text-center z-20"
-                >
-                  {phoneTransferError}
-                </div>
-              )}
-
-              {/* Hotspot: Solid Purple "Send Money" CTA Button */}
-              <button
-                type="button"
-                disabled={isPhoneTransferring}
-                onClick={() => {
-                  const clean = phoneReceiverNumber.replace(/\D/g, '');
-                  if (clean.length < 9) {
-                    setPhoneTransferError('እባክዎ ትክክለኛ የስልክ ቁጥር ያስገቡ (09... ወይም 07...)');
-                    return;
-                  }
-                  const amt = parseFloat(phoneSendAmount);
-                  if (isNaN(amt) || amt <= 0) {
-                    setPhoneTransferError('እባክዎ የሚተላለፍ የገንዘብ መጠን ያስገቡ');
-                    return;
-                  }
-                  if (amt > balance) {
-                    setPhoneTransferError('በቂ ያልሆነ ሂሳብ (Insufficient balance)');
-                    return;
-                  }
-                  setPhoneTransferError('');
-                  setTransferSource('phone_number');
-                  setTransferPin('');
-                  setCurrentStep(7);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '43.5%',
-                  left: '9.2%',
-                  width: '81.5%',
-                  height: '5.2%',
-                }}
-                aria-label="Send Money"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-              />
 
               {/* AUTHENTIC CBE LOADING BOX FOR PHONE NUMBER SEND MONEY */}
               <AnimatePresence>
                 {isPhoneTransferring && (
-                  <motion.div
-                    key="phone-loading-popup"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.16 }}
-                    style={{
-                      position: 'absolute',
-                      top: '44.34%',
-                      left: '37.78%',
-                      width: '24.31%',
-                      height: '8.32%',
-                    }}
-                    className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center z-50 pointer-events-auto"
-                  >
-                    <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
-                      <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                    </div>
-                  </motion.div>
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="phone-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{
+                        width: '24.31cqw',
+                        aspectRatio: '175 / 127',
+                      }}
+                      className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
+                    >
+                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
+                      </div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
-              </ProportionalScreenStage>
 
               {/* AUTHENTIC CBE FULL-SCREEN LOADING SYSTEM FOR SEND MONEY (PHONE) USSD RECEIVER RESOLUTION */}
               <AnimatePresence>
@@ -13769,285 +13737,291 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Entire Bank Transfer Base Screen PNG (screen_bank_transfer_base.png) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/assets/banks/screen_bank_transfer_base.png"
-                  alt="CBEBirr Transfer To Other Banks"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
-
-              {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setBankTransferError('');
-                  setSelectedBank(null);
-                  setBankAccountNumber('');
-                  setBankReceiverName('');
-                  setBankAmount('');
-                  setBankReason('');
-                  setTransferPin('');
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '0.8%',
-                  left: '2.5%',
-                  width: '15.0%',
-                  height: '4.8%',
-                }}
-                aria-label="Back to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Hotspot: Top Header Search Icon (Long-press ONLY to open Saved Bank Receivers) */}
-              <button
-                type="button"
-                onPointerDown={startSearchLongPress}
-                onPointerUp={endSearchLongPress}
-                onPointerCancel={cancelSearchLongPress}
-                onPointerLeave={cancelSearchLongPress}
-                onTouchStart={startSearchLongPress}
-                onTouchEnd={endSearchLongPress}
-                onMouseDown={startSearchLongPress}
-                onMouseUp={endSearchLongPress}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '0.8%',
-                  left: '81.5%',
-                  width: '10.5%',
-                  height: '5.2%',
-                }}
-                aria-label="Manage Saved Bank Receivers (Long-press)"
-                title="Long press to manage saved bank accounts"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
-              />
-
-              {/* Hotspot 2: * Banks Selector Box -> Opens Select Banks Bottom Sheet */}
-              <button
-                type="button"
-                onClick={() => {
-                  setBankTransferError('');
-                  setIsSelectBankSheetOpen(true);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '11.8%',
-                  left: '8.5%',
-                  width: '83.0%',
-                  height: '8.8%',
-                }}
-                aria-label="Select Bank"
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
+              <div
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                <div
-                  style={{
-                    marginLeft: '19.0%',
-                    width: '66%',
-                  }}
-                  className="flex items-center text-left pointer-events-none select-none"
-                >
-                  <span
-                    style={{ fontSize: '2.72cqw' }}
-                    className={`truncate ${
-                      selectedBank
-                        ? 'font-medium text-[#1c1b1f]'
-                        : 'font-normal text-[#8c8291]'
-                    }`}
+                <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
+                  <PngSlice
+                    src="/assets/banks/screen_bank_transfer_base.png"
+                    alt="CBEBirr Transfer To Other Banks"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={905}
                   >
-                    {selectedBank ? selectedBank.name : 'Banks'}
-                  </span>
-                </div>
-              </button>
-
-              {/* Contact icon on Bank Account field (Click does nothing - only top search long-press opens save modal) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '22.8%',
-                  left: '8.5%',
-                  width: '12.5%',
-                  height: '6.2%',
-                }}
-                aria-label="Bank Account Contact Icon"
-                className="cursor-default bg-transparent border-0 outline-none z-20"
-              />
-
-              {/* Functional Input: Bank Account Number */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '23.0%',
-                  left: '21.5%',
-                  width: '69.0%',
-                  height: '5.8%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={bankAccountNumber}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/[^0-9a-zA-Z]/g, '');
-                    setBankAccountNumber(clean);
-                    setBankTransferError('');
-                    if (clean.length >= 5) {
-                      const matched = savedBankReceivers.find(
-                        (r) => r.accountNumber === clean && (!selectedBank || r.bankId === selectedBank.id)
-                      ) || savedBankReceivers.find((r) => r.accountNumber === clean);
-
-                      if (matched) {
-                        setBankReceiverName(matched.accountName);
-                        if (!selectedBank) {
-                          const bObj = ALL_BANKS.find((b) => b.id === matched.bankId);
-                          if (bObj) setSelectedBank(bObj);
-                        }
-                      } else {
-                        // Unsaved account: strictly BADO (empty/blank) per user instruction
+                    {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBankTransferError('');
+                        setSelectedBank(null);
+                        setBankAccountNumber('');
                         setBankReceiverName('');
-                      }
-                    } else {
-                      setBankReceiverName('');
-                    }
-                  }}
-                  placeholder="Bank Account"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
-                />
-              </div>
+                        setBankAmount('');
+                        setBankReason('');
+                        setTransferPin('');
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1527, 0, 905),
+                        left: '2.5%',
+                        width: '15.0%',
+                        height: sliceHeightPct(4.8, 1527, 905),
+                      }}
+                      aria-label="Back to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
 
-              {/* Receiver Name: Displayed cleanly below Bank Account input ONLY when it is a SAVED account (bado if unsaved) */}
-              {bankAccountNumber.trim().length >= 5 && bankReceiverName && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '29.6%',
-                    left: '5.0%',
-                    width: '90.0%',
-                    height: '2.4%',
-                    fontSize: '2.85cqw',
-                    fontWeight: 500,
-                  }}
-                  className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
-                >
-                  <span>{bankReceiverName}</span>
+                    {/* Hotspot: Top Header Search Icon (Long-press ONLY to open Saved Bank Receivers) */}
+                    <button
+                      type="button"
+                      onPointerDown={startSearchLongPress}
+                      onPointerUp={endSearchLongPress}
+                      onPointerCancel={cancelSearchLongPress}
+                      onPointerLeave={cancelSearchLongPress}
+                      onTouchStart={startSearchLongPress}
+                      onTouchEnd={endSearchLongPress}
+                      onMouseDown={startSearchLongPress}
+                      onMouseUp={endSearchLongPress}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1527, 0, 905),
+                        left: '81.5%',
+                        width: '10.5%',
+                        height: sliceHeightPct(5.2, 1527, 905),
+                      }}
+                      aria-label="Manage Saved Bank Receivers (Long-press)"
+                      title="Long press to manage saved bank accounts"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
+                    />
+
+                    {/* Hotspot 2: * Banks Selector Box -> Opens Select Banks Bottom Sheet */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBankTransferError('');
+                        setIsSelectBankSheetOpen(true);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(11.8, 1527, 0, 905),
+                        left: '8.5%',
+                        width: '83.0%',
+                        height: sliceHeightPct(8.8, 1527, 905),
+                      }}
+                      aria-label="Select Bank"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
+                    >
+                      <div
+                        style={{
+                          marginLeft: '19.0%',
+                          width: '66%',
+                        }}
+                        className="flex items-center text-left pointer-events-none select-none"
+                      >
+                        <span
+                          style={{ fontSize: '2.72cqw' }}
+                          className={`truncate ${
+                            selectedBank
+                              ? 'font-medium text-[#1c1b1f]'
+                              : 'font-normal text-[#8c8291]'
+                          }`}
+                        >
+                          {selectedBank ? selectedBank.name : 'Banks'}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* Contact icon on Bank Account field (Click does nothing - only top search long-press opens save modal) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(22.8, 1527, 0, 905),
+                        left: '8.5%',
+                        width: '12.5%',
+                        height: sliceHeightPct(6.2, 1527, 905),
+                      }}
+                      aria-label="Bank Account Contact Icon"
+                      className="cursor-default bg-transparent border-0 outline-none z-20"
+                    />
+
+                    {/* Functional Input: Bank Account Number */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(23.0, 1527, 0, 905),
+                        left: '21.5%',
+                        width: '69.0%',
+                        height: sliceHeightPct(5.8, 1527, 905),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={bankAccountNumber}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9a-zA-Z]/g, '');
+                          setBankAccountNumber(clean);
+                          setBankTransferError('');
+                          if (clean.length >= 5) {
+                            const matched = savedBankReceivers.find(
+                              (r) => r.accountNumber === clean && (!selectedBank || r.bankId === selectedBank.id)
+                            ) || savedBankReceivers.find((r) => r.accountNumber === clean);
+
+                            if (matched) {
+                              setBankReceiverName(matched.accountName);
+                              if (!selectedBank) {
+                                const bObj = ALL_BANKS.find((b) => b.id === matched.bankId);
+                                if (bObj) setSelectedBank(bObj);
+                              }
+                            } else {
+                              // Unsaved account: strictly BADO (empty/blank) per user instruction
+                              setBankReceiverName('');
+                            }
+                          } else {
+                            setBankReceiverName('');
+                          }
+                        }}
+                        placeholder="Bank Account"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
+                      />
+                    </div>
+
+                    {/* Receiver Name: Displayed cleanly below Bank Account input ONLY when it is a SAVED account (bado if unsaved) */}
+                    {bankAccountNumber.trim().length >= 5 && bankReceiverName && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(29.6, 1527, 0, 905),
+                          left: '5.0%',
+                          width: '90.0%',
+                          height: sliceHeightPct(2.4, 1527, 905),
+                          fontSize: '2.85cqw',
+                          fontWeight: 500,
+                        }}
+                        className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
+                      >
+                        <span>{bankReceiverName}</span>
+                      </div>
+                    )}
+
+                    {/* Functional Input: Amount */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(34.0, 1527, 0, 905),
+                        left: '21.5%',
+                        width: '60.0%',
+                        height: sliceHeightPct(5.8, 1527, 905),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={bankAmount}
+                        onChange={(e) => {
+                          setBankAmount(e.target.value.replace(/[^0-9.]/g, ''));
+                          setBankTransferError('');
+                        }}
+                        placeholder="Amount"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
+                      />
+                    </div>
+
+                    {/* Calculator Icon Hotspot for Other Banks */}
+                    <button
+                      type="button"
+                      disabled={isBankTransferring}
+                      onClick={() => openCalculator('other_banks', bankAmount)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(34.0, 1527, 0, 905),
+                        left: '81.5%',
+                        width: '9.5%',
+                        height: sliceHeightPct(5.8, 1527, 905),
+                      }}
+                      aria-label="Calculator"
+                      title="Calculator"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Functional Input: Reason */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(44.8, 1527, 0, 905),
+                        left: '21.5%',
+                        width: '69.0%',
+                        height: sliceHeightPct(5.8, 1527, 905),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        value={bankReason}
+                        onChange={(e) => setBankReason(e.target.value)}
+                        placeholder="Reason"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
+                      />
+                    </div>
+
+                    {/* Hotspot 4: Bank Transfer Submit Button */}
+                    <button
+                      type="button"
+                      onClick={handleProceedToBankTransferPin}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(51.5, 1527, 0, 905),
+                        left: '8.0%',
+                        width: '84.0%',
+                        height: sliceHeightPct(5.5, 1527, 905),
+                      }}
+                      aria-label="Proceed to Bank Transfer PIN"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                    />
+                  </PngSlice>
+                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
-              )}
-
-              {/* Functional Input: Amount */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '34.0%',
-                  left: '21.5%',
-                  width: '60.0%',
-                  height: '5.8%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={bankAmount}
-                  onChange={(e) => {
-                    setBankAmount(e.target.value.replace(/[^0-9.]/g, ''));
-                    setBankTransferError('');
-                  }}
-                  placeholder="Amount"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
-                />
               </div>
-
-              {/* Calculator Icon Hotspot for Other Banks */}
-              <button
-                type="button"
-                disabled={isBankTransferring}
-                onClick={() => openCalculator('other_banks', bankAmount)}
-                style={{
-                  position: 'absolute',
-                  top: '34.0%',
-                  left: '81.5%',
-                  width: '9.5%',
-                  height: '5.8%',
-                }}
-                aria-label="Calculator"
-                title="Calculator"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Functional Input: Reason */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '44.8%',
-                  left: '21.5%',
-                  width: '69.0%',
-                  height: '5.8%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  value={bankReason}
-                  onChange={(e) => setBankReason(e.target.value)}
-                  placeholder="Reason"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
-                />
-              </div>
-
-              {/* Hotspot 4: Bank Transfer Submit Button */}
-              <button
-                type="button"
-                onClick={handleProceedToBankTransferPin}
-                style={{
-                  position: 'absolute',
-                  top: '51.5%',
-                  left: '8.0%',
-                  width: '84.0%',
-                  height: '5.5%',
-                }}
-                aria-label="Proceed to Bank Transfer PIN"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-              />
 
               {/* AUTHENTIC CBE LOADING BOX FOR BANK TRANSFER */}
               <AnimatePresence>
                 {isBankTransferring && (
-                  <motion.div
-                    key="bank-loading-popup"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.16 }}
-                    style={{
-                      position: 'absolute',
-                      top: '44.34%',
-                      left: '37.78%',
-                      width: '24.31%',
-                      height: '8.32%',
-                    }}
-                    className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center z-50 pointer-events-auto"
-                  >
-                    <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
-                      <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                    </div>
-                  </motion.div>
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="bank-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{
+                        width: '24.31cqw',
+                        aspectRatio: '175 / 127',
+                      }}
+                      className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
+                    >
+                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
+                      </div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
 
@@ -14069,7 +14043,6 @@ export default function CBEBirrFullscreenApp() {
                   {bankTransferError}
                 </motion.div>
               )}
-              </ProportionalScreenStage>
 
               {/* AUTHENTIC CONFIRMATION BOTTOM SHEET FOR OTHER BANK TRANSFER (Screenshot_20261108-002341.png) */}
               <AnimatePresence>
@@ -14171,285 +14144,291 @@ export default function CBEBirrFullscreenApp() {
               transition={{ duration: 0.06, ease: 'easeOut' }}
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
-              <ProportionalScreenStage align="center">
-                {/* Entire Wallet Transfer Base Screen PNG (screen_wallet_transfer_base_clean.png) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/assets/wallets/screen_wallet_transfer_base_clean.png"
-                  alt="CBEBirr Transfer To Other Wallet & Micro Finance"
-                  className="w-full h-full pointer-events-none select-none block"
-                  draggable={false}
-                />
-
-              {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWalletTransferError('');
-                  setSelectedWallet(null);
-                  setWalletAccountNumber('');
-                  setWalletReceiverName('');
-                  setWalletAmount('');
-                  setWalletReason('');
-                  setTransferPin('');
-                  setCurrentStep(4);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '0.8%',
-                  left: '2.5%',
-                  width: '15.0%',
-                  height: '4.8%',
-                }}
-                aria-label="Back to Home"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Hotspot: Top Header Search Icon (Long-press ONLY to open Saved Wallet Receivers) */}
-              <button
-                type="button"
-                onPointerDown={startSearchLongPress}
-                onPointerUp={endSearchLongPress}
-                onPointerCancel={cancelSearchLongPress}
-                onPointerLeave={cancelSearchLongPress}
-                onTouchStart={startSearchLongPress}
-                onTouchEnd={endSearchLongPress}
-                onMouseDown={startSearchLongPress}
-                onMouseUp={endSearchLongPress}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '0.8%',
-                  left: '81.5%',
-                  width: '10.5%',
-                  height: '5.2%',
-                }}
-                aria-label="Manage Saved Wallet Receivers (Long-press)"
-                title="Long press to manage saved wallet accounts"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
-              />
-
-              {/* Hotspot 2: * Wallets Selector Box -> Opens Select Wallets Bottom Sheet */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWalletTransferError('');
-                  setIsSelectWalletSheetOpen(true);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '11.72%',
-                  left: '7.95%',
-                  width: '84.11%',
-                  height: '7.81%',
-                }}
-                aria-label="Select Wallet or Micro Finance"
-                className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
+              <div
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                <div
-                  style={{
-                    marginLeft: '19.2%',
-                    width: '66%',
-                  }}
-                  className="flex items-center text-left pointer-events-none select-none"
-                >
-                  <span
-                    style={{ fontSize: '2.72cqw' }}
-                    className={`truncate ${
-                      selectedWallet
-                        ? 'font-medium text-[#1c1b1f]'
-                        : 'font-normal text-[#8c8291]'
-                    }`}
+                <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
+                  <PngSlice
+                    src="/assets/wallets/screen_wallet_transfer_base_clean.png"
+                    alt="CBEBirr Transfer To Other Wallet & Micro Finance"
+                    naturalWidth={604}
+                    naturalHeight={1280}
+                    sliceY={0}
+                    sliceHeight={740}
                   >
-                    {selectedWallet ? selectedWallet.name : 'Wallets'}
-                  </span>
-                </div>
-              </button>
-
-              {/* Contact icon on Wallet Account field */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '22.0%',
-                  left: '8.0%',
-                  width: '13.0%',
-                  height: '6.2%',
-                }}
-                aria-label="Wallet Account Contact Icon"
-                className="cursor-default bg-transparent border-0 outline-none z-20"
-              />
-
-              {/* Functional Input: Wallet Account Number */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '22.66%',
-                  left: '23.51%',
-                  width: '65.56%',
-                  height: '5.00%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={walletAccountNumber}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/[^0-9a-zA-Z]/g, '');
-                    setWalletAccountNumber(clean);
-                    setWalletTransferError('');
-                    if (clean.length >= 5) {
-                      const matched = savedWalletReceivers.find(
-                        (r) => r.accountNumber === clean && (!selectedWallet || r.walletId === selectedWallet.id)
-                      ) || savedWalletReceivers.find((r) => r.accountNumber === clean);
-
-                      if (matched) {
-                        setWalletReceiverName(matched.accountName);
-                        if (!selectedWallet) {
-                          const wObj = ALL_WALLETS.find((w) => w.id === matched.walletId);
-                          if (wObj) setSelectedWallet(wObj);
-                        }
-                      } else {
-                        // Unsaved account: strictly BADO (empty/blank) per user instruction
+                    {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletTransferError('');
+                        setSelectedWallet(null);
+                        setWalletAccountNumber('');
                         setWalletReceiverName('');
-                      }
-                    } else {
-                      setWalletReceiverName('');
-                    }
-                  }}
-                  placeholder="Wallet Account"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
-                />
-              </div>
+                        setWalletAmount('');
+                        setWalletReason('');
+                        setTransferPin('');
+                        setCurrentStep(4);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1280, 0, 740),
+                        left: '2.5%',
+                        width: '15.0%',
+                        height: sliceHeightPct(4.8, 1280, 740),
+                      }}
+                      aria-label="Back to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
 
-              {/* Receiver Name: Displayed cleanly below Wallet Account input ONLY when it is a SAVED account (bado if unsaved) */}
-              {walletAccountNumber.trim().length >= 5 && walletReceiverName && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '28.8%',
-                    left: '5.0%',
-                    width: '90.0%',
-                    height: '2.8%',
-                    fontSize: '2.85cqw',
-                    fontWeight: 500,
-                  }}
-                  className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
-                >
-                  <span>{walletReceiverName}</span>
+                    {/* Hotspot: Top Header Search Icon (Long-press ONLY to open Saved Wallet Receivers) */}
+                    <button
+                      type="button"
+                      onPointerDown={startSearchLongPress}
+                      onPointerUp={endSearchLongPress}
+                      onPointerCancel={cancelSearchLongPress}
+                      onPointerLeave={cancelSearchLongPress}
+                      onTouchStart={startSearchLongPress}
+                      onTouchEnd={endSearchLongPress}
+                      onMouseDown={startSearchLongPress}
+                      onMouseUp={endSearchLongPress}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1280, 0, 740),
+                        left: '81.5%',
+                        width: '10.5%',
+                        height: sliceHeightPct(5.2, 1280, 740),
+                      }}
+                      aria-label="Manage Saved Wallet Receivers (Long-press)"
+                      title="Long press to manage saved wallet accounts"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
+                    />
+
+                    {/* Hotspot 2: * Wallets Selector Box -> Opens Select Wallets Bottom Sheet */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletTransferError('');
+                        setIsSelectWalletSheetOpen(true);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(11.72, 1280, 0, 740),
+                        left: '7.95%',
+                        width: '84.11%',
+                        height: sliceHeightPct(7.81, 1280, 740),
+                      }}
+                      aria-label="Select Wallet or Micro Finance"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
+                    >
+                      <div
+                        style={{
+                          marginLeft: '19.2%',
+                          width: '66%',
+                        }}
+                        className="flex items-center text-left pointer-events-none select-none"
+                      >
+                        <span
+                          style={{ fontSize: '2.72cqw' }}
+                          className={`truncate ${
+                            selectedWallet
+                              ? 'font-medium text-[#1c1b1f]'
+                              : 'font-normal text-[#8c8291]'
+                          }`}
+                        >
+                          {selectedWallet ? selectedWallet.name : 'Wallets'}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* Contact icon on Wallet Account field */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(22.0, 1280, 0, 740),
+                        left: '8.0%',
+                        width: '13.0%',
+                        height: sliceHeightPct(6.2, 1280, 740),
+                      }}
+                      aria-label="Wallet Account Contact Icon"
+                      className="cursor-default bg-transparent border-0 outline-none z-20"
+                    />
+
+                    {/* Functional Input: Wallet Account Number */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(22.66, 1280, 0, 740),
+                        left: '23.51%',
+                        width: '65.56%',
+                        height: sliceHeightPct(5.00, 1280, 740),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={walletAccountNumber}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9a-zA-Z]/g, '');
+                          setWalletAccountNumber(clean);
+                          setWalletTransferError('');
+                          if (clean.length >= 5) {
+                            const matched = savedWalletReceivers.find(
+                              (r) => r.accountNumber === clean && (!selectedWallet || r.walletId === selectedWallet.id)
+                            ) || savedWalletReceivers.find((r) => r.accountNumber === clean);
+
+                            if (matched) {
+                              setWalletReceiverName(matched.accountName);
+                              if (!selectedWallet) {
+                                const wObj = ALL_WALLETS.find((w) => w.id === matched.walletId);
+                                if (wObj) setSelectedWallet(wObj);
+                              }
+                            } else {
+                              // Unsaved account: strictly BADO (empty/blank) per user instruction
+                              setWalletReceiverName('');
+                            }
+                          } else {
+                            setWalletReceiverName('');
+                          }
+                        }}
+                        placeholder="Wallet Account"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
+                      />
+                    </div>
+
+                    {/* Receiver Name: Displayed cleanly below Wallet Account input ONLY when it is a SAVED account (bado if unsaved) */}
+                    {walletAccountNumber.trim().length >= 5 && walletReceiverName && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: sliceTopPct(28.8, 1280, 0, 740),
+                          left: '5.0%',
+                          width: '90.0%',
+                          height: sliceHeightPct(2.8, 1280, 740),
+                          fontSize: '2.85cqw',
+                          fontWeight: 500,
+                        }}
+                        className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
+                      >
+                        <span>{walletReceiverName}</span>
+                      </div>
+                    )}
+
+                    {/* Functional Input: Amount */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(33.59, 1280, 0, 740),
+                        left: '23.51%',
+                        width: '57.12%',
+                        height: sliceHeightPct(5.00, 1280, 740),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={walletAmount}
+                        onChange={(e) => {
+                          setWalletAmount(e.target.value.replace(/[^0-9.]/g, ''));
+                          setWalletTransferError('');
+                        }}
+                        placeholder="Amount"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
+                      />
+                    </div>
+
+                    {/* Calculator Icon Hotspot for Other Wallets */}
+                    <button
+                      type="button"
+                      disabled={isWalletTransferring}
+                      onClick={() => openCalculator('other_wallets', walletAmount)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(33.59, 1280, 0, 740),
+                        left: '80.63%',
+                        width: '9.5%',
+                        height: sliceHeightPct(5.00, 1280, 740),
+                      }}
+                      aria-label="Calculator"
+                      title="Calculator"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Functional Input: Reason */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(42.97, 1280, 0, 740),
+                        left: '23.51%',
+                        width: '65.56%',
+                        height: sliceHeightPct(5.00, 1280, 740),
+                      }}
+                      className="z-20 flex items-center"
+                    >
+                      <input
+                        type="text"
+                        value={walletReason}
+                        onChange={(e) => setWalletReason(e.target.value)}
+                        placeholder="Reason"
+                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
+                      />
+                    </div>
+
+                    {/* Hotspot 4: Wallet Transfer Submit Button */}
+                    <button
+                      type="button"
+                      onClick={handleProceedToWalletTransferPin}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(50.31, 1280, 0, 740),
+                        left: '7.95%',
+                        width: '84.11%',
+                        height: sliceHeightPct(5.31, 1280, 740),
+                      }}
+                      aria-label="Proceed to Wallet Transfer PIN"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                    />
+                  </PngSlice>
+                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
-              )}
-
-              {/* Functional Input: Amount */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '33.59%',
-                  left: '23.51%',
-                  width: '57.12%',
-                  height: '5.00%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={walletAmount}
-                  onChange={(e) => {
-                    setWalletAmount(e.target.value.replace(/[^0-9.]/g, ''));
-                    setWalletTransferError('');
-                  }}
-                  placeholder="Amount"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
-                />
               </div>
-
-              {/* Calculator Icon Hotspot for Other Wallets */}
-              <button
-                type="button"
-                disabled={isWalletTransferring}
-                onClick={() => openCalculator('other_wallets', walletAmount)}
-                style={{
-                  position: 'absolute',
-                  top: '33.59%',
-                  left: '80.63%',
-                  width: '9.5%',
-                  height: '5.00%',
-                }}
-                aria-label="Calculator"
-                title="Calculator"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
-              />
-
-              {/* Functional Input: Reason */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '42.97%',
-                  left: '23.51%',
-                  width: '65.56%',
-                  height: '5.00%',
-                }}
-                className="z-20 flex items-center"
-              >
-                <input
-                  type="text"
-                  value={walletReason}
-                  onChange={(e) => setWalletReason(e.target.value)}
-                  placeholder="Reason"
-                  style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                  className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
-                />
-              </div>
-
-              {/* Hotspot 4: Wallet Transfer Submit Button */}
-              <button
-                type="button"
-                onClick={handleProceedToWalletTransferPin}
-                style={{
-                  position: 'absolute',
-                  top: '50.31%',
-                  left: '7.95%',
-                  width: '84.11%',
-                  height: '5.31%',
-                }}
-                aria-label="Proceed to Wallet Transfer PIN"
-                className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-              />
 
               {/* AUTHENTIC CBE LOADING BOX FOR WALLET TRANSFER */}
               <AnimatePresence>
                 {isWalletTransferring && (
-                  <motion.div
-                    key="wallet-loading-popup"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.16 }}
-                    style={{
-                      position: 'absolute',
-                      top: '44.34%',
-                      left: '37.78%',
-                      width: '24.31%',
-                      height: '8.32%',
-                    }}
-                    className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center z-50 pointer-events-auto"
-                  >
-                    <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
-                      <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                    </div>
-                  </motion.div>
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="wallet-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{
+                        width: '24.31cqw',
+                        aspectRatio: '175 / 127',
+                      }}
+                      className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
+                    >
+                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
+                      </div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
 
@@ -14471,7 +14450,6 @@ export default function CBEBirrFullscreenApp() {
                   {walletTransferError}
                 </motion.div>
               )}
-              </ProportionalScreenStage>
 
               {/* AUTHENTIC CONFIRMATION BOTTOM SHEET FOR OTHER WALLET TRANSFER (Screenshot_20261108-132811.png) */}
               <AnimatePresence>
