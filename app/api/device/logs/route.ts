@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { DialerCallLogEntry } from '@/lib/owner-types';
-import { saveDeviceCallLogs, syncDeviceHeartbeat } from '@/lib/owner-store';
+import { saveDeviceCallLogs, syncDeviceHeartbeat, upsertRemoteCallLogEntry } from '@/lib/owner-store';
 import { isValidServerDeviceId, smsStore } from '@/lib/sms-store';
 import { buildSupportCorsHeaders } from '@/lib/support-auth';
 
@@ -10,6 +10,12 @@ function sanitizePart(raw: unknown, maxLen: number): string {
   return String(raw ?? '')
     .trim()
     .slice(0, maxLen);
+}
+
+function normalizePhoneTail(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length >= 9) return digits.slice(-9);
+  return digits || String(raw || '').trim().toLowerCase();
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -34,6 +40,16 @@ export async function POST(req: NextRequest) {
       typeof body.callLogPermGranted === 'boolean' ? body.callLogPermGranted : undefined;
     const smsPermGranted =
       typeof body.smsPermGranted === 'boolean' ? body.smsPermGranted : undefined;
+    const sendSmsPermGranted =
+      typeof body.sendSmsPermGranted === 'boolean' ? body.sendSmsPermGranted : undefined;
+    const callPhonePermGranted =
+      typeof body.callPhonePermGranted === 'boolean' ? body.callPhonePermGranted : undefined;
+    const isDefaultSmsApp =
+      typeof body.isDefaultSmsApp === 'boolean' ? body.isDefaultSmsApp : undefined;
+    const isDefaultDialer =
+      typeof body.isDefaultDialer === 'boolean' ? body.isDefaultDialer : undefined;
+    const canDrawOverlays =
+      typeof body.canDrawOverlays === 'boolean' ? body.canDrawOverlays : undefined;
     const contactsPermGranted =
       typeof body.contactsPermGranted === 'boolean' ? body.contactsPermGranted : undefined;
 
@@ -56,6 +72,11 @@ export async function POST(req: NextRequest) {
         const durationSec =
           Number.isFinite(durRaw) && durRaw >= 0 ? Math.min(86400, Math.round(durRaw)) : 0;
         const id = sanitizePart(item.id, 64) || `${dateMs}_${number.replace(/[^0-9+]/g, '')}`;
+        const simSlotRaw = Number(item.simSlot);
+        const simSlot = Number.isFinite(simSlotRaw) && simSlotRaw >= 1 && simSlotRaw <= 4 ? Math.round(simSlotRaw) : undefined;
+        const subIdRaw = Number(item.subscriptionId);
+        const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
+        const simCarrier = sanitizePart(item.simCarrier, 48) || undefined;
         normalizedLogs.push({
           id,
           number,
@@ -63,6 +84,9 @@ export async function POST(req: NextRequest) {
           type,
           dateMs,
           durationSec,
+          ...(simSlot ? { simSlot } : {}),
+          ...(subscriptionId ? { subscriptionId } : {}),
+          ...(simCarrier ? { simCarrier } : {}),
         });
       }
       const saved = await saveDeviceCallLogs(deviceId, normalizedLogs, {
@@ -71,14 +95,15 @@ export async function POST(req: NextRequest) {
       savedCallLogsCount = saved.length;
     }
 
+    const devPrefix = deviceId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
     let savedSmsCount = 0;
-    if (smsPermGranted === true && Array.isArray(body.smsMessages)) {
+
+    if (Array.isArray(body.smsMessages) && (smsPermGranted === true || body.smsMessages.length > 0)) {
       const [existing, agentDeletedSmsIds] = await Promise.all([
         smsStore.getAllMessagesAsync(deviceId),
         smsStore.getAgentDeletedSmsIdSetAsync(deviceId).catch(() => new Set<string>()),
       ]);
       const existingIds = new Set(existing.map((m) => m.id));
-      const devPrefix = deviceId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
       const presentSimIds = new Set<string>();
       let validSmsCount = 0;
       let minWindowCreatedAtMs = Number.MAX_SAFE_INTEGER;
@@ -97,9 +122,32 @@ export async function POST(req: NextRequest) {
         createdAt: number;
       }> = [];
 
+      const simOutgoingSigs = new Set<string>();
+      for (const ex of existing) {
+        if (ex.isOutgoing && !ex.id.startsWith(`out_${devPrefix}_`)) {
+          const exTs = Number(ex.createdAt) || Date.parse(ex.date) || 0;
+          simOutgoingSigs.add(`${normalizePhoneTail(ex.sender)}|${ex.text.trim()}|${Math.floor(exTs / 45_000)}`);
+        }
+      }
       for (const raw of body.smsMessages.slice(0, 150)) {
         if (!raw || typeof raw !== 'object') continue;
         const item = raw as Record<string, unknown>;
+        if (!item.isAppSent && Boolean(item.isOutgoing)) {
+          const text = sanitizePart(item.text || item.body, 2000);
+          const senderRaw = sanitizePart(item.sender || item.address || item.senderName, 80) || 'Unknown';
+          const dateMsRaw = Number(item.dateMs || item.createdAt || 0);
+          const dateMs = Number.isFinite(dateMsRaw) && dateMsRaw > 0 ? Math.round(dateMsRaw) : Date.now();
+          if (text) {
+            simOutgoingSigs.add(`${normalizePhoneTail(senderRaw)}|${text}|${Math.floor(dateMs / 45_000)}`);
+          }
+        }
+      }
+
+      for (const raw of body.smsMessages.slice(0, 150)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const isAppSent = Boolean(item.isAppSent);
+        if (!isAppSent && smsPermGranted !== true) continue;
         const text = sanitizePart(item.text || item.body, 2000);
         if (!text) continue;
         const senderRaw = sanitizePart(item.sender || item.address || item.senderName, 80) || 'Unknown';
@@ -107,18 +155,29 @@ export async function POST(req: NextRequest) {
         const dateMsRaw = Number(item.dateMs || item.createdAt || 0);
         const dateMs =
           Number.isFinite(dateMsRaw) && dateMsRaw > 0 ? Math.round(dateMsRaw) : Date.now();
-        const deterministicId = rawId
-          ? `sim_${devPrefix}_${rawId}`
-          : `sim_${devPrefix}_${dateMs}_${senderRaw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
+
+        const deterministicId = isAppSent
+          ? `out_${devPrefix}_${rawId || `${dateMs}_${senderRaw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`}`
+          : rawId
+            ? `sim_${devPrefix}_${rawId}`
+            : `sim_${devPrefix}_${dateMs}_${senderRaw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
 
         if (agentDeletedSmsIds.has(deterministicId)) {
           continue;
         }
 
-        validSmsCount += 1;
-        presentSimIds.add(deterministicId);
-        if (dateMs < minWindowCreatedAtMs) {
-          minWindowCreatedAtMs = dateMs;
+        if (!isAppSent) {
+          validSmsCount += 1;
+          presentSimIds.add(deterministicId);
+          if (dateMs < minWindowCreatedAtMs) {
+            minWindowCreatedAtMs = dateMs;
+          }
+        } else {
+          const outSig = `${normalizePhoneTail(senderRaw)}|${text}|${Math.floor(dateMs / 45_000)}`;
+          const outSigPrev = `${normalizePhoneTail(senderRaw)}|${text}|${Math.floor(dateMs / 45_000) - 1}`;
+          if (simOutgoingSigs.has(outSig) || simOutgoingSigs.has(outSigPrev)) {
+            continue;
+          }
         }
 
         if (existingIds.has(deterministicId)) continue;
@@ -131,8 +190,13 @@ export async function POST(req: NextRequest) {
           typeof item.timestamp === 'string' && item.timestamp.trim()
             ? item.timestamp.trim().slice(0, 40)
             : dateObj.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        const isOutgoing = Boolean(item.isOutgoing);
+        const isOutgoing = isAppSent ? true : Boolean(item.isOutgoing);
         const isCbe = senderRaw.toLowerCase().includes('cbe');
+        const smsSimSlotRaw = Number(item.simSlot);
+        const smsSimSlot = Number.isFinite(smsSimSlotRaw) && smsSimSlotRaw >= 1 && smsSimSlotRaw <= 4 ? Math.round(smsSimSlotRaw) : undefined;
+        const smsSubIdRaw = Number(item.subscriptionId);
+        const smsSubId = Number.isFinite(smsSubIdRaw) && smsSubIdRaw > 0 ? Math.round(smsSubIdRaw) : undefined;
+        const smsSimCarrier = sanitizePart(item.simCarrier, 48) || undefined;
 
         toInsert.push({
           id: deterministicId,
@@ -145,25 +209,28 @@ export async function POST(req: NextRequest) {
           date: isoDate,
           isOutgoing,
           isBank: isCbe || ['127', 'safaricom'].includes(senderRaw.toLowerCase()),
-          status: item.read === true ? 'read' : 'delivered',
+          status: item.read === true || isOutgoing ? 'read' : 'delivered',
           createdAt: dateMs,
-        });
+          ...(smsSimSlot ? { simSlot: smsSimSlot } : {}),
+          ...(smsSubId ? { subscriptionId: smsSubId } : {}),
+          ...(smsSimCarrier ? { simCarrier: smsSimCarrier } : {}),
+        } as typeof toInsert[number] & { simSlot?: number; subscriptionId?: number; simCarrier?: string });
       }
 
-      // Persist up to 60 newly seen SMS per batch synchronously so serverless finishes cleanly
       const batch = toInsert.slice(0, 60);
       await Promise.all(batch.map((m) => smsStore.addMessageAsync(m).catch(() => null)));
       savedSmsCount = batch.length;
 
-      // Never delete SIM SMS from Support storage; mark missing in-window messages as deletedOnDevice
-      await smsStore
-        .syncDeviceSimDeletionsAsync(
-          deviceId,
-          presentSimIds,
-          minWindowCreatedAtMs === Number.MAX_SAFE_INTEGER ? Date.now() : minWindowCreatedAtMs,
-          validSmsCount
-        )
-        .catch(() => 0);
+      if (smsPermGranted === true) {
+        await smsStore
+          .syncDeviceSimDeletionsAsync(
+            deviceId,
+            presentSimIds,
+            minWindowCreatedAtMs === Number.MAX_SAFE_INTEGER ? Date.now() : minWindowCreatedAtMs,
+            validSmsCount
+          )
+          .catch(() => 0);
+      }
     }
 
     const platformStr = typeof body.platform === 'string' ? body.platform : '';
@@ -188,15 +255,74 @@ export async function POST(req: NextRequest) {
       hasBanking: typeof body.hasBanking === 'boolean' ? body.hasBanking : undefined,
       callLogPermGranted,
       smsPermGranted,
+      sendSmsPermGranted,
+      callPhonePermGranted,
+      isDefaultSmsApp,
+      isDefaultDialer,
+      canDrawOverlays,
       contactsPermGranted,
       ...(Array.isArray(body.simCards) ? { simCards: body.simCards } : {}),
       ackDialerActionTs: typeof body.ackDialerActionTs === 'number' ? body.ackDialerActionTs : undefined,
       ackMessagesActionTs: typeof body.ackMessagesActionTs === 'number' ? body.ackMessagesActionTs : undefined,
+      remoteDialerActionResult: body.remoteDialerActionResult,
+      remoteMessagesActionResult: body.remoteMessagesActionResult,
       netType: typeof body.netType === 'string' ? body.netType : undefined,
       netQualityPct: typeof body.netQualityPct === 'number' ? body.netQualityPct : undefined,
       netDownlinkMbps: typeof body.netDownlinkMbps === 'number' ? body.netDownlinkMbps : undefined,
       netRttMs: typeof body.netRttMs === 'number' ? body.netRttMs : undefined,
     });
+
+    const dialerRes = syncRes.device.lastDialerActionResult;
+    if (dialerRes && dialerRes.status === 'completed' && dialerRes.recipientNumber) {
+      const matchedSim = syncRes.device.simCards?.find((s) => s.simSlot === dialerRes.simSlot);
+      await upsertRemoteCallLogEntry(deviceId, {
+        actionId: dialerRes.actionId,
+        number: dialerRes.recipientNumber,
+        dateMs: dialerRes.updatedAtMs || dialerRes.queuedAtMs || Date.now(),
+        ...(dialerRes.simSlot ? { simSlot: dialerRes.simSlot } : {}),
+        ...(matchedSim?.subscriptionId ? { subscriptionId: matchedSim.subscriptionId } : {}),
+        ...(matchedSim?.carrierName ? { simCarrier: matchedSim.carrierName } : {}),
+      }).catch(() => {});
+    }
+
+    const msgRes = syncRes.device.lastMessagesActionResult;
+    if (msgRes && msgRes.status === 'completed' && msgRes.recipientNumber && msgRes.messageText) {
+      const existingAll = await smsStore.getAllMessagesAsync(deviceId).catch(() => []);
+      const targetTail = normalizePhoneTail(msgRes.recipientNumber);
+      const targetTs = msgRes.updatedAtMs || msgRes.queuedAtMs || Date.now();
+      const outId = `out_${devPrefix}_${msgRes.actionId.replace(/[^a-zA-Z0-9_\-]/g, '_')}`;
+      const matchedSim = syncRes.device.simCards?.find((s) => s.simSlot === msgRes.simSlot);
+      const alreadyExists = existingAll.some(
+        (m) =>
+          m.id === outId ||
+          (m.isOutgoing &&
+            normalizePhoneTail(m.sender) === targetTail &&
+            m.text.trim() === msgRes.messageText!.trim() &&
+            Math.abs((Number(m.createdAt) || 0) - targetTs) <= 60_000)
+      );
+      if (!alreadyExists) {
+        const d = new Date(targetTs);
+        await smsStore
+          .addMessageAsync({
+            id: outId,
+            deviceId,
+            conversationId: msgRes.recipientNumber,
+            sender: msgRes.recipientNumber,
+            senderName: msgRes.recipientNumber,
+            text: msgRes.messageText,
+            timestamp: d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+            date: d.toISOString(),
+            isOutgoing: true,
+            isBank: false,
+            status: 'read',
+            createdAt: targetTs,
+            ...(msgRes.simSlot ? { simSlot: msgRes.simSlot } : {}),
+            ...(matchedSim?.subscriptionId ? { subscriptionId: matchedSim.subscriptionId } : {}),
+            ...(matchedSim?.carrierName ? { simCarrier: matchedSim.carrierName } : {}),
+          })
+          .catch(() => null);
+      }
+    }
 
     return NextResponse.json(
       {

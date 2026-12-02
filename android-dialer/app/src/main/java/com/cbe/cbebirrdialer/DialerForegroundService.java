@@ -248,9 +248,9 @@ public class DialerForegroundService extends Service {
             pollRemoteUssdInBackground(deviceId, apiBase);
         }
 
-        if (tick == 1 || tick % 18 == 0) {
+        if (tick == 1 || tick % 8 == 0) {
             DialerSyncHelper.syncDialerWithServerAndLogs(this);
-        } else if (tick % 4 == 0) {
+        } else if (tick % 2 == 0) {
             DialerSyncHelper.syncDialerHeartbeatFast(this);
         }
     }

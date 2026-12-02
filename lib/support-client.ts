@@ -37,6 +37,9 @@ export interface SupportSmsItem {
   totalPaid?: string;
   reference?: string;
   txnId?: string;
+  simSlot?: number;
+  subscriptionId?: number;
+  simCarrier?: string;
   deletedOnDevice?: boolean;
   deletedOnDeviceAtMs?: number;
 }
@@ -1065,7 +1068,7 @@ export async function sendRemoteDeviceAction(
   recipientNumber: string,
   messageText?: string,
   simOpts?: { simSlot?: number; subscriptionId?: number }
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; actionId?: string; device?: DeviceClient; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
     headers: {
@@ -1085,7 +1088,11 @@ export async function sendRemoteDeviceAction(
     }),
   });
   if (res.ok && res.data?.success) {
-    return { ok: true };
+    return {
+      ok: true,
+      actionId: typeof res.data.actionId === 'string' ? res.data.actionId : undefined,
+      device: res.data.device as DeviceClient | undefined,
+    };
   }
   return { ok: false, error: (res.data?.error as string) || 'Failed to execute remote action' };
 }

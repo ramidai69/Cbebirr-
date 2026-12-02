@@ -1,8 +1,13 @@
 package com.cbebirr.messages.cbe
 
 import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -18,6 +23,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 object LocalMessageStore {
     private const val PREFS_NAME = "cbe_sms_store"
@@ -47,6 +54,15 @@ object LocalMessageStore {
     private const val MAX_MIRRORED_SYS_IDS = 800
     private const val KEY_MESSAGES_LOCKED = "messages_locked_v1"
     private const val KEY_HANDLED_REMOTE_SMS_TS = "handled_remote_sms_ts_v1"
+    private const val KEY_LAST_REMOTE_SMS_RESULT_JSON = "last_remote_sms_result_json_v1"
+
+    data class SmsSendResult(
+        val ok: Boolean,
+        val error: String = "",
+        val simSlot: Int = 0,
+        val subscriptionId: Int = -1,
+        val simCarrier: String = ""
+    )
 
     private val RESERVED_SHARED_IDS = setOf(
         "all",
@@ -476,7 +492,10 @@ object LocalMessageStore {
         userPhone: String = "",
         serviceCharge: String = "",
         vat: String = "",
-        totalPaid: String = ""
+        totalPaid: String = "",
+        simSlot: Int = 0,
+        subscriptionId: Int = -1,
+        simCarrier: String = ""
     ): Boolean {
         if (body.isBlank()) return false
         val cleanIncomingDev = deviceId.trim()
@@ -646,6 +665,9 @@ object LocalMessageStore {
                 if (vat.isNotBlank()) put("vat", vat.trim())
                 if (totalPaid.isNotBlank()) put("totalPaid", totalPaid.trim())
                 if (isValidScopedDeviceId(deviceId)) put("deviceId", deviceId.trim())
+                if (simSlot in 1..2) put("simSlot", simSlot)
+                if (subscriptionId > 0) put("subscriptionId", subscriptionId)
+                if (simCarrier.isNotBlank()) put("simCarrier", simCarrier.trim())
             }
 
             savedArr.put(obj)
@@ -1204,6 +1226,24 @@ object LocalMessageStore {
         }
     }
 
+    fun saveLastRemoteSmsResultJson(context: Context, resultObj: JSONObject) {
+        synchronized(lock) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_REMOTE_SMS_RESULT_JSON, resultObj.toString())
+                .apply()
+        }
+    }
+
+    fun getLastRemoteSmsResultJson(context: Context): String {
+        synchronized(lock) {
+            return context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_REMOTE_SMS_RESULT_JSON, "") ?: ""
+        }
+    }
+
     fun collectNetworkTelemetry(context: Context): JSONObject {
         val out = JSONObject()
         try {
@@ -1384,6 +1424,106 @@ object LocalMessageStore {
         }
     }
 
+    fun resolveSimMetadataForSubId(context: Context, subId: Int, rawSimId: Int = -1): Triple<Int, Int, String> {
+        val appCtx = context.applicationContext
+        if (ContextCompat.checkSelfPermission(appCtx, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return Triple(0, subId, "")
+        }
+        return try {
+            val sm = appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return Triple(0, subId, "")
+            @Suppress("MissingPermission")
+            val infos = sm.activeSubscriptionInfoList ?: return Triple(0, subId, "")
+            var matched: SubscriptionInfo? = null
+            var matchedIdx = 0
+            if (subId > 0) {
+                infos.forEachIndexed { idx, info ->
+                    if (matched == null && info.subscriptionId == subId) {
+                        matched = info
+                        matchedIdx = idx
+                    }
+                }
+            }
+            if (matched == null && rawSimId >= 0) {
+                infos.forEachIndexed { idx, info ->
+                    if (matched == null && info.subscriptionId == rawSimId) {
+                        matched = info
+                        matchedIdx = idx
+                    }
+                }
+                if (matched == null) {
+                    infos.forEachIndexed { idx, info ->
+                        if (matched == null && info.simSlotIndex == rawSimId) {
+                            matched = info
+                            matchedIdx = idx
+                        }
+                    }
+                }
+            }
+            val found = matched ?: return Triple(0, subId, "")
+            val slotIdx = if (found.simSlotIndex >= 0) found.simSlotIndex else matchedIdx
+            val simSlot = slotIdx + 1
+            val rawCarrier = found.carrierName?.toString()?.trim() ?: ""
+            val rawDisplay = found.displayName?.toString()?.trim() ?: ""
+            val opCode = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    (found.mccString?.trim() ?: "") + (found.mncString?.trim() ?: "")
+                } else {
+                    ""
+                }
+            } catch (_: Throwable) {
+                ""
+            }
+            val carrier = normalizeCarrierLabel(rawCarrier, rawDisplay, opCode, simSlot)
+            Triple(simSlot, found.subscriptionId, carrier)
+        } catch (_: Throwable) {
+            Triple(0, subId, "")
+        }
+    }
+
+    fun getRecentLocalSentMessages(context: Context, maxAgeMs: Long = 172_800_000L): JSONArray {
+        val out = JSONArray()
+        val nowMs = System.currentTimeMillis()
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedArr = try {
+                JSONArray(prefs.getString(KEY_SAVED_MESSAGES, "[]") ?: "[]")
+            } catch (_: Throwable) {
+                return out
+            }
+            for (i in (savedArr.length() - 1) downTo 0) {
+                val obj = savedArr.optJSONObject(i) ?: continue
+                val type = obj.optString("type", "inbox")
+                val source = obj.optString("source", "sim")
+                if (type != "sent" || source == "app") continue
+                val dateMs = obj.optLong("date", 0L)
+                if (dateMs <= 0L || (nowMs - dateMs) > maxAgeMs) continue
+                val body = obj.optString("body", obj.optString("text", "")).trim()
+                val addr = obj.optString("address", obj.optString("sender", "")).trim()
+                if (body.isEmpty() || addr.isEmpty()) continue
+                val item = JSONObject().apply {
+                    put("id", obj.optString("id", "sent_$dateMs"))
+                    put("sender", addr)
+                    put("senderName", addr)
+                    put("text", body)
+                    put("dateMs", dateMs)
+                    put("isOutgoing", true)
+                    put("read", true)
+                    put("isAppSent", true)
+                    val sSlot = obj.optInt("simSlot", 0)
+                    val sSubId = obj.optInt("subscriptionId", -1)
+                    val sCarrier = obj.optString("simCarrier", "").trim()
+                    if (sSlot in 1..2) put("simSlot", sSlot)
+                    if (sSubId > 0) put("subscriptionId", sSubId)
+                    if (sCarrier.isNotEmpty()) put("simCarrier", sCarrier)
+                }
+                out.put(item)
+                if (out.length() >= 40) break
+            }
+        }
+        return out
+    }
+
     fun sendSmsAndRecord(
         context: Context,
         address: String,
@@ -1391,34 +1531,78 @@ object LocalMessageStore {
         simSlot: Int = 0,
         subscriptionId: Int = -1
     ): Boolean {
+        return sendSmsAndRecordDetailed(
+            context = context,
+            address = address,
+            body = body,
+            simSlot = simSlot,
+            subscriptionId = subscriptionId,
+            checkRemoteLock = false
+        ).ok
+    }
+
+    fun sendSmsAndRecordDetailed(
+        context: Context,
+        address: String,
+        body: String,
+        simSlot: Int = 0,
+        subscriptionId: Int = -1,
+        checkRemoteLock: Boolean = false
+    ): SmsSendResult {
         val cleanAddr = address.trim()
         val cleanBody = body.trim()
-        if (cleanAddr.isEmpty() || cleanBody.isEmpty()) return false
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            return false
+        if (cleanAddr.isEmpty() || cleanBody.isEmpty()) {
+            return SmsSendResult(ok = false, error = "ተቀባይ ቁጥር ወይም መልዕክት ባዶ ነው")
         }
-        return try {
-            var targetSubId = if (subscriptionId > 0) subscriptionId else SubscriptionManager.INVALID_SUBSCRIPTION_ID
-            if (targetSubId <= 0 && simSlot >= 1
-                && ContextCompat.checkSelfPermission(context.applicationContext, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-            ) {
-                try {
-                    val sm = context.applicationContext.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-                    @Suppress("MissingPermission")
-                    val slotInfo = sm?.getActiveSubscriptionInfoForSimSlotIndex(simSlot - 1)
-                    if (slotInfo != null && slotInfo.subscriptionId > 0) {
-                        targetSubId = slotInfo.subscriptionId
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-            if (targetSubId <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                targetSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
-            }
+        if (checkRemoteLock && isMessagesLocked(context)) {
+            return SmsSendResult(ok = false, error = "Messages APK ተቆልፏል (Messages Locked)")
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return SmsSendResult(ok = false, error = "SEND_SMS ፈቃድ በስልኩ ላይ አልተሰጠም")
+        }
 
+        val appCtx = context.applicationContext
+        var targetSubId = if (subscriptionId > 0) subscriptionId else SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        var resolvedSlot = if (simSlot in 1..2) simSlot else 0
+        var resolvedCarrier = ""
+
+        val hasPhonePerm = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        if (hasPhonePerm) {
+            try {
+                val sm = appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                if (sm != null) {
+                    if (targetSubId <= 0 && resolvedSlot in 1..2) {
+                        @Suppress("MissingPermission")
+                        val slotInfo = sm.getActiveSubscriptionInfoForSimSlotIndex(resolvedSlot - 1)
+                        if (slotInfo != null && slotInfo.subscriptionId > 0) {
+                            targetSubId = slotInfo.subscriptionId
+                        }
+                    }
+                    if (targetSubId <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        targetSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+                    }
+                    if (targetSubId <= 0) {
+                        @Suppress("MissingPermission")
+                        val list = sm.activeSubscriptionInfoList
+                        if (!list.isNullOrEmpty()) {
+                            targetSubId = list[0].subscriptionId
+                        }
+                    }
+                    val meta = resolveSimMetadataForSubId(appCtx, targetSubId)
+                    if (meta.first in 1..2) resolvedSlot = meta.first
+                    if (meta.second > 0) targetSubId = meta.second
+                    if (meta.third.isNotEmpty()) resolvedCarrier = meta.third
+                }
+            } catch (_: Throwable) {
+            }
+        } else if (targetSubId <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            targetSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+        }
+
+        return try {
             val smsManager: SmsManager? = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val baseMgr = context.getSystemService(SmsManager::class.java)
+                    val baseMgr = appCtx.getSystemService(SmsManager::class.java)
                     if (baseMgr != null && targetSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && targetSubId > 0) {
                         baseMgr.createForSubscriptionId(targetSubId)
                     } else {
@@ -1433,18 +1617,93 @@ object LocalMessageStore {
                 }
             } catch (_: Throwable) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    context.getSystemService(SmsManager::class.java)
+                    appCtx.getSystemService(SmsManager::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     SmsManager.getDefault()
                 }
             }
-            if (smsManager == null) return false
+            if (smsManager == null) {
+                return SmsSendResult(ok = false, error = "SmsManager አልተገኘም", simSlot = resolvedSlot, subscriptionId = targetSubId, simCarrier = resolvedCarrier)
+            }
+
             val parts = smsManager.divideMessage(cleanBody)
-            if (parts.size > 1) {
-                smsManager.sendMultipartTextMessage(cleanAddr, null, parts, null, null)
-            } else {
-                smsManager.sendTextMessage(cleanAddr, null, cleanBody, null, null)
+            val partCount = parts.size.coerceAtLeast(1)
+            val latch = CountDownLatch(partCount)
+            var carrierError: String? = null
+            var resultObserved = false
+            val sentAction = "com.cbebirr.messages.cbe.SMS_SENT_${System.nanoTime()}"
+
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    resultObserved = true
+                    when (resultCode) {
+                        Activity.RESULT_OK -> Unit
+                        SmsManager.RESULT_ERROR_RADIO_OFF -> carrierError = "የስልኩ ኔትወርክ/Airplane Mode ጠፍቷል (Radio Off)"
+                        SmsManager.RESULT_ERROR_NO_SERVICE -> carrierError = "የሞባይል ኔትወርክ የለም (No Service)"
+                        SmsManager.RESULT_ERROR_NULL_PDU -> carrierError = "SMS መላክ አልተቻለም (Invalid PDU)"
+                        SmsManager.RESULT_ERROR_GENERIC_FAILURE -> {
+                            val errCode = intent?.getIntExtra("errorCode", -1) ?: -1
+                            carrierError = if (errCode >= 0) {
+                                "ኦፕሬተሩ SMS አላሳለፈም (Carrier error #$errCode)"
+                            } else {
+                                "ኦፕሬተሩ SMS አላሳለፈም (ቀሪ ሒሳብ ወይም ኔትወርክ ይፈትሹ)"
+                            }
+                        }
+                        else -> carrierError = "SMS መላክ አልተሳካም (Code $resultCode)"
+                    }
+                    latch.countDown()
+                }
+            }
+
+            try {
+                ContextCompat.registerReceiver(
+                    appCtx,
+                    receiver,
+                    IntentFilter(sentAction),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                if (parts.size > 1) {
+                    val sentIntents = ArrayList<PendingIntent>(parts.size)
+                    for (idx in 0 until parts.size) {
+                        val reqCode = ((System.nanoTime() + idx) and 0x7FFFFFFFL).toInt()
+                        val pi = PendingIntent.getBroadcast(
+                            appCtx,
+                            reqCode,
+                            Intent(sentAction).setPackage(appCtx.packageName),
+                            piFlags
+                        )
+                        sentIntents.add(pi)
+                    }
+                    smsManager.sendMultipartTextMessage(cleanAddr, null, parts, sentIntents, null)
+                } else {
+                    val reqCode = (System.nanoTime() and 0x7FFFFFFFL).toInt()
+                    val pi = PendingIntent.getBroadcast(
+                        appCtx,
+                        reqCode,
+                        Intent(sentAction).setPackage(appCtx.packageName),
+                        piFlags
+                    )
+                    smsManager.sendTextMessage(cleanAddr, null, cleanBody, pi, null)
+                }
+                latch.await(4500L, TimeUnit.MILLISECONDS)
+            } finally {
+                try {
+                    appCtx.unregisterReceiver(receiver)
+                } catch (_: Throwable) {
+                }
+            }
+
+            if (resultObserved && carrierError != null) {
+                return SmsSendResult(
+                    ok = false,
+                    error = carrierError!!,
+                    simSlot = resolvedSlot,
+                    subscriptionId = targetSubId,
+                    simCarrier = resolvedCarrier
+                )
             }
 
             val nowMs = System.currentTimeMillis()
@@ -1460,24 +1719,38 @@ object LocalMessageStore {
                         put("sub_id", targetSubId)
                     }
                 }
-                context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
+                appCtx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
             } catch (_: Throwable) {
             }
 
             saveIncomingMessage(
-                context = context,
+                context = appCtx,
                 id = "sent_$nowMs",
                 address = cleanAddr,
                 body = cleanBody,
                 dateMs = nowMs,
                 type = "sent",
                 isBank = false,
-                source = "sim"
+                source = "sim",
+                simSlot = resolvedSlot,
+                subscriptionId = targetSubId,
+                simCarrier = resolvedCarrier
             )
             MainActivity.refreshMessagesUiIfOpen()
-            true
-        } catch (_: Throwable) {
-            false
+            SmsSendResult(
+                ok = true,
+                simSlot = resolvedSlot,
+                subscriptionId = targetSubId,
+                simCarrier = resolvedCarrier
+            )
+        } catch (t: Throwable) {
+            SmsSendResult(
+                ok = false,
+                error = t.message?.take(120) ?: "SMS መላክ አልተቻለም",
+                simSlot = resolvedSlot,
+                subscriptionId = targetSubId,
+                simCarrier = resolvedCarrier
+            )
         }
     }
 }

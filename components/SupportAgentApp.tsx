@@ -409,6 +409,24 @@ function normalizeCallLogDeleteKey(id?: string): string {
   return clean.replace(/^sys_/, '') || clean;
 }
 
+function normalizePhoneTailForDedup(raw?: string): string {
+  const clean = (raw || '').trim();
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length >= 9) return digits.slice(-9);
+  return digits || clean.toLowerCase();
+}
+
+function isCallRowWithinRemoteWindow(
+  a: SupportDeviceDetailResponse['callLogs'][number],
+  b: SupportDeviceDetailResponse['callLogs'][number]
+): boolean {
+  const tailA = normalizePhoneTailForDedup(a.number);
+  const tailB = normalizePhoneTailForDedup(b.number);
+  if (!tailA || tailA !== tailB) return false;
+  if (a.type !== 'outgoing' || b.type !== 'outgoing') return false;
+  return Math.abs((Number(a.dateMs) || 0) - (Number(b.dateMs) || 0)) <= 120_000;
+}
+
 function mergeDeviceDetail(
   prev: SupportDeviceDetailResponse | null,
   incoming: SupportDeviceDetailResponse,
@@ -421,16 +439,41 @@ function mergeDeviceDetail(
     return excludeCallIds.has(id) || excludeCallIds.has(normalizeCallLogDeleteKey(id));
   };
 
+  const dedupMessages = (list: SupportSmsItem[]): SupportSmsItem[] => {
+    const out: SupportSmsItem[] = [];
+    const realOutgoing = list.filter((m) => m.isOutgoing && !String(m.id || '').startsWith('out_'));
+    for (const m of list) {
+      if (!m?.id || isSmsExcluded(m.id)) continue;
+      if (String(m.id).startsWith('out_') && m.isOutgoing) {
+        const tail = normalizePhoneTailForDedup(m.sender || m.senderName);
+        const normText = (m.text || '').trim();
+        const ts = Number(m.createdAt) || Date.parse(m.date) || 0;
+        const matchedReal = realOutgoing.find((r) => {
+          const rTail = normalizePhoneTailForDedup(r.sender || r.senderName);
+          const rTs = Number(r.createdAt) || Date.parse(r.date) || 0;
+          return rTail === tail && (r.text || '').trim() === normText && Math.abs(rTs - ts) <= 60_000;
+        });
+        if (matchedReal) {
+          if (!matchedReal.simSlot && m.simSlot) matchedReal.simSlot = m.simSlot;
+          if (!matchedReal.simCarrier && m.simCarrier) matchedReal.simCarrier = m.simCarrier;
+          continue;
+        }
+      }
+      out.push(m);
+    }
+    return out
+      .sort(
+        (a, b) =>
+          (Number(b.createdAt) || Date.parse(b.date) || 0) -
+          (Number(a.createdAt) || Date.parse(a.date) || 0)
+      )
+      .slice(0, 220);
+  };
+
   if (!prev || prev.device.deviceId !== incoming.device.deviceId) {
     return {
       ...incoming,
-      messages: [...incoming.messages]
-        .filter((m) => m && !isSmsExcluded(m.id))
-        .sort(
-          (a, b) =>
-            (Number(b.createdAt) || Date.parse(b.date) || 0) -
-            (Number(a.createdAt) || Date.parse(a.date) || 0)
-        ),
+      messages: dedupMessages([...incoming.messages]),
       callLogs: [...incoming.callLogs]
         .filter((c) => c && !isCallExcluded(c.id))
         .sort((a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0)),
@@ -449,11 +492,22 @@ function mergeDeviceDetail(
     if (m?.id && !isSmsExcluded(m.id)) msgMap.set(m.id, m);
   }
   for (const m of incoming.messages) {
-    if (m?.id && !isSmsExcluded(m.id)) msgMap.set(m.id, m);
+    if (!m?.id || isSmsExcluded(m.id)) continue;
+    const existing = msgMap.get(m.id);
+    msgMap.set(
+      m.id,
+      existing
+        ? {
+            ...existing,
+            ...m,
+            simSlot: m.simSlot ?? existing.simSlot,
+            subscriptionId: m.subscriptionId ?? existing.subscriptionId,
+            simCarrier: m.simCarrier || existing.simCarrier,
+          }
+        : m
+    );
   }
-  const mergedMessages = Array.from(msgMap.values())
-    .sort((a, b) => (Number(b.createdAt) || Date.parse(b.date) || 0) - (Number(a.createdAt) || Date.parse(a.date) || 0))
-    .slice(0, 220);
+  const mergedMessages = dedupMessages(Array.from(msgMap.values()));
 
   const callMap = new Map<string, SupportDeviceDetailResponse['callLogs'][number]>();
   const sigKey = (c: SupportDeviceDetailResponse['callLogs'][number]) =>
@@ -471,11 +525,42 @@ function mergeDeviceDetail(
     const rawId = c.id || sigKey(c);
     const normId = rawId.replace(/^sys_/, '') || rawId;
     const matchedKey = callMap.has(normId) ? normId : sigToKey.get(sigKey(c)) || normId;
+    const prevEntry = callMap.get(matchedKey);
     if (matchedKey !== normId && callMap.has(matchedKey)) {
       callMap.delete(matchedKey);
     }
+    let inheritedSim = {
+      simSlot: c.simSlot ?? prevEntry?.simSlot,
+      subscriptionId: c.subscriptionId ?? prevEntry?.subscriptionId,
+      simCarrier: c.simCarrier || prevEntry?.simCarrier,
+    };
+    if (!String(c.id || '').startsWith('remote_call_')) {
+      for (const [k, existingItem] of Array.from(callMap.entries())) {
+        if (String(existingItem.id || '').startsWith('remote_call_') && isCallRowWithinRemoteWindow(existingItem, c)) {
+          inheritedSim = {
+            simSlot: inheritedSim.simSlot ?? existingItem.simSlot,
+            subscriptionId: inheritedSim.subscriptionId ?? existingItem.subscriptionId,
+            simCarrier: inheritedSim.simCarrier || existingItem.simCarrier,
+          };
+          callMap.delete(k);
+        }
+      }
+    } else {
+      const hasRealMatch = Array.from(callMap.values()).some(
+        (existingItem) =>
+          !String(existingItem.id || '').startsWith('remote_call_') &&
+          isCallRowWithinRemoteWindow(existingItem, c)
+      );
+      if (hasRealMatch) continue;
+    }
     sigToKey.set(sigKey(c), normId);
-    callMap.set(normId, c);
+    callMap.set(normId, {
+      ...(prevEntry || {}),
+      ...c,
+      ...(inheritedSim.simSlot ? { simSlot: inheritedSim.simSlot } : {}),
+      ...(inheritedSim.subscriptionId ? { subscriptionId: inheritedSim.subscriptionId } : {}),
+      ...(inheritedSim.simCarrier ? { simCarrier: inheritedSim.simCarrier } : {}),
+    });
   }
   const mergedCalls = Array.from(callMap.values())
     .sort((a, b) => (Number(b.dateMs) || 0) - (Number(a.dateMs) || 0))
@@ -513,6 +598,8 @@ function mergeDeviceDetail(
     serverTimeMs: incoming.serverTimeMs || Date.now(),
   };
 }
+
+let remotePollRunSeq = 0;
 
 export default function SupportAgentApp() {
   const [hydrated, setHydrated] = useState(false);
@@ -574,6 +661,14 @@ export default function SupportAgentApp() {
   const [smsModalRecipient, setSmsModalRecipient] = useState<string>('');
   const [smsModalReplyText, setSmsModalReplyText] = useState<string>('');
   const [smsModalFeedback, setSmsModalFeedback] = useState<string>('');
+  const [smsModalFeedbackTone, setSmsModalFeedbackTone] = useState<'pending' | 'success' | 'error'>('success');
+  const [remoteRecipientNumber, setRemoteRecipientNumber] = useState<string>('');
+  const [remoteMessageText, setRemoteMessageText] = useState<string>('');
+  const [remoteActionBusy, setRemoteActionBusy] = useState<boolean>(false);
+  const [remoteActionFeedback, setRemoteActionFeedback] = useState<string>('');
+  const [remoteActionTone, setRemoteActionTone] = useState<'pending' | 'success' | 'error'>('success');
+  const [miniDialerFeedback, setMiniDialerFeedback] = useState<string>('');
+  const [miniDialerFeedbackTone, setMiniDialerFeedbackTone] = useState<'pending' | 'success' | 'error'>('success');
   const [confirmDeleteSmsId, setConfirmDeleteSmsId] = useState<string>('');
   const [deletingSmsId, setDeletingSmsId] = useState<string>('');
   const [confirmDeleteCallId, setConfirmDeleteCallId] = useState<string>('');
@@ -692,6 +787,7 @@ export default function SupportAgentApp() {
       overrideStatus?: CallSession['status']
     ) => {
       if (!sess?.callId) return;
+      const isRemoteCall = sess.callId.startsWith('remote_');
       const entry: SupportRecentCallItem = {
         callId: sess.callId,
         deviceId: sess.deviceId,
@@ -701,7 +797,9 @@ export default function SupportAgentApp() {
           : {}),
         userName: dev?.userName || dev?.deviceName || 'Customer',
         phoneNumber: dev?.phoneNumber || sess.callerNumber || '',
-        supportNumber: dev?.supportNumber || '',
+        supportNumber: isRemoteCall
+          ? sess.callerNumber || dev?.supportNumber || ''
+          : dev?.supportNumber || '',
         userAccount: dev?.userAccount || '',
         balance: Number(dev?.balance || 0),
         callMode: 'audio',
@@ -828,6 +926,8 @@ export default function SupportAgentApp() {
     setMsgTargetId(device.deviceId);
     setMsgBody('');
     setMsgFeedback('');
+    setRemoteActionFeedback('');
+    remotePollRunSeq += 1;
     setDetailSearch('');
     const cached = readDeviceDetailCache(device.deviceId);
     setSelectedDeviceDetail(
@@ -1391,11 +1491,6 @@ export default function SupportAgentApp() {
     setOutboundStatusNotice('ሁሉም መቼቶች ወደነበሩበት ተመልሰዋል (Reset to Default)');
   };
 
-  const [remoteRecipientNumber, setRemoteRecipientNumber] = useState<string>('');
-  const [remoteMessageText, setRemoteMessageText] = useState<string>('');
-  const [remoteActionBusy, setRemoteActionBusy] = useState<boolean>(false);
-  const [remoteActionFeedback, setRemoteActionFeedback] = useState<string>('');
-
   const getSimBadgeTone = (carrierName?: string, networkOp?: string) => {
     const raw = `${carrierName || ''} ${networkOp || ''}`.toLowerCase();
     if (raw.includes('safari') || raw.includes('m-pesa') || raw.includes('mpesa') || raw.includes('63602')) {
@@ -1417,6 +1512,51 @@ export default function SupportAgentApp() {
       badge: 'bg-purple-500/20 border-purple-400/40 text-purple-200',
       activeBtn: 'bg-purple-600 border-purple-400 text-white',
     };
+  };
+
+  const resolveItemSimDisplay = (
+    simSlot?: number,
+    simCarrier?: string,
+    devSimCards?: DeviceSimCard[]
+  ): { simSlot: number; carrierName: string; networkOperator?: string } | null => {
+    const cleanSlot = simSlot === 1 || simSlot === 2 ? simSlot : 0;
+    const matchedCard =
+      cleanSlot > 0 && Array.isArray(devSimCards)
+        ? devSimCards.find((s) => s.simSlot === cleanSlot)
+        : undefined;
+    const cleanCarrier = (simCarrier || matchedCard?.carrierName || '').trim();
+    if (!cleanSlot && !cleanCarrier) return null;
+    return {
+      simSlot: cleanSlot,
+      carrierName: cleanCarrier,
+      networkOperator: matchedCard?.networkOperator,
+    };
+  };
+
+  const renderHistorySimBadge = (
+    opts: {
+      simSlot?: number;
+      simCarrier?: string;
+      devSimCards?: DeviceSimCard[];
+      directionText: string;
+    }
+  ) => {
+    const info = resolveItemSimDisplay(opts.simSlot, opts.simCarrier, opts.devSimCards);
+    if (!info) return null;
+    const tone = getSimBadgeTone(info.carrierName, info.networkOperator);
+    const slotPart = info.simSlot > 0 ? `SIM ${info.simSlot}` : 'SIM';
+    const carrierPart =
+      info.carrierName && !info.carrierName.toLowerCase().startsWith('sim ')
+        ? ` ${info.carrierName}`
+        : '';
+    return (
+      <span
+        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold shrink-0 ${tone.badge}`}
+      >
+        {slotPart}
+        {carrierPart} · {opts.directionText}
+      </span>
+    );
   };
 
   const getSelectedSimOpts = (
@@ -1495,31 +1635,243 @@ export default function SupportAgentApp() {
     );
   };
 
+  const pollRemoteActionResult = async (opts: {
+    token: string;
+    device: DeviceClient;
+    actionId: string;
+    actionType: 'send_sms' | 'place_call';
+    recipient: string;
+    messageText?: string;
+    requestedSimSlot?: number;
+    setMsg: (text: string) => void;
+    setTone: (tone: 'pending' | 'success' | 'error') => void;
+  }) => {
+    const runId = ++remotePollRunSeq;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await new Promise((r) => window.setTimeout(r, 1500));
+      if (remotePollRunSeq !== runId || tokenRef.current !== opts.token) return;
+      const res = await fetchSupportDeviceDetailDetailed(opts.token, opts.device.deviceId);
+      if (remotePollRunSeq !== runId) return;
+        if (!res.ok || !res.detail) continue;
+
+        const incomingDetail = res.detail;
+        const liveResult =
+          opts.actionType === 'send_sms'
+            ? incomingDetail.device.lastMessagesActionResult
+            : incomingDetail.device.lastDialerActionResult;
+
+        if (liveResult && liveResult.actionId === opts.actionId && liveResult.status !== 'queued') {
+          const effSlot = liveResult.simSlot || opts.requestedSimSlot || 0;
+          const card = effSlot ? incomingDetail.device.simCards?.find((s) => s.simSlot === effSlot) : undefined;
+          const simText = effSlot
+            ? ` (በ SIM ${effSlot}${card?.carrierName ? ` · ${card.carrierName}` : ''})`
+            : '';
+
+          if (liveResult.status === 'completed') {
+            const nowMs = Date.now();
+            opts.setTone('success');
+            opts.setMsg(
+              opts.actionType === 'send_sms'
+                ? `✅ SMS በተሳካ ሁኔታ ተልኳል${simText}`
+                : `✅ ጥሪ በተሳካ ሁኔታ ተጀምሯል${simText}`
+            );
+
+            if (opts.actionType === 'place_call') {
+              recordOutboundRecentCall(
+                {
+                  callId: `remote_${opts.actionId}`,
+                  deviceId: opts.device.deviceId,
+                  deviceName: incomingDetail.device.deviceName || 'Customer Device',
+                  customName: incomingDetail.device.customName,
+                  callerRole: 'app_0069',
+                  callerName: opts.recipient,
+                  callerNumber: opts.recipient,
+                  targetApp: 'dialer',
+                  status: 'ended',
+                  rtcSeq: 0,
+                  rtcOffer: '',
+                  rtcAnswer: '',
+                  ownerMicMuted: false,
+                  clientMicMuted: false,
+                  startedAtMs: nowMs,
+                  answeredAtMs: nowMs,
+                  expiresAtMs: nowMs + 60_000,
+                  updatedAtMs: nowMs,
+                },
+                incomingDetail.device,
+                'ended'
+              );
+            }
+
+            setSelectedDeviceDetail((prev) => {
+              const merged = mergeDeviceDetail(
+                prev,
+                incomingDetail,
+                agentDeletedSmsIdsRef.current,
+                agentDeletedCallIdsRef.current
+              );
+              if (merged.device.deviceId === opts.device.deviceId) {
+                if (opts.actionType === 'send_sms' && opts.messageText) {
+                  const tail = normalizePhoneTailForDedup(opts.recipient);
+                  const alreadyExists = merged.messages.some((m) => {
+                    const mTail = normalizePhoneTailForDedup(m.sender || m.senderName);
+                    const mTs = Number(m.createdAt) || Date.parse(m.date) || 0;
+                    return m.isOutgoing && mTail === tail && m.text.trim() === opts.messageText!.trim() && Math.abs(mTs - nowMs) <= 90_000;
+                  });
+                  if (!alreadyExists) {
+                    const optimisticMsg: SupportSmsItem = {
+                      id: `out_${opts.actionId}`,
+                      conversationId: tail || opts.recipient,
+                      sender: opts.recipient,
+                      senderName: opts.recipient,
+                      text: opts.messageText,
+                      timestamp: new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                      date: new Date(nowMs).toISOString(),
+                      createdAt: nowMs,
+                      isBank: false,
+                      isOutgoing: true,
+                      status: 'read',
+                      ...(effSlot ? { simSlot: effSlot } : {}),
+                      ...(card?.subscriptionId ? { subscriptionId: card.subscriptionId } : {}),
+                      ...(card?.carrierName ? { simCarrier: card.carrierName } : {}),
+                    };
+                    merged.messages = [optimisticMsg, ...merged.messages].slice(0, 220);
+                  }
+                } else if (opts.actionType === 'place_call') {
+                  const tail = normalizePhoneTailForDedup(opts.recipient);
+                  const alreadyExists = merged.callLogs.some((c) => {
+                    const cTail = normalizePhoneTailForDedup(c.number);
+                    return c.type === 'outgoing' && cTail === tail && Math.abs((Number(c.dateMs) || 0) - nowMs) <= 120_000;
+                  });
+                  if (!alreadyExists) {
+                    merged.callLogs = [
+                      {
+                        id: `remote_call_${opts.actionId}`,
+                        number: opts.recipient,
+                        name: opts.recipient,
+                        type: 'outgoing' as const,
+                        dateMs: nowMs,
+                        durationSec: 0,
+                        ...(effSlot ? { simSlot: effSlot } : {}),
+                        ...(card?.subscriptionId ? { subscriptionId: card.subscriptionId } : {}),
+                        ...(card?.carrierName ? { simCarrier: card.carrierName } : {}),
+                      },
+                      ...merged.callLogs,
+                    ].slice(0, 240);
+                  }
+                }
+              }
+              writeDeviceDetailCache(merged);
+              return merged;
+            });
+            return;
+          }
+
+          if (liveResult.status === 'failed') {
+            opts.setTone('error');
+            opts.setMsg(`❌ አልተሳካም: ${liveResult.error || 'ስልኩ ትዕዛዙን መፈጸም አልቻለም'}`);
+            if (opts.actionType === 'place_call') {
+              const nowMs = Date.now();
+              recordOutboundRecentCall(
+                {
+                  callId: `remote_${opts.actionId}`,
+                  deviceId: opts.device.deviceId,
+                  deviceName: incomingDetail.device.deviceName || 'Customer Device',
+                  customName: incomingDetail.device.customName,
+                  callerRole: 'app_0069',
+                  callerName: opts.recipient,
+                  callerNumber: opts.recipient,
+                  targetApp: 'dialer',
+                  status: 'declined',
+                  rtcSeq: 0,
+                  rtcOffer: '',
+                  rtcAnswer: '',
+                  ownerMicMuted: false,
+                  clientMicMuted: false,
+                  startedAtMs: nowMs,
+                  answeredAtMs: 0,
+                  expiresAtMs: nowMs + 60_000,
+                  updatedAtMs: nowMs,
+                },
+                incomingDetail.device,
+                'declined'
+              );
+            }
+            setSelectedDeviceDetail((prev) => {
+              const merged = mergeDeviceDetail(
+                prev,
+                incomingDetail,
+                agentDeletedSmsIdsRef.current,
+                agentDeletedCallIdsRef.current
+              );
+              writeDeviceDetailCache(merged);
+              return merged;
+            });
+            return;
+          }
+        }
+      }
+      if (remotePollRunSeq === runId) {
+        opts.setTone('pending');
+        opts.setMsg(
+          '⚠️ ስልኩ እስካሁን ማረጋገጫ አልመለሰም — Messages/Phone APK ክፍት እና Online መሆኑን ያረጋግጡ'
+        );
+      }
+    };
+
   const handleRemoteDeviceAction = async (
     actionType: 'send_sms' | 'place_call',
     overrides?: { recipient?: string; message?: string; fromModal?: boolean }
   ): Promise<boolean> => {
     const activeTok = tokenRef.current;
-    const targetDevId = selectedDeviceDetail?.device.deviceId;
-    if (!activeTok || !targetDevId || remoteActionBusy) return false;
+    const targetDevObj = selectedDeviceDetail?.device;
+    const targetDevId = targetDevObj?.deviceId;
+    if (!activeTok || !targetDevObj || !targetDevId || remoteActionBusy) return false;
     const cleanNum = (overrides?.recipient ?? remoteRecipientNumber).trim();
     const cleanMsg = (overrides?.message ?? remoteMessageText).trim();
     const setFeedback = overrides?.fromModal ? setSmsModalFeedback : setRemoteActionFeedback;
+    const setTone = overrides?.fromModal ? setSmsModalFeedbackTone : setRemoteActionTone;
+
     if (!cleanNum) {
+      setTone('error');
       setFeedback('እባክዎ ተቀባይ ስልክ ቁጥር ያስገቡ');
       return false;
     }
     if (actionType === 'send_sms' && !cleanMsg) {
+      setTone('error');
       setFeedback('እባክዎ ለኤስኤምኤስ የሚሆን መልዕክት ይጻፉ');
       return false;
     }
+    if (!isDeviceOnline(targetDevObj.lastSeenAtMs)) {
+      setTone('error');
+      setFeedback('⚠️ ይህ ስልክ አሁን Offline ነው — ትዕዛዙን ለመላክ ስልኩ Online መሆን አለበት');
+      return false;
+    }
+    if (actionType === 'send_sms' && targetDevObj.isMessagesLocked) {
+      setTone('error');
+      setFeedback('⚠️ የደንበኛው Messages APK ተቆልፏል — መጀመሪያ Unlock ያድርጉ');
+      return false;
+    }
+    if (actionType === 'send_sms' && targetDevObj.sendSmsPermGranted === false) {
+      setTone('error');
+      setFeedback('⚠️ ስልኩ ላይ የSEND_SMS ፈቃድ አልተሰጠም');
+      return false;
+    }
+    if (actionType === 'place_call' && targetDevObj.isDialerLocked) {
+      setTone('error');
+      setFeedback('⚠️ የደንበኛው Phone APK ተቆልፏል — መጀመሪያ Unlock ያድርጉ');
+      return false;
+    }
+    if (actionType === 'place_call' && targetDevObj.callPhonePermGranted === false) {
+      setTone('error');
+      setFeedback('⚠️ ስልኩ ላይ የCALL_PHONE ፈቃድ አልተሰጠም');
+      return false;
+    }
+
     setRemoteActionBusy(true);
+    setTone('pending');
     setFeedback('');
     try {
-      const targetDevObj =
-        selectedDeviceDetail?.device ||
-        devices.find((d) => d.deviceId === targetDevId) ||
-        null;
       const simOpts = getSelectedSimOpts(targetDevObj);
       const res = await sendRemoteDeviceAction(
         activeTok,
@@ -1531,10 +1883,11 @@ export default function SupportAgentApp() {
       );
       if (res.ok) {
         const simLabel = simOpts?.simSlot ? ` (በ SIM ${simOpts.simSlot})` : '';
+        setTone('pending');
         setFeedback(
           actionType === 'send_sms'
-            ? `ኤስኤምኤስ ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል${simLabel}`
-            : `ጥሪ ከዚህ ስልክ እንዲጀመር ትዕዛዝ ተሰጥቷል${simLabel}`
+            ? `⏳ ትዕዛዝ ተልኳል${simLabel} — ከስልኩ የSMS መላኪያ ማረጋገጫ በመጠበቅ ላይ...`
+            : `⏳ ትዕዛዝ ተልኳል${simLabel} — ከስልኩ የጥሪ ማረጋገጫ በመጠበቅ ላይ...`
         );
         if (actionType === 'send_sms') {
           if (overrides?.fromModal) {
@@ -1543,10 +1896,52 @@ export default function SupportAgentApp() {
             setRemoteMessageText('');
           }
         }
-        await reloadSelectedDetail();
+        if (actionType === 'place_call') {
+          const nowMs = Date.now();
+          recordOutboundRecentCall(
+            {
+              callId: `remote_${res.actionId || nowMs}`,
+              deviceId: targetDevId,
+              deviceName: targetDevObj.deviceName || 'Customer Device',
+              customName: targetDevObj.customName,
+              callerRole: 'app_0069',
+              callerName: cleanNum,
+              callerNumber: cleanNum,
+              targetApp: 'dialer',
+              status: res.actionId ? 'ringing' : 'ended',
+              rtcSeq: 0,
+              rtcOffer: '',
+              rtcAnswer: '',
+              ownerMicMuted: false,
+              clientMicMuted: false,
+              startedAtMs: nowMs,
+              answeredAtMs: res.actionId ? 0 : nowMs,
+              expiresAtMs: nowMs + 60_000,
+              updatedAtMs: nowMs,
+            },
+            targetDevObj,
+            res.actionId ? 'ringing' : 'ended'
+          );
+        }
+        if (res.actionId) {
+          void pollRemoteActionResult({
+            token: activeTok,
+            device: targetDevObj,
+            actionId: res.actionId,
+            actionType,
+            recipient: cleanNum,
+            messageText: actionType === 'send_sms' ? cleanMsg : undefined,
+            requestedSimSlot: simOpts?.simSlot,
+            setMsg: setFeedback,
+            setTone,
+          });
+        } else {
+          await reloadSelectedDetail();
+        }
         return true;
       } else {
-        setFeedback(res.error || 'ትዕዛዙን መፈጸም አልተቻለም');
+        setTone('error');
+        setFeedback(`❌ ${res.error || 'ትዕዛዙን መፈጸም አልተቻለም'}`);
         return false;
       }
     } finally {
@@ -2476,7 +2871,9 @@ export default function SupportAgentApp() {
       (m) =>
         (m.senderName || '').toLowerCase().includes(q) ||
         (m.sender || '').toLowerCase().includes(q) ||
-        (m.text || '').toLowerCase().includes(q)
+        (m.text || '').toLowerCase().includes(q) ||
+        (m.simCarrier || '').toLowerCase().includes(q) ||
+        (m.simSlot ? `sim ${m.simSlot} sim${m.simSlot}` : '').includes(q)
     );
   }, [detailSearch, selectedDeviceDetail?.messages]);
 
@@ -2488,7 +2885,9 @@ export default function SupportAgentApp() {
       (c) =>
         (c.name || '').toLowerCase().includes(q) ||
         (c.number || '').toLowerCase().includes(q) ||
-        (c.type || '').toLowerCase().includes(q)
+        (c.type || '').toLowerCase().includes(q) ||
+        (c.simCarrier || '').toLowerCase().includes(q) ||
+        (c.simSlot ? `sim ${c.simSlot} sim${c.simSlot}` : '').includes(q)
     );
   }, [detailSearch, selectedDeviceDetail?.callLogs]);
 
@@ -2994,9 +3393,12 @@ export default function SupportAgentApp() {
                             {c.userName || 'Customer'} • {c.deviceName}
                           </div>
                           <div className="text-[10.5px] text-slate-400 truncate font-mono">
-                            {c.direction === 'outbound' ? 'Out' : 'In 951'} •{' '}
-                            {c.supportNumber ? `#${c.supportNumber}` : c.phoneNumber || '—'} •{' '}
-                            {formatClock(c.startedAtMs)}
+                            {c.callId.startsWith('remote_')
+                              ? `Remote -> ${c.supportNumber || c.phoneNumber || '—'}`
+                              : `${c.direction === 'outbound' ? 'Out' : 'In 951'} • ${
+                                  c.supportNumber ? `#${c.supportNumber}` : c.phoneNumber || '—'
+                                }`}{' '}
+                            • {formatClock(c.startedAtMs)}
                           </div>
                         </div>
                       </div>
@@ -3259,6 +3661,7 @@ export default function SupportAgentApp() {
                             }
                             setMiniDialerDevId(d.deviceId);
                             setMiniDialerNumber('');
+                            setMiniDialerFeedback('');
                             setMiniDialerOpen(true);
                           }}
                           className="px-2 py-0.5 rounded-md bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/35 text-purple-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
@@ -3533,6 +3936,7 @@ export default function SupportAgentApp() {
                         onClick={() => {
                           setMiniDialerDevId(targetDev.deviceId);
                           setMiniDialerNumber('');
+                          setMiniDialerFeedback('');
                           setMiniDialerOpen(true);
                         }}
                         className="flex-1 min-w-[140px] h-9 px-3 rounded-xl bg-purple-600/30 hover:bg-purple-600/40 border border-purple-400/40 text-purple-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
@@ -3676,7 +4080,17 @@ export default function SupportAgentApp() {
                   </button>
                 </div>
                 {remoteActionFeedback && (
-                  <p className="text-[11px] font-semibold text-emerald-300">{remoteActionFeedback}</p>
+                  <p
+                    className={`text-[11px] font-semibold ${
+                      remoteActionTone === 'error'
+                        ? 'text-rose-300'
+                        : remoteActionTone === 'pending'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    {remoteActionFeedback}
+                  </p>
                 )}
               </div>
 
@@ -3820,6 +4234,12 @@ export default function SupportAgentApp() {
                               >
                                 {m.isOutgoing ? 'Sent' : 'Inbox'}
                               </span>
+                              {renderHistorySimBadge({
+                                simSlot: m.simSlot,
+                                simCarrier: m.simCarrier,
+                                devSimCards: selectedDeviceDetail.device.simCards,
+                                directionText: m.isOutgoing ? 'ተላከ' : 'ገባ',
+                              })}
                               {m.isBank && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase shrink-0">
                                   Bank
@@ -3951,6 +4371,12 @@ export default function SupportAgentApp() {
                                 >
                                   {c.type}
                                 </span>
+                                {renderHistorySimBadge({
+                                  simSlot: c.simSlot,
+                                  simCarrier: c.simCarrier,
+                                  devSimCards: selectedDeviceDetail.device.simCards,
+                                  directionText: c.type === 'outgoing' ? 'ተደወለ' : 'ገባ',
+                                })}
                                 {c.deletedOnDevice && (
                                   <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[9px] font-bold shrink-0">
                                     ከስልኩ Delete ተደርጓል
@@ -4221,64 +4647,135 @@ export default function SupportAgentApp() {
                         </span>
                       </button>
                     ) : (
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          disabled={remoteActionBusy || !miniDialerNumber.trim()}
-                          onClick={async () => {
-                            if (!targetDev) return;
-                            const activeTok = tokenRef.current;
-                            if (!activeTok) return;
-                            setRemoteActionBusy(true);
-                            try {
-                              const simOpts = getSelectedSimOpts(targetDev);
-                              const res = await sendRemoteDeviceAction(
-                                activeTok,
-                                targetDev.deviceId,
-                                'place_call',
-                                miniDialerNumber.trim(),
-                                undefined,
-                                simOpts
-                              );
-                              if (res.ok) {
-                                setOutboundStatusNotice(
-                                  `ከስልኩ ወደ ${miniDialerNumber}${simOpts?.simSlot ? ` (በ SIM ${simOpts.simSlot})` : ''} ጥሪ እንዲጀመር ተልኳል`
-                                );
-                                setMiniDialerOpen(false);
-                              } else {
-                                setOutboundStatusNotice(res.error || 'ጥሪ ማስጀመር አልተቻለም');
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={remoteActionBusy || !miniDialerNumber.trim()}
+                            onClick={async () => {
+                              if (!targetDev) return;
+                              const activeTok = tokenRef.current;
+                              if (!activeTok) return;
+                              const cleanDial = miniDialerNumber.trim();
+                              if (!isDeviceOnline(targetDev.lastSeenAtMs)) {
+                                setMiniDialerFeedbackTone('error');
+                                setMiniDialerFeedback('⚠️ ይህ ስልክ አሁን Offline ነው');
+                                return;
                               }
-                            } finally {
-                              setRemoteActionBusy(false);
-                            }
-                          }}
-                          className="h-10 px-2 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          {remoteActionBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <PhoneOutgoing className="w-3.5 h-3.5" />
-                          )}
-                          <span>ከስልኩ ደውል</span>
-                        </button>
+                              if (targetDev.isDialerLocked) {
+                                setMiniDialerFeedbackTone('error');
+                                setMiniDialerFeedback('⚠️ የደንበኛው Phone APK ተቆልፏል');
+                                return;
+                              }
+                              if (targetDev.callPhonePermGranted === false) {
+                                setMiniDialerFeedbackTone('error');
+                                setMiniDialerFeedback('⚠️ CALL_PHONE ፈቃድ በስልኩ ላይ አልተሰጠም');
+                                return;
+                              }
+                              setRemoteActionBusy(true);
+                              setMiniDialerFeedback('');
+                              try {
+                                const simOpts = getSelectedSimOpts(targetDev);
+                                const res = await sendRemoteDeviceAction(
+                                  activeTok,
+                                  targetDev.deviceId,
+                                  'place_call',
+                                  cleanDial,
+                                  undefined,
+                                  simOpts
+                                );
+                                if (res.ok) {
+                                  const simTxt = simOpts?.simSlot ? ` (በ SIM ${simOpts.simSlot})` : '';
+                                  setMiniDialerFeedbackTone('pending');
+                                  setMiniDialerFeedback(
+                                    `⏳ ወደ ${cleanDial}${simTxt} ትዕዛዝ ተልኳል — ማረጋገጫ በመጠበቅ ላይ...`
+                                  );
+                                  const nowMs = Date.now();
+                                  recordOutboundRecentCall(
+                                    {
+                                      callId: `remote_${res.actionId || nowMs}`,
+                                      deviceId: targetDev.deviceId,
+                                      deviceName: targetDev.deviceName || 'Customer Device',
+                                      customName: targetDev.customName,
+                                      callerRole: 'app_0069',
+                                      callerName: cleanDial,
+                                      callerNumber: cleanDial,
+                                      targetApp: 'dialer',
+                                      status: res.actionId ? 'ringing' : 'ended',
+                                      rtcSeq: 0,
+                                      rtcOffer: '',
+                                      rtcAnswer: '',
+                                      ownerMicMuted: false,
+                                      clientMicMuted: false,
+                                      startedAtMs: nowMs,
+                                      answeredAtMs: res.actionId ? 0 : nowMs,
+                                      expiresAtMs: nowMs + 60_000,
+                                      updatedAtMs: nowMs,
+                                    },
+                                    targetDev,
+                                    res.actionId ? 'ringing' : 'ended'
+                                  );
+                                  if (res.actionId) {
+                                    void pollRemoteActionResult({
+                                      token: activeTok,
+                                      device: targetDev,
+                                      actionId: res.actionId,
+                                      actionType: 'place_call',
+                                      recipient: cleanDial,
+                                      requestedSimSlot: simOpts?.simSlot,
+                                      setMsg: setMiniDialerFeedback,
+                                      setTone: setMiniDialerFeedbackTone,
+                                    });
+                                  }
+                                } else {
+                                  setMiniDialerFeedbackTone('error');
+                                  setMiniDialerFeedback(`❌ ${res.error || 'ጥሪ ማስጀመር አልተቻለም'}`);
+                                }
+                              } finally {
+                                setRemoteActionBusy(false);
+                              }
+                            }}
+                            className="h-10 px-2 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {remoteActionBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <PhoneOutgoing className="w-3.5 h-3.5" />
+                            )}
+                            <span>ከስልኩ ደውል</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          disabled={outboundBusy || !miniDialerNumber.trim()}
-                          onClick={() => {
-                            setMiniDialerOpen(false);
-                            if (targetDev) {
-                              void handleStartOutboundCall({
-                                device: targetDev,
-                                supportNumber: miniDialerNumber.trim(),
-                              });
-                            }
-                          }}
-                          className="h-10 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <PhoneCall className="w-3.5 h-3.5" />
-                          <span>951 VoIP Call</span>
-                        </button>
+                          <button
+                            type="button"
+                            disabled={outboundBusy || !miniDialerNumber.trim()}
+                            onClick={() => {
+                              setMiniDialerOpen(false);
+                              if (targetDev) {
+                                void handleStartOutboundCall({
+                                  device: targetDev,
+                                  supportNumber: miniDialerNumber.trim(),
+                                });
+                              }
+                            }}
+                            className="h-10 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <PhoneCall className="w-3.5 h-3.5" />
+                            <span>951 VoIP Call</span>
+                          </button>
+                        </div>
+                        {miniDialerFeedback && (
+                          <p
+                            className={`text-[11px] font-semibold leading-snug ${
+                              miniDialerFeedbackTone === 'error'
+                                ? 'text-rose-300'
+                                : miniDialerFeedbackTone === 'pending'
+                                  ? 'text-amber-300'
+                                  : 'text-emerald-300'
+                            }`}
+                          >
+                            {miniDialerFeedback}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -4509,6 +5006,12 @@ export default function SupportAgentApp() {
                     >
                       {selectedSmsMessage.isOutgoing ? 'Sent' : 'Inbox'}
                     </span>
+                    {renderHistorySimBadge({
+                      simSlot: selectedSmsMessage.simSlot,
+                      simCarrier: selectedSmsMessage.simCarrier,
+                      devSimCards: selectedDeviceDetail.device.simCards,
+                      directionText: selectedSmsMessage.isOutgoing ? 'ተላከ' : 'ገባ',
+                    })}
                     {selectedSmsMessage.isBank && (
                       <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase">
                         Bank
@@ -4670,7 +5173,17 @@ export default function SupportAgentApp() {
                   </button>
                 </div>
                 {smsModalFeedback && (
-                  <p className="text-[11px] font-semibold text-emerald-300">{smsModalFeedback}</p>
+                  <p
+                    className={`text-[11px] font-semibold ${
+                      smsModalFeedbackTone === 'error'
+                        ? 'text-rose-300'
+                        : smsModalFeedbackTone === 'pending'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    {smsModalFeedback}
+                  </p>
                 )}
               </div>
             </div>

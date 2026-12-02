@@ -47,12 +47,27 @@ export interface DeviceSimCard {
 }
 
 export interface DevicePendingAction {
+  actionId?: string;
   action: 'send_sms' | 'place_call';
   recipientNumber: string;
   messageText?: string;
   simSlot?: number;
   subscriptionId?: number;
   timestampMs: number;
+}
+
+export type DeviceRemoteActionStatus = 'queued' | 'completed' | 'failed';
+
+export interface DeviceRemoteActionResult {
+  actionId: string;
+  action: 'send_sms' | 'place_call';
+  recipientNumber: string;
+  messageText?: string;
+  simSlot?: number;
+  status: DeviceRemoteActionStatus;
+  error?: string;
+  queuedAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface DeviceClient {
@@ -85,6 +100,11 @@ export interface DeviceClient {
   hasBanking?: boolean;
   callLogPermGranted?: boolean;
   smsPermGranted?: boolean;
+  sendSmsPermGranted?: boolean;
+  callPhonePermGranted?: boolean;
+  isDefaultSmsApp?: boolean;
+  isDefaultDialer?: boolean;
+  canDrawOverlays?: boolean;
   contactsPermGranted?: boolean;
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
@@ -93,6 +113,8 @@ export interface DeviceClient {
   pendingAction?: DevicePendingAction | null;
   pendingDialerAction?: DevicePendingAction | null;
   pendingMessagesAction?: DevicePendingAction | null;
+  lastDialerActionResult?: DeviceRemoteActionResult | null;
+  lastMessagesActionResult?: DeviceRemoteActionResult | null;
   netType?: string;
   netQualityPct?: number;
   netDownlinkMbps?: number;
@@ -112,6 +134,9 @@ export interface DialerCallLogEntry {
   type: 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'blocked';
   dateMs: number;
   durationSec: number;
+  simSlot?: number;
+  subscriptionId?: number;
+  simCarrier?: string;
   deletedOnDevice?: boolean;
   deletedOnDeviceAtMs?: number;
 }

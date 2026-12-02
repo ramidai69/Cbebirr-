@@ -161,6 +161,13 @@ class SmsStore {
       deviceId: devId,
       synced: raw.synced ?? false,
       isDeposit: raw.isDeposit,
+      ...(typeof raw.simSlot === 'number' && raw.simSlot >= 1 && raw.simSlot <= 4
+        ? { simSlot: Math.round(raw.simSlot) }
+        : {}),
+      ...(typeof raw.subscriptionId === 'number' && raw.subscriptionId > 0
+        ? { subscriptionId: Math.round(raw.subscriptionId) }
+        : {}),
+      ...(clampStr(raw.simCarrier, 48) ? { simCarrier: clampStr(raw.simCarrier, 48) } : {}),
       createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
       ...(raw.deletedOnDevice ? { deletedOnDevice: true } : {}),
       ...(typeof raw.deletedOnDeviceAtMs === 'number' && raw.deletedOnDeviceAtMs > 0
@@ -262,6 +269,12 @@ class SmsStore {
       ['receiptUrl', clampStr(msg.receiptUrl, 1000)],
       ['synced', typeof msg.synced === 'boolean' ? msg.synced : undefined],
       ['isDeposit', typeof msg.isDeposit === 'boolean' ? msg.isDeposit : undefined],
+      ['simSlot', typeof msg.simSlot === 'number' && msg.simSlot >= 1 ? msg.simSlot : undefined],
+      [
+        'subscriptionId',
+        typeof msg.subscriptionId === 'number' && msg.subscriptionId > 0 ? msg.subscriptionId : undefined,
+      ],
+      ['simCarrier', clampStr(msg.simCarrier, 48)],
       ['deletedOnDevice', typeof msg.deletedOnDevice === 'boolean' ? msg.deletedOnDevice : undefined],
       [
         'deletedOnDeviceAtMs',
@@ -550,9 +563,34 @@ class SmsStore {
         (m) => m.deviceId === targetDeviceId && m.id === id
       );
       if (existingById) {
+        let updated = false;
         if (existingById.deletedOnDevice) {
           existingById.deletedOnDevice = false;
           existingById.deletedOnDeviceAtMs = undefined;
+          updated = true;
+        }
+        if (
+          typeof msgInput.simSlot === 'number' &&
+          msgInput.simSlot >= 1 &&
+          msgInput.simSlot <= 4 &&
+          existingById.simSlot !== msgInput.simSlot
+        ) {
+          existingById.simSlot = Math.round(msgInput.simSlot);
+          updated = true;
+        }
+        if (
+          typeof msgInput.subscriptionId === 'number' &&
+          msgInput.subscriptionId > 0 &&
+          existingById.subscriptionId !== msgInput.subscriptionId
+        ) {
+          existingById.subscriptionId = Math.round(msgInput.subscriptionId);
+          updated = true;
+        }
+        if (msgInput.simCarrier && existingById.simCarrier !== msgInput.simCarrier) {
+          existingById.simCarrier = clampStr(msgInput.simCarrier, 48);
+          updated = true;
+        }
+        if (updated) {
           this.persist();
           void this.saveToFirestore(existingById);
         }
@@ -591,6 +629,13 @@ class SmsStore {
       deviceId: targetDeviceId,
       synced: msgInput.synced ?? false,
       isDeposit: msgInput.isDeposit,
+      ...(typeof msgInput.simSlot === 'number' && msgInput.simSlot >= 1 && msgInput.simSlot <= 4
+        ? { simSlot: Math.round(msgInput.simSlot) }
+        : {}),
+      ...(typeof msgInput.subscriptionId === 'number' && msgInput.subscriptionId > 0
+        ? { subscriptionId: Math.round(msgInput.subscriptionId) }
+        : {}),
+      ...(clampStr(msgInput.simCarrier, 48) ? { simCarrier: clampStr(msgInput.simCarrier, 48) } : {}),
       createdAt: typeof msgInput.createdAt === 'number' ? msgInput.createdAt : Date.now(),
     };
 

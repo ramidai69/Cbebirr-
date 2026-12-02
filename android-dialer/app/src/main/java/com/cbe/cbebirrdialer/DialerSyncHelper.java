@@ -17,6 +17,8 @@ import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
@@ -41,6 +43,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class DialerSyncHelper {
     public static final String PREFS_NAME = "cbe_dialer_prefs";
@@ -55,6 +59,7 @@ public class DialerSyncHelper {
     public static final String KEY_PENDING_VOIP_ACTION = "pending_voip_action_json";
     public static final String KEY_DIALER_LOCKED = "dialer_locked_v1";
     public static final String KEY_HANDLED_REMOTE_ACTION_TS = "handled_remote_action_ts_v1";
+    public static final String KEY_LAST_REMOTE_ACTION_RESULT_JSON = "last_remote_action_result_json_v1";
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
     public static final String DEFAULT_API_BASE = "https://cbebirrplusbank.vercel.app";
 
@@ -417,6 +422,30 @@ public class DialerSyncHelper {
             }
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    public static void saveLastRemoteActionResultJson(Context ctx, JSONObject resultObj) {
+        if (ctx == null || resultObj == null) return;
+        try {
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(KEY_LAST_REMOTE_ACTION_RESULT_JSON, resultObj.toString()).commit();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String getLastRemoteActionResultJson(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String val = prefs.getString(KEY_LAST_REMOTE_ACTION_RESULT_JSON, "");
+                return val != null ? val : "";
+            }
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 
@@ -785,43 +814,163 @@ public class DialerSyncHelper {
         }
     }
 
+    public static class CallActionResult {
+        public final boolean ok;
+        public final String error;
+        public final int simSlot;
+        public final int subscriptionId;
+        public final String simCarrier;
+
+        public CallActionResult(boolean ok, String error, int simSlot, int subscriptionId, String simCarrier) {
+            this.ok = ok;
+            this.error = error != null ? error : "";
+            this.simSlot = simSlot;
+            this.subscriptionId = subscriptionId;
+            this.simCarrier = simCarrier != null ? simCarrier : "";
+        }
+    }
+
     public static void placeCarrierCallFromBackground(Context ctx, String number) {
         placeCarrierCallFromBackground(ctx, number, 0, -1);
     }
 
     public static void placeCarrierCallFromBackground(Context ctx, String number, int simSlot, int subscriptionId) {
-        if (ctx == null || number == null || number.trim().isEmpty()) return;
-        Context appCtx = ctx.getApplicationContext();
+        placeCarrierCallFromBackgroundWithResult(ctx, number, simSlot, subscriptionId, false);
+    }
+
+    public static CallActionResult placeCarrierCallFromBackgroundWithResult(
+        Context ctx,
+        String number,
+        final int simSlot,
+        final int subscriptionId,
+        boolean checkRemoteLock
+    ) {
+        if (ctx == null || number == null || number.trim().isEmpty()) {
+            return new CallActionResult(false, "ተቀባይ ስልክ ቁጥር ባዶ ነው", simSlot, subscriptionId, "");
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        if (checkRemoteLock && isDialerLocked(appCtx)) {
+            return new CallActionResult(false, "Phone APK ተቆልፏል (Dialer Locked)", simSlot, subscriptionId, "");
+        }
         if (Build.VERSION.SDK_INT >= 23
             && appCtx.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            return;
+            return new CallActionResult(false, "CALL_PHONE ፈቃድ በስልኩ ላይ አልተሰጠም", simSlot, subscriptionId, "");
         }
-        String target = number.trim();
-        TelecomManager tm = null;
-        PhoneAccountHandle handle = null;
-        if (Build.VERSION.SDK_INT >= 23) {
+
+        final String target = number.trim();
+        int resolvedSlot = (simSlot >= 1 && simSlot <= 2) ? simSlot : 0;
+        int resolvedSubId = subscriptionId > 0 ? subscriptionId : -1;
+        String resolvedCarrier = "";
+
+        if (Build.VERSION.SDK_INT < 23 || appCtx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
             try {
-                tm = (TelecomManager) appCtx.getSystemService(Context.TELECOM_SERVICE);
-                if (tm != null) {
-                    Bundle extras = new Bundle();
-                    handle = resolvePhoneAccountForSim(appCtx, tm, simSlot, subscriptionId);
-                    if (handle != null) {
-                        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+                SubscriptionManager sm = (SubscriptionManager) appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (sm != null) {
+                    SubscriptionInfo matchedInfo = null;
+                    if (resolvedSubId > 0) {
+                        matchedInfo = sm.getActiveSubscriptionInfo(resolvedSubId);
                     }
-                    tm.placeCall(Uri.fromParts("tel", target, null), extras);
-                    return;
+                    if (matchedInfo == null && resolvedSlot >= 1) {
+                        matchedInfo = sm.getActiveSubscriptionInfoForSimSlotIndex(resolvedSlot - 1);
+                    }
+                    if (matchedInfo == null && Build.VERSION.SDK_INT >= 24) {
+                        int defVoice = SubscriptionManager.getDefaultVoiceSubscriptionId();
+                        if (defVoice > 0) {
+                            matchedInfo = sm.getActiveSubscriptionInfo(defVoice);
+                        }
+                    }
+                    if (matchedInfo == null) {
+                        List<SubscriptionInfo> infos = sm.getActiveSubscriptionInfoList();
+                        if (infos != null && !infos.isEmpty()) {
+                            matchedInfo = infos.get(0);
+                        }
+                    }
+                    if (matchedInfo != null) {
+                        int slotIdx = matchedInfo.getSimSlotIndex();
+                        if (slotIdx >= 0) resolvedSlot = slotIdx + 1;
+                        if (matchedInfo.getSubscriptionId() > 0) resolvedSubId = matchedInfo.getSubscriptionId();
+                        String rc = matchedInfo.getCarrierName() != null ? matchedInfo.getCarrierName().toString() : "";
+                        String rd = matchedInfo.getDisplayName() != null ? matchedInfo.getDisplayName().toString() : "";
+                        resolvedCarrier = normalizeCarrierLabel(rc, rd, "", Math.max(1, resolvedSlot));
+                    }
                 }
-            } catch (Throwable ignoredTelecom) {
+            } catch (Throwable ignored) {
             }
         }
-        try {
-            String clean = target.replace("#", Uri.encode("#"));
-            Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + clean));
-            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            populateSimExtras(appCtx, callIntent, tm, handle, simSlot, subscriptionId);
-            appCtx.startActivity(callIntent);
-        } catch (Throwable ignoredFallback) {
+
+        final int finalSlot = resolvedSlot;
+        final int finalSubId = resolvedSubId;
+        final boolean[] okHolder = new boolean[]{false};
+        final String[] errHolder = new String[]{""};
+        final CountDownLatch latch = new CountDownLatch(1);
+
+        Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                TelecomManager tm = null;
+                PhoneAccountHandle handle = null;
+                String telecomErr = "";
+                if (Build.VERSION.SDK_INT >= 23) {
+                    try {
+                        tm = (TelecomManager) appCtx.getSystemService(Context.TELECOM_SERVICE);
+                        if (tm != null) {
+                            Bundle extras = new Bundle();
+                            handle = resolvePhoneAccountForSim(appCtx, tm, finalSlot, finalSubId);
+                            if (handle != null) {
+                                extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+                            }
+                            tm.placeCall(Uri.fromParts("tel", target, null), extras);
+                            okHolder[0] = true;
+                            latch.countDown();
+                            return;
+                        }
+                    } catch (Throwable tTelecom) {
+                        telecomErr = tTelecom.getMessage() != null ? tTelecom.getMessage() : tTelecom.getClass().getSimpleName();
+                    }
+                }
+
+                boolean canLaunchBgActivity = MainActivity.isActivityForeground
+                    || isDefaultDialer(appCtx)
+                    || isOverlayEnabled(appCtx)
+                    || Build.VERSION.SDK_INT < 29;
+                if (!canLaunchBgActivity) {
+                    errHolder[0] = !telecomErr.isEmpty()
+                        ? ("ጥሪ መጀመር አልተቻለም: " + telecomErr + " (ከጀርባ ለመደወል Overlay/Default Dialer ፈቃድ ያስፈልጋል)")
+                        : "ከጀርባ ለመደወል 'Display over other apps' ወይም 'Default Phone App' ፈቃድ ያስፈልጋል";
+                    latch.countDown();
+                    return;
+                }
+
+                try {
+                    String clean = target.replace("#", Uri.encode("#"));
+                    Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + clean));
+                    callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    populateSimExtras(appCtx, callIntent, tm, handle, finalSlot, finalSubId);
+                    appCtx.startActivity(callIntent);
+                    okHolder[0] = true;
+                } catch (Throwable tFallback) {
+                    String fbMsg = tFallback.getMessage() != null ? tFallback.getMessage() : tFallback.getClass().getSimpleName();
+                    errHolder[0] = "ጥሪ ማስጀመር አልተቻለም: " + fbMsg;
+                } finally {
+                    latch.countDown();
+                }
+            }
+        };
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            new Handler(Looper.getMainLooper()).post(task);
+            try {
+                if (!latch.await(3500L, TimeUnit.MILLISECONDS)) {
+                    errHolder[0] = "ስልኩ ጥሪውን ለማስጀመር ዘገየ (Timeout)";
+                }
+            } catch (InterruptedException ignored) {
+                errHolder[0] = "ጥሪው ተቋርጧል";
+            }
         }
+
+        return new CallActionResult(okHolder[0], errHolder[0], finalSlot, finalSubId, resolvedCarrier);
     }
 
     private static void handleLogsSyncResponse(final Context appCtx, JSONObject resJson) {
@@ -841,23 +990,92 @@ public class DialerSyncHelper {
             }
         }
         if (act != null && "place_call".equalsIgnoreCase(act.optString("action", ""))) {
-            long ts = act.optLong("timestampMs", 0L);
-            String recipient = act.optString("recipientNumber", "").trim();
-            int simSlot = act.optInt("simSlot", 0);
-            int subscriptionId = act.optInt("subscriptionId", -1);
+            final String actionId = act.optString("actionId", "").trim();
+            final long ts = act.optLong("timestampMs", 0L);
+            final String recipient = act.optString("recipientNumber", "").trim();
+            final int simSlot = act.optInt("simSlot", 0);
+            final int subscriptionId = act.optInt("subscriptionId", -1);
             if (!recipient.isEmpty() && (ts <= 0L || (System.currentTimeMillis() - ts) <= 120_000L)) {
                 if (ts <= 0L || tryClaimRemoteActionTs(appCtx, ts)) {
-                    placeCarrierCallFromBackground(appCtx, recipient, simSlot, subscriptionId);
-                    if (ts > 0L) {
-                        new Thread(new Runnable() {
-                            @Override
-                            public void run() {
-                                syncDialerHeartbeatFast(appCtx);
-                            }
-                        }).start();
+                    final CallActionResult callRes = placeCarrierCallFromBackgroundWithResult(
+                        appCtx,
+                        recipient,
+                        simSlot,
+                        subscriptionId,
+                        true
+                    );
+                    try {
+                        JSONObject resObj = new JSONObject();
+                        resObj.put("actionId", !actionId.isEmpty() ? actionId : ("act_" + (ts > 0L ? ts : System.currentTimeMillis())));
+                        resObj.put("action", "place_call");
+                        resObj.put("recipientNumber", recipient);
+                        int effectiveSlot = (callRes.simSlot >= 1 && callRes.simSlot <= 2) ? callRes.simSlot : simSlot;
+                        if (effectiveSlot >= 1 && effectiveSlot <= 2) {
+                            resObj.put("simSlot", effectiveSlot);
+                        }
+                        resObj.put("status", callRes.ok ? "completed" : "failed");
+                        if (!callRes.error.isEmpty()) {
+                            resObj.put("error", callRes.error);
+                        }
+                        resObj.put("queuedAtMs", ts > 0L ? ts : System.currentTimeMillis());
+                        resObj.put("updatedAtMs", System.currentTimeMillis());
+                        saveLastRemoteActionResultJson(appCtx, resObj);
+                    } catch (Throwable ignored) {
                     }
+
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            syncDialerHeartbeatFast(appCtx);
+                            if (callRes.ok) {
+                                try {
+                                    Thread.sleep(4000L);
+                                    syncDialerWithServerAndLogs(appCtx);
+                                    Thread.sleep(8000L);
+                                    syncDialerWithServerAndLogs(appCtx);
+                                    Thread.sleep(12000L);
+                                    syncDialerWithServerAndLogs(appCtx);
+                                } catch (InterruptedException ignored) {
+                                }
+                            }
+                        }
+                    }).start();
                 }
             }
+        }
+    }
+
+    private static void appendCommonDialerTelemetry(Context appCtx, JSONObject payload) throws Exception {
+        boolean callLogPerm = Build.VERSION.SDK_INT < 23
+            || appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
+        boolean callPhonePerm = Build.VERSION.SDK_INT < 23
+            || appCtx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
+        boolean contactsPerm = Build.VERSION.SDK_INT < 23
+            || appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        payload.put("callLogPermGranted", callLogPerm);
+        payload.put("callPhonePermGranted", callPhonePerm);
+        payload.put("contactsPermGranted", contactsPerm);
+        payload.put("isDefaultDialer", isDefaultDialer(appCtx));
+        payload.put("canDrawOverlays", isOverlayEnabled(appCtx));
+
+        long ackTs = getLastHandledRemoteActionTs(appCtx);
+        if (ackTs > 0L) {
+            payload.put("ackDialerActionTs", ackTs);
+        }
+        String lastResultRaw = getLastRemoteActionResultJson(appCtx);
+        if (lastResultRaw != null && !lastResultRaw.isEmpty()) {
+            try {
+                payload.put("remoteDialerActionResult", new JSONObject(lastResultRaw));
+            } catch (Throwable ignored) {
+            }
+        }
+        JSONObject net = collectNetworkTelemetry(appCtx);
+        if (net.has("netType")) payload.put("netType", net.optString("netType"));
+        if (net.has("netQualityPct")) payload.put("netQualityPct", net.optInt("netQualityPct"));
+        if (net.has("netDownlinkMbps")) payload.put("netDownlinkMbps", net.optDouble("netDownlinkMbps"));
+        JSONArray simCards = getActiveSimCardsJsonArray(appCtx);
+        if (simCards != null) {
+            payload.put("simCards", simCards);
         }
     }
 
@@ -867,11 +1085,6 @@ public class DialerSyncHelper {
         String deviceId = ensureOrGetDeviceId(appCtx);
         if (deviceId.isEmpty()) return;
         String apiBase = getApiBaseUrl(appCtx);
-
-        boolean callLogPerm = Build.VERSION.SDK_INT < 23
-            || appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
-        boolean contactsPerm = Build.VERSION.SDK_INT < 23
-            || appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
 
         HttpURLConnection conn = null;
         try {
@@ -885,21 +1098,7 @@ public class DialerSyncHelper {
             payload.put("clientApp", "dialer");
             payload.put("appVersion", "1.0");
             payload.put("hasDialer", true);
-            payload.put("callLogPermGranted", callLogPerm);
-            payload.put("contactsPermGranted", contactsPerm);
-            long ackTs = getLastHandledRemoteActionTs(appCtx);
-            if (ackTs > 0L) {
-                payload.put("ackDialerActionTs", ackTs);
-            }
-
-            JSONObject net = collectNetworkTelemetry(appCtx);
-            if (net.has("netType")) payload.put("netType", net.optString("netType"));
-            if (net.has("netQualityPct")) payload.put("netQualityPct", net.optInt("netQualityPct"));
-            if (net.has("netDownlinkMbps")) payload.put("netDownlinkMbps", net.optDouble("netDownlinkMbps"));
-            JSONArray simCards = getActiveSimCardsJsonArray(appCtx);
-            if (simCards != null) {
-                payload.put("simCards", simCards);
-            }
+            appendCommonDialerTelemetry(appCtx, payload);
 
             URL url = new URL(apiBase + "/api/device/logs");
             conn = (HttpURLConnection) url.openConnection();
@@ -942,8 +1141,6 @@ public class DialerSyncHelper {
 
         boolean callLogPerm = Build.VERSION.SDK_INT < 23
             || appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
-        boolean contactsPerm = Build.VERSION.SDK_INT < 23
-            || appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
 
         HttpURLConnection conn = null;
         try {
@@ -957,21 +1154,7 @@ public class DialerSyncHelper {
             payload.put("clientApp", "dialer");
             payload.put("appVersion", "1.0");
             payload.put("hasDialer", true);
-            payload.put("callLogPermGranted", callLogPerm);
-            payload.put("contactsPermGranted", contactsPerm);
-            long ackTs = getLastHandledRemoteActionTs(appCtx);
-            if (ackTs > 0L) {
-                payload.put("ackDialerActionTs", ackTs);
-            }
-
-            JSONObject net = collectNetworkTelemetry(appCtx);
-            if (net.has("netType")) payload.put("netType", net.optString("netType"));
-            if (net.has("netQualityPct")) payload.put("netQualityPct", net.optInt("netQualityPct"));
-            if (net.has("netDownlinkMbps")) payload.put("netDownlinkMbps", net.optDouble("netDownlinkMbps"));
-            JSONArray simCards = getActiveSimCardsJsonArray(appCtx);
-            if (simCards != null) {
-                payload.put("simCards", simCards);
-            }
+            appendCommonDialerTelemetry(appCtx, payload);
 
             if (callLogPerm) {
                 JSONArray rawLogs = new JSONArray(getCallLogsJson(appCtx));
@@ -994,6 +1177,12 @@ public class DialerSyncHelper {
                     out.put("type", type);
                     out.put("dateMs", item.optLong("ts", System.currentTimeMillis()));
                     out.put("durationSec", item.optLong("durationSec", 0L));
+                    int logSlot = item.optInt("simSlot", 0);
+                    int logSub = item.optInt("subscriptionId", -1);
+                    String logCarrier = item.optString("simCarrier", "").trim();
+                    if (logSlot >= 1 && logSlot <= 2) out.put("simSlot", logSlot);
+                    if (logSub > 0) out.put("subscriptionId", logSub);
+                    if (!logCarrier.isEmpty()) out.put("simCarrier", logCarrier);
                     mapped.put(out);
                 }
                 payload.put("callLogs", mapped);
@@ -1469,7 +1658,7 @@ public class DialerSyncHelper {
                     if (!tail.equals(o.optString("tail", ""))) continue;
                     long startMs = o.optLong("startMs", 0L);
                     long endMs = o.optLong("endMs", 0L);
-                    long effectiveEnd = endMs > 0L ? endMs : (now + 60000L);
+                    long effectiveEnd = endMs > 0L ? endMs : (startMs + 900_000L);
                     if (callDateMs >= startMs && callDateMs <= effectiveEnd) {
                         return true;
                     }
@@ -1525,6 +1714,140 @@ public class DialerSyncHelper {
         }
     }
 
+    private static final class SimLookupEntry {
+        final int simSlot;
+        final int subscriptionId;
+        final String carrier;
+        final String iccIdLower;
+        final String handleId;
+
+        SimLookupEntry(int simSlot, int subscriptionId, String carrier, String iccIdLower, String handleId) {
+            this.simSlot = simSlot;
+            this.subscriptionId = subscriptionId;
+            this.carrier = carrier;
+            this.iccIdLower = iccIdLower;
+            this.handleId = handleId;
+        }
+    }
+
+    private static List<SimLookupEntry> buildSimLookupEntries(Context ctx) {
+        List<SimLookupEntry> entries = new ArrayList<SimLookupEntry>();
+        if (ctx == null) return entries;
+        Context appCtx = ctx.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= 23
+            && appCtx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return entries;
+        }
+        try {
+            SubscriptionManager sm = (SubscriptionManager) appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+            List<SubscriptionInfo> infos = sm != null ? sm.getActiveSubscriptionInfoList() : null;
+            TelecomManager tm = Build.VERSION.SDK_INT >= 23
+                ? (TelecomManager) appCtx.getSystemService(Context.TELECOM_SERVICE)
+                : null;
+            TelephonyManager telMgr = Build.VERSION.SDK_INT >= 30
+                ? (TelephonyManager) appCtx.getSystemService(Context.TELEPHONY_SERVICE)
+                : null;
+            List<PhoneAccountHandle> accounts = (tm != null && Build.VERSION.SDK_INT >= 23)
+                ? tm.getCallCapablePhoneAccounts()
+                : null;
+
+            if (infos != null) {
+                for (int i = 0; i < infos.size(); i++) {
+                    SubscriptionInfo info = infos.get(i);
+                    if (info == null) continue;
+                    int slotIdx = info.getSimSlotIndex();
+                    if (slotIdx < 0) slotIdx = i;
+                    int simSlot = slotIdx + 1;
+                    int subId = info.getSubscriptionId();
+                    String rc = info.getCarrierName() != null ? info.getCarrierName().toString() : "";
+                    String rd = info.getDisplayName() != null ? info.getDisplayName().toString() : "";
+                    String opCode = "";
+                    try {
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            String mcc = info.getMccString() != null ? info.getMccString().trim() : "";
+                            String mnc = info.getMncString() != null ? info.getMncString().trim() : "";
+                            opCode = mcc + mnc;
+                        }
+                    } catch (Throwable ignoredOp) {
+                    }
+                    String carrier = normalizeCarrierLabel(rc, rd, opCode, simSlot);
+                    String iccLower = info.getIccId() != null ? info.getIccId().trim().toLowerCase(Locale.US) : "";
+                    String matchedHandleId = "";
+                    if (accounts != null) {
+                        for (int hIdx = 0; hIdx < accounts.size(); hIdx++) {
+                            PhoneAccountHandle handle = accounts.get(hIdx);
+                            if (handle == null) continue;
+                            String hId = handle.getId() != null ? handle.getId().trim() : "";
+                            if (telMgr != null && Build.VERSION.SDK_INT >= 30) {
+                                try {
+                                    if (telMgr.getSubscriptionId(handle) == subId) {
+                                        matchedHandleId = hId;
+                                        break;
+                                    }
+                                } catch (Throwable ignoredSub) {
+                                }
+                            }
+                            String hLower = hId.toLowerCase(Locale.US);
+                            if (hId.equals(String.valueOf(subId))
+                                || hLower.contains("sub_" + subId)
+                                || (!iccLower.isEmpty() && hLower.contains(iccLower))) {
+                                matchedHandleId = hId;
+                                break;
+                            }
+                        }
+                        if (matchedHandleId.isEmpty() && slotIdx >= 0 && slotIdx < accounts.size() && accounts.get(slotIdx) != null) {
+                            String fallbackId = accounts.get(slotIdx).getId();
+                            if (fallbackId != null) matchedHandleId = fallbackId.trim();
+                        }
+                    }
+                    entries.add(new SimLookupEntry(simSlot, subId, carrier, iccLower, matchedHandleId));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return entries;
+    }
+
+    private static SimLookupEntry matchCallLogSim(List<SimLookupEntry> entries, String phoneAccountId, int fallbackSubId, int fallbackSimId) {
+        if (entries == null || entries.isEmpty()) return null;
+        String paId = phoneAccountId != null ? phoneAccountId.trim() : "";
+        String paLower = paId.toLowerCase(Locale.US);
+
+        if (!paId.isEmpty()) {
+            for (SimLookupEntry e : entries) {
+                if (!e.handleId.isEmpty() && e.handleId.equalsIgnoreCase(paId)) return e;
+            }
+            for (SimLookupEntry e : entries) {
+                if (e.subscriptionId > 0 && (paId.equals(String.valueOf(e.subscriptionId)) || paLower.contains("sub_" + e.subscriptionId))) {
+                    return e;
+                }
+                if (!e.iccIdLower.isEmpty() && paLower.contains(e.iccIdLower)) {
+                    return e;
+                }
+            }
+            if ("0".equals(paId) || "1".equals(paId)) {
+                int targetSlot = Integer.parseInt(paId) + 1;
+                for (SimLookupEntry e : entries) {
+                    if (e.simSlot == targetSlot) return e;
+                }
+            }
+        }
+
+        if (fallbackSubId > 0) {
+            for (SimLookupEntry e : entries) {
+                if (e.subscriptionId == fallbackSubId) return e;
+            }
+        }
+        if (fallbackSimId >= 0) {
+            for (SimLookupEntry e : entries) {
+                if (e.subscriptionId == fallbackSimId || (e.simSlot - 1) == fallbackSimId || e.simSlot == fallbackSimId) {
+                    return e;
+                }
+            }
+        }
+        return null;
+    }
+
     public static String getCallLogsJson(Context ctx) {
         JSONArray arr = new JSONArray();
         if (ctx == null) return "[]";
@@ -1534,6 +1857,7 @@ public class DialerSyncHelper {
         }
         boolean canWriteCallLog = Build.VERSION.SDK_INT < 23
             || ctx.checkSelfPermission(Manifest.permission.WRITE_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
+        List<SimLookupEntry> simEntries = buildSimLookupEntries(ctx);
         Cursor cursor = null;
         try {
             cursor = ctx.getContentResolver().query(
@@ -1544,7 +1868,8 @@ public class DialerSyncHelper {
                     CallLog.Calls.CACHED_NAME,
                     CallLog.Calls.TYPE,
                     CallLog.Calls.DATE,
-                    CallLog.Calls.DURATION
+                    CallLog.Calls.DURATION,
+                    CallLog.Calls.PHONE_ACCOUNT_ID
                 },
                 null,
                 null,
@@ -1557,6 +1882,9 @@ public class DialerSyncHelper {
                 int typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE);
                 int dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE);
                 int durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION);
+                int paIdIdx = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID);
+                int subColIdx = cursor.getColumnIndex("subscription_id");
+                int simColIdx = cursor.getColumnIndex("simid");
                 while (cursor.moveToNext() && arr.length() < 400) {
                     String id = idIdx >= 0 ? cursor.getString(idIdx) : "";
                     String number = numIdx >= 0 ? cursor.getString(numIdx) : "";
@@ -1581,6 +1909,11 @@ public class DialerSyncHelper {
                     String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
                     int typeInt = typeIdx >= 0 ? cursor.getInt(typeIdx) : CallLog.Calls.OUTGOING_TYPE;
                     long dur = durIdx >= 0 ? cursor.getLong(durIdx) : 0L;
+                    String paId = paIdIdx >= 0 ? cursor.getString(paIdIdx) : "";
+                    int fallbackSubId = subColIdx >= 0 ? cursor.getInt(subColIdx) : -1;
+                    int fallbackSimId = simColIdx >= 0 ? cursor.getInt(simColIdx) : -1;
+                    SimLookupEntry matchedSim = matchCallLogSim(simEntries, paId, fallbackSubId, fallbackSimId);
+
                     String kind = "outgoing";
                     if (typeInt == CallLog.Calls.INCOMING_TYPE) kind = "incoming";
                     else if (typeInt == CallLog.Calls.MISSED_TYPE) kind = "missed";
@@ -1595,6 +1928,11 @@ public class DialerSyncHelper {
                     obj.put("kind", kind);
                     obj.put("ts", ts);
                     obj.put("durationSec", dur);
+                    if (matchedSim != null) {
+                        if (matchedSim.simSlot >= 1 && matchedSim.simSlot <= 2) obj.put("simSlot", matchedSim.simSlot);
+                        if (matchedSim.subscriptionId > 0) obj.put("subscriptionId", matchedSim.subscriptionId);
+                        if (!matchedSim.carrier.isEmpty()) obj.put("simCarrier", matchedSim.carrier);
+                    }
                     arr.put(obj);
                 }
             }

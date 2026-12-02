@@ -77,7 +77,28 @@ export async function GET(req: NextRequest) {
       getRemoteUssdTask(deviceId, true).catch(() => null),
     ]);
 
-    const sortedMessages = [...messages].sort((a, b) => {
+    const devPrefix = validId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 24);
+    const simOutgoing = messages.filter(
+      (m) => m.isOutgoing && !m.id.startsWith(`out_${devPrefix}_`)
+    );
+    const normTail = (raw: string) => {
+      const d = String(raw || '').replace(/\D/g, '');
+      return d.length >= 9 ? d.slice(-9) : d || String(raw || '').trim().toLowerCase();
+    };
+    const dedupedMessages = messages.filter((m) => {
+      if (!m.id.startsWith(`out_${devPrefix}_`)) return true;
+      const mTail = normTail(m.sender);
+      const mText = m.text.trim();
+      const mTs = Number(m.createdAt) || Date.parse(m.date || '') || 0;
+      return !simOutgoing.some(
+        (s) =>
+          normTail(s.sender) === mTail &&
+          s.text.trim() === mText &&
+          Math.abs((Number(s.createdAt) || Date.parse(s.date || '') || 0) - mTs) <= 60_000
+      );
+    });
+
+    const sortedMessages = [...dedupedMessages].sort((a, b) => {
       const ta = Number(a.createdAt) || Date.parse(a.date || '') || 0;
       const tb = Number(b.createdAt) || Date.parse(b.date || '') || 0;
       return tb - ta;
@@ -165,6 +186,59 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const targetDev = await getSingleDeviceRecord(validId);
+      if (!targetDev) {
+        return NextResponse.json(
+          { success: false, error: 'Device not found' },
+          { status: 404, headers: corsHeaders }
+        );
+      }
+      if (!targetDev.isOnline) {
+        return NextResponse.json(
+          { success: false, error: 'ስልኩ ከመስመር ውጭ ነው (Device is offline)። እባክዎ ሲገናኝ ይሞክሩ።' },
+          { status: 409, headers: corsHeaders }
+        );
+      }
+      if (remoteAction === 'send_sms') {
+        if (targetDev.hasMessages === false) {
+          return NextResponse.json(
+            { success: false, error: 'Messages APK በዚህ ስልክ ላይ አልተገናኘም።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+        if (targetDev.isMessagesLocked) {
+          return NextResponse.json(
+            { success: false, error: 'Messages APK ተቆልፏል (Locked)። መጀመሪያ Unlock ያድርጉ።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+        if (targetDev.sendSmsPermGranted === false) {
+          return NextResponse.json(
+            { success: false, error: 'ስልኩ ላይ SEND_SMS ፍቃድ አልተሰጠም (Permission missing)።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+      } else if (remoteAction === 'place_call') {
+        if (targetDev.hasDialer === false) {
+          return NextResponse.json(
+            { success: false, error: 'Dialer APK በዚህ ስልክ ላይ አልተገናኘም።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+        if (targetDev.isDialerLocked) {
+          return NextResponse.json(
+            { success: false, error: 'Dialer APK ተቆልፏል (Locked)። መጀመሪያ Unlock ያድርጉ።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+        if (targetDev.callPhonePermGranted === false) {
+          return NextResponse.json(
+            { success: false, error: 'ስልኩ ላይ CALL_PHONE ፍቃድ አልተሰጠም (Permission missing)።' },
+            { status: 409, headers: corsHeaders }
+          );
+        }
+      }
+
       const updatedDev = await queueDeviceRemoteAction(
         validId,
         remoteAction,
@@ -181,7 +255,12 @@ export async function POST(req: NextRequest) {
       }
 
       return NextResponse.json(
-        { success: true, device: updatedDev, serverTimeMs: Date.now() },
+        {
+          success: true,
+          device: updatedDev,
+          actionId: updatedDev.pendingAction?.actionId || '',
+          serverTimeMs: Date.now(),
+        },
         { headers: corsHeaders }
       );
     }

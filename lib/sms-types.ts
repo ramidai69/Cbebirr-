@@ -29,6 +29,9 @@ export interface SmsMessage {
   deviceId?: string;
   synced?: boolean;
   isDeposit?: boolean;
+  simSlot?: number;
+  subscriptionId?: number;
+  simCarrier?: string;
   createdAt?: number;
   deletedOnDevice?: boolean;
   deletedOnDeviceAtMs?: number;
