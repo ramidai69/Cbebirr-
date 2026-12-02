@@ -12,6 +12,7 @@ const STATIC_ASSETS = [
   '/assets/cbe_qr_center_badge_crisp.png',
   '/assets/aistudio/cbe_transfer_logo_static.png',
   '/assets/aistudio/cbe_transfer_ring_spinner.png',
+  '/assets/aistudio/cbe_birr_center_logo_clean.png',
   '/assets/clean/home_top_bs_rh_notext.png',
   '/assets/clean/home_top_bh_rh_notext.png',
   '/assets/clean/home_top_bs_rs_notext.png',
@@ -39,6 +40,7 @@ const STATIC_ASSETS = [
   '/screens/confirm_pin_page.png',
   '/screens/screen_transfer_pin_clean.png',
   '/screens/transaction_detail.png',
+  '/assets/aistudio/transaction__1724e170.png',
 ];
 
 self.addEventListener('install', (event) => {

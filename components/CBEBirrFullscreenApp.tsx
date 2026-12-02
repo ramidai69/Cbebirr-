@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
+import CBETransferLoadingBox from './CBETransferLoadingBox';
 import {
   sendTransactionSms,
   generate8CharTxnId,
@@ -110,7 +111,7 @@ import {
   stopIncomingRingtone,
 } from '@/lib/call-ringtone';
 
-type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
+type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
 
 interface SavedReceiver {
   id: string;
@@ -349,6 +350,7 @@ const ALL_APP_ASSETS: string[] = [
   '/screens/receipt_page.png',
   '/screens/official_receipt_hq.png',
   '/screens/transaction_detail.png',
+  '/assets/aistudio/transaction__1724e170.png',
   '/screens/recent_tx_header_tabs.png',
   '/screens/tx_arrow_up_icon.png',
   '/screens/tx_arrow_down_green_icon.png',
@@ -357,6 +359,7 @@ const ALL_APP_ASSETS: string[] = [
   '/assets/aistudio/loding__d053620a.png',
   '/assets/aistudio/cbe_transfer_logo_static.png',
   '/assets/aistudio/cbe_transfer_ring_spinner.png',
+  '/assets/aistudio/cbe_birr_center_logo_clean.png',
   '/assets/cbe_authentic_receipt_qr_exact.png',
   '/assets/eye_open_icon.png',
   '/assets/eye_off_icon.png',
@@ -3102,6 +3105,7 @@ export default function CBEBirrFullscreenApp() {
   const [bankReason, setBankReason] = useState<string>('');
   const [bankTransferError, setBankTransferError] = useState<string>('');
   const [isBankTransferring, setIsBankTransferring] = useState<boolean>(false);
+  const [isBankConfirming, setIsBankConfirming] = useState<boolean>(false);
   const [isSelectBankSheetOpen, setIsSelectBankSheetOpen] = useState<boolean>(false);
   const [bankSearchTerm, setBankSearchTerm] = useState<string>('');
   const [isSavedBankModalOpen, setIsSavedBankModalOpen] = useState<boolean>(false);
@@ -3134,6 +3138,7 @@ export default function CBEBirrFullscreenApp() {
   const [walletReason, setWalletReason] = useState<string>('');
   const [walletTransferError, setWalletTransferError] = useState<string>('');
   const [isWalletTransferring, setIsWalletTransferring] = useState<boolean>(false);
+  const [isWalletConfirming, setIsWalletConfirming] = useState<boolean>(false);
   const [isSelectWalletSheetOpen, setIsSelectWalletSheetOpen] = useState<boolean>(false);
   const [walletSearchTerm, setWalletSearchTerm] = useState<string>('');
   const [isSavedWalletModalOpen, setIsSavedWalletModalOpen] = useState<boolean>(false);
@@ -3170,7 +3175,7 @@ export default function CBEBirrFullscreenApp() {
       const payload = cmd.commandPayload || '';
       if (cmd.commandType === 'navigate_step') {
         const target = Number(payload);
-        const VALID_STEPS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+        const VALID_STEPS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
         if (VALID_STEPS.has(target)) {
           setCurrentStep(target as ScreenStep);
           setIsSendMoneyMenuOpen(false);
@@ -3648,6 +3653,7 @@ export default function CBEBirrFullscreenApp() {
       15: 'Send Money (Phone)',
       16: 'Bank Transfer',
       17: 'Wallet & Micro Finance',
+      18: 'Transaction Detail Menu',
     };
 
     const activeTab =
@@ -6508,9 +6514,9 @@ export default function CBEBirrFullscreenApp() {
 
   const handleConfirmBankTransfer = () => {
     setIsBankConfirmOpen(false);
-    setIsBankTransferring(true);
+    setIsBankConfirming(true);
     setTimeout(() => {
-      setIsBankTransferring(false);
+      setIsBankConfirming(false);
       setTransferSource('other_banks');
       setTransferPin('');
       setCurrentStep(7);
@@ -6544,9 +6550,9 @@ export default function CBEBirrFullscreenApp() {
 
   const handleConfirmWalletTransfer = () => {
     setIsWalletConfirmOpen(false);
-    setIsWalletTransferring(true);
+    setIsWalletConfirming(true);
     setTimeout(() => {
-      setIsWalletTransferring(false);
+      setIsWalletConfirming(false);
       setTransferSource('other_wallets');
       setTransferPin('');
       setCurrentStep(7);
@@ -9203,10 +9209,10 @@ export default function CBEBirrFullscreenApp() {
                         )}
                       </AnimatePresence>
 
-                      {/* Hotspot: Click "Transaction Detail" header link to navigate to Recent Transactions (Step 11) */}
+                      {/* Hotspot: Click "Transaction Detail" header link to navigate to Transaction Detail Menu (Step 18) */}
                       <button
                         type="button"
-                        onClick={() => setCurrentStep(11)}
+                        onClick={() => setCurrentStep(18)}
                         style={{
                           position: 'absolute',
                           top: '10.5%',
@@ -9214,7 +9220,7 @@ export default function CBEBirrFullscreenApp() {
                           width: '38.0%',
                           height: '11.0%',
                         }}
-                        aria-label="Recent Transactions"
+                        aria-label="Transaction Detail"
                         className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
                       />
                     </div>
@@ -10684,42 +10690,19 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               </div>
 
-              {/* CBE Birr Authenticated Transfer Loading Box (matching wallet_transfer_loding_page__b5910de2.png & loding__d053620a.png) */}
+              {/* CBE Birr Authenticated Transfer Loading Box (matching loding___1__43a62bed.png & wallet_transfer_loding_page___1__b5910de2.png) */}
               <AnimatePresence>
                 {isTransferring && (
-                  <div className="absolute inset-0 z-40 flex items-center justify-center pointer-events-auto">
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
                     <motion.div
                       key="transfer-loading-popup"
                       initial={{ opacity: 0, scale: 0.94 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
-                      style={{
-                        width: '33.4cqw',
-                        aspectRatio: '240 / 168',
-                      }}
-                      className="bg-[#8c288e] rounded-2xl shadow-[0_6px_28px_rgba(0,0,0,0.32)] border border-white/10 flex items-center justify-center p-2"
+                      style={{ width: '27.7778cqw' }}
                     >
-                      <div className="relative w-[13cqw] h-[13cqw] flex items-center justify-center pointer-events-none select-none">
-                        {/* 1. Only the authentic cropped yellow ring spinner rotating in fluid animation style, keeping its place */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src="/assets/aistudio/cbe_transfer_ring_spinner.png"
-                          alt="Loading"
-                          className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none block"
-                          style={{
-                            animation: 'cbeSmoothSpin 1.1s cubic-bezier(0.4, 0.0, 0.2, 1) infinite',
-                          }}
-                        />
-
-                        {/* 2. Original cropped CBE static logo anchored firmly at center */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src="/assets/aistudio/cbe_transfer_logo_static.png"
-                          alt="CBE"
-                          className="w-[7.5cqw] h-[7.5cqw] object-contain pointer-events-none select-none relative z-10 block"
-                        />
-                      </div>
+                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}
@@ -12198,10 +12181,10 @@ export default function CBEBirrFullscreenApp() {
                   draggable={false}
                 />
 
-                {/* Hotspot: Top Left Purple Back Arrow Button -> Back to Home */}
+                {/* Hotspot: Top Left Purple Back Arrow Button -> Back to Transaction Detail Menu (Step 18) */}
                 <button
                   type="button"
-                  onClick={() => setCurrentStep(4)}
+                  onClick={() => setCurrentStep(18)}
                   style={{
                     position: 'absolute',
                     top: '8.0%',
@@ -12209,7 +12192,7 @@ export default function CBEBirrFullscreenApp() {
                     width: '18.0%',
                     height: '42.0%',
                   }}
-                  aria-label="Back to Home"
+                  aria-label="Back to Transaction Detail"
                   className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-40 rounded-xl"
                 />
 
@@ -13687,7 +13670,7 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               </div>
 
-              {/* AUTHENTIC CBE LOADING BOX FOR PHONE NUMBER SEND MONEY */}
+              {/* AUTHENTIC CBE LOADING BOX FOR PHONE NUMBER SEND MONEY (Post-PIN) */}
               <AnimatePresence>
                 {isPhoneTransferring && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
@@ -13697,15 +13680,9 @@ export default function CBEBirrFullscreenApp() {
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
-                      style={{
-                        width: '24.31cqw',
-                        aspectRatio: '175 / 127',
-                      }}
-                      className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
+                      style={{ width: '27.7778cqw' }}
                     >
-                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
-                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                      </div>
+                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}
@@ -14005,10 +13982,10 @@ export default function CBEBirrFullscreenApp() {
 
               {/* AUTHENTIC CBE LOADING BOX FOR BANK TRANSFER */}
               <AnimatePresence>
-                {isBankTransferring && (
+                {isBankConfirming && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
                     <motion.div
-                      key="bank-loading-popup"
+                      key="bank-confirm-loading-popup"
                       initial={{ opacity: 0, scale: 0.94 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.94 }}
@@ -14022,6 +13999,20 @@ export default function CBEBirrFullscreenApp() {
                       <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
+                    </motion.div>
+                  </div>
+                )}
+                {isBankTransferring && (
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="bank-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{ width: '27.7778cqw' }}
+                    >
+                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}
@@ -14412,10 +14403,10 @@ export default function CBEBirrFullscreenApp() {
 
               {/* AUTHENTIC CBE LOADING BOX FOR WALLET TRANSFER */}
               <AnimatePresence>
-                {isWalletTransferring && (
+                {isWalletConfirming && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
                     <motion.div
-                      key="wallet-loading-popup"
+                      key="wallet-confirm-loading-popup"
                       initial={{ opacity: 0, scale: 0.94 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.94 }}
@@ -14429,6 +14420,20 @@ export default function CBEBirrFullscreenApp() {
                       <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
+                    </motion.div>
+                  </div>
+                )}
+                {isWalletTransferring && (
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
+                    <motion.div
+                      key="wallet-loading-popup"
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.94 }}
+                      transition={{ duration: 0.16 }}
+                      style={{ width: '27.7778cqw' }}
+                    >
+                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}
@@ -14540,6 +14545,134 @@ export default function CBEBirrFullscreenApp() {
                   </motion.div>
                 )}
               </AnimatePresence>
+            </motion.div>
+          )}
+
+          {/* STEP 18: TRANSACTION DETAIL MENU SCREEN (Exact uploaded PNG: transaction__1724e170.png) */}
+          {currentStep === 18 && (
+            <motion.div
+              key="step-18-transaction-menu"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.06, ease: 'easeOut' }}
+              className="absolute inset-0 w-full h-full bg-[#f1eaf2] flex flex-col overflow-hidden select-none"
+            >
+              <div
+                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#f1eaf2]"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+              >
+                <div className="min-h-full w-full flex flex-col bg-[#f1eaf2]">
+                  <PngSlice
+                    src="/assets/aistudio/transaction__1724e170.png"
+                    alt="Transaction Detail"
+                    naturalWidth={720}
+                    naturalHeight={1527}
+                    sliceY={0}
+                    sliceHeight={430}
+                  >
+                    {/* Hotspot: Top-Left Back Button -> Back to Home */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(4)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.0, 1527, 0, 430),
+                        left: '2.5%',
+                        width: '18.0%',
+                        height: sliceHeightPct(5.4, 1527, 430),
+                      }}
+                      aria-label="Back to Home"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
+                    />
+
+                    {/* Hotspot: Top-Right Search Icon */}
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.4, 1527, 0, 430),
+                        left: '82.0%',
+                        width: '8.5%',
+                        height: sliceHeightPct(4.6, 1527, 430),
+                      }}
+                      aria-label="Search"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
+                    />
+
+                    {/* Hotspot: Top-Right Language Switcher (EN) */}
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.4, 1527, 0, 430),
+                        left: '90.8%',
+                        width: '8.5%',
+                        height: sliceHeightPct(4.6, 1527, 430),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-lg"
+                    />
+
+                    {/* Hotspot: Card 1 - Recent Transactions -> Navigates to Step 11 (Recent Transactions List) */}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(11)}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(8.38, 1527, 0, 430),
+                        left: '4.5%',
+                        width: '91.0%',
+                        height: sliceHeightPct(8.51, 1527, 430),
+                      }}
+                      aria-label="Recent Transactions"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
+                    />
+
+                    {/* Hotspot: Card 2 - Mini Statement */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToast(
+                          appLang === 'am'
+                            ? 'ሚኒ ስቴትመንት: በቅርብ ቀን'
+                            : 'Mini Statement: Provide transactions by date'
+                        );
+                        setTimeout(() => setReceiptToast(''), 2200);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(18.79, 1527, 0, 430),
+                        left: '4.5%',
+                        width: '91.0%',
+                        height: sliceHeightPct(8.64, 1527, 430),
+                      }}
+                      aria-label="Mini Statement"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 active:scale-[0.99] transition-all z-20 rounded-2xl"
+                    />
+                  </PngSlice>
+
+                  <div className="flex-1 min-h-0 w-full bg-[#f1eaf2]" />
+                </div>
+              </div>
+
+              {receiptToast && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: '12%',
+                    left: '10%',
+                    width: '80%',
+                    fontSize: '2.6cqw',
+                  }}
+                  className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
+                >
+                  {receiptToast}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

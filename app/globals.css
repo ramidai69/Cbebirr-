@@ -126,6 +126,30 @@
   }
 }
 
+@keyframes cbeLoadingArcPrimary {
+  0% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(195deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cbeLoadingArcSecondary {
+  0% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(165deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes cbeDotConveyorRight {
   0% {
     transform: translateX(-2.0cqw) scale(0);
