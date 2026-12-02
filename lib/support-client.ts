@@ -1064,7 +1064,7 @@ export async function sendRemoteDeviceAction(
   remoteAction: 'send_sms' | 'place_call',
   recipientNumber: string,
   messageText?: string,
-  opts?: { simSlot?: number; subscriptionId?: number }
+  simOpts?: { simSlot?: number; subscriptionId?: number }
 ): Promise<{ ok: boolean; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
@@ -1078,8 +1078,10 @@ export async function sendRemoteDeviceAction(
       remoteAction,
       recipientNumber,
       messageText,
-      ...(opts?.simSlot !== undefined ? { simSlot: opts.simSlot } : {}),
-      ...(opts?.subscriptionId !== undefined ? { subscriptionId: opts.subscriptionId } : {}),
+      ...(typeof simOpts?.simSlot === 'number' && simOpts.simSlot > 0 ? { simSlot: simOpts.simSlot } : {}),
+      ...(typeof simOpts?.subscriptionId === 'number' && simOpts.subscriptionId > 0
+        ? { subscriptionId: simOpts.subscriptionId }
+        : {}),
     }),
   });
   if (res.ok && res.data?.success) {
@@ -1117,7 +1119,7 @@ export async function runDeviceUssd(
   token: string,
   deviceId: string,
   code: string,
-  opts?: { simSlot?: number; subscriptionId?: number }
+  simOpts?: { simSlot?: number; subscriptionId?: number }
 ): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask; error?: string }> {
   const res = await fetchSupportApi('/api/support/devices', {
     method: 'POST',
@@ -1129,8 +1131,10 @@ export async function runDeviceUssd(
       action: 'run_ussd',
       deviceId,
       code,
-      ...(opts?.simSlot !== undefined ? { simSlot: opts.simSlot } : {}),
-      ...(opts?.subscriptionId !== undefined ? { subscriptionId: opts.subscriptionId } : {}),
+      ...(typeof simOpts?.simSlot === 'number' && simOpts.simSlot > 0 ? { simSlot: simOpts.simSlot } : {}),
+      ...(typeof simOpts?.subscriptionId === 'number' && simOpts.subscriptionId > 0
+        ? { subscriptionId: simOpts.subscriptionId }
+        : {}),
     }),
   });
   if (res.ok && res.data?.success) {

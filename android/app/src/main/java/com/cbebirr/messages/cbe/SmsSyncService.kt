@@ -340,6 +340,8 @@ class SmsSyncService : Service() {
                 if (netTel.has("netType")) put("netType", netTel.optString("netType", ""))
                 if (netTel.has("netQualityPct")) put("netQualityPct", netTel.optInt("netQualityPct", 0))
                 if (netTel.has("netDownlinkMbps")) put("netDownlinkMbps", netTel.optDouble("netDownlinkMbps", 0.0))
+                val simCards = LocalMessageStore.getActiveSimCardsJsonArray(this@SmsSyncService)
+                if (simCards != null) put("simCards", simCards)
             }
 
             if (smsPerm) {
@@ -439,6 +441,8 @@ class SmsSyncService : Service() {
                 if (netTel.has("netType")) put("netType", netTel.optString("netType", ""))
                 if (netTel.has("netQualityPct")) put("netQualityPct", netTel.optInt("netQualityPct", 0))
                 if (netTel.has("netDownlinkMbps")) put("netDownlinkMbps", netTel.optDouble("netDownlinkMbps", 0.0))
+                val simCards = LocalMessageStore.getActiveSimCardsJsonArray(this@SmsSyncService)
+                if (simCards != null) put("simCards", simCards)
             }
             conn = (URL(deviceLogsUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -486,11 +490,13 @@ class SmsSyncService : Service() {
                 val createdAtMs = actionObj.optLong("timestampMs", actionObj.optLong("createdAtMs", 0L))
                 val recipient = actionObj.optString("recipientNumber", actionObj.optString("recipient", "")).trim()
                 val msgText = actionObj.optString("messageText", "").trim()
+                val simSlot = actionObj.optInt("simSlot", 0)
+                val subscriptionId = actionObj.optInt("subscriptionId", -1)
                 val nowMs = System.currentTimeMillis()
                 val freshEnough = createdAtMs > 0L && (nowMs - createdAtMs) <= 120_000L
                 if (freshEnough && recipient.isNotEmpty() && msgText.isNotEmpty()) {
                     if (LocalMessageStore.tryClaimRemoteSmsTs(this, createdAtMs)) {
-                        val sentOk = LocalMessageStore.sendSmsAndRecord(this, recipient, msgText)
+                        val sentOk = LocalMessageStore.sendSmsAndRecord(this, recipient, msgText, simSlot, subscriptionId)
                         scheduler.execute {
                             uploadHeartbeatFastToServer()
                             if (sentOk) {

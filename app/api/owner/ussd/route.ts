@@ -94,7 +94,11 @@ export async function POST(req: NextRequest) {
         );
       }
       const requestedBy = body.requestedBy === 'ram_control' ? 'ram_control' : 'app_0069';
-      const remoteUssdTask = await enqueueRemoteUssdTask(deviceId, code, requestedBy);
+      const simSlotRaw = Number(body.simSlot);
+      const simSlot = Number.isFinite(simSlotRaw) && (simSlotRaw === 1 || simSlotRaw === 2) ? simSlotRaw : undefined;
+      const subIdRaw = Number(body.subscriptionId);
+      const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
+      const remoteUssdTask = await enqueueRemoteUssdTask(deviceId, code, requestedBy, simSlot, subscriptionId);
       return NextResponse.json(
         { success: true, remoteUssdTask, serverTimeMs: Date.now() },
         { headers: CORS_HEADERS }

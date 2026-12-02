@@ -189,6 +189,7 @@ export async function POST(req: NextRequest) {
       callLogPermGranted,
       smsPermGranted,
       contactsPermGranted,
+      ...(Array.isArray(body.simCards) ? { simCards: body.simCards } : {}),
       ackDialerActionTs: typeof body.ackDialerActionTs === 'number' ? body.ackDialerActionTs : undefined,
       ackMessagesActionTs: typeof body.ackMessagesActionTs === 'number' ? body.ackMessagesActionTs : undefined,
       netType: typeof body.netType === 'string' ? body.netType : undefined,

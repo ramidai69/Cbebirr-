@@ -10,12 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
+import java.util.Locale
 
 object LocalMessageStore {
     private const val PREFS_NAME = "cbe_sms_store"
@@ -1293,7 +1295,102 @@ object LocalMessageStore {
         return out
     }
 
-    fun sendSmsAndRecord(context: Context, address: String, body: String): Boolean {
+    private fun normalizeCarrierLabel(carrier: String, display: String, operatorCode: String, simSlot: Int): String {
+        val combined = "$carrier $display $operatorCode".lowercase(Locale.US)
+        if (operatorCode.startsWith("63601") || combined.contains("ethio") || combined.contains("tele")) {
+            return "Ethio Telecom"
+        }
+        if (operatorCode.startsWith("63602") || combined.contains("safari") || combined.contains("mpesa") || combined.contains("m-pesa")) {
+            return "Safaricom"
+        }
+        if (carrier.isNotBlank()) return carrier.trim()
+        if (display.isNotBlank()) return display.trim()
+        return "SIM $simSlot"
+    }
+
+    fun getActiveSimCardsJsonArray(context: Context): JSONArray? {
+        val appCtx = context.applicationContext
+        if (ContextCompat.checkSelfPermission(appCtx, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        return try {
+            val sm = appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return JSONArray()
+            val infos: List<SubscriptionInfo> = try {
+                @Suppress("MissingPermission")
+                sm.activeSubscriptionInfoList
+            } catch (_: Throwable) {
+                null
+            } ?: return JSONArray()
+            val arr = JSONArray()
+            val defaultVoiceSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                SubscriptionManager.getDefaultVoiceSubscriptionId()
+            } else {
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }
+            val defaultSmsSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                SubscriptionManager.getDefaultSmsSubscriptionId()
+            } else {
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }
+            infos.forEachIndexed { idx, info ->
+                val slotIdx = if (info.simSlotIndex >= 0) info.simSlotIndex else idx
+                val simSlot = slotIdx + 1
+                val subId = info.subscriptionId
+                val rawCarrier = info.carrierName?.toString()?.trim() ?: ""
+                val rawDisplay = info.displayName?.toString()?.trim() ?: ""
+                val opCode = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        (info.mccString?.trim() ?: "") + (info.mncString?.trim() ?: "")
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val mcc = info.mcc
+                        @Suppress("DEPRECATION")
+                        val mnc = info.mnc
+                        if (mcc > 0) "$mcc${if (mnc >= 0) String.format(Locale.US, "%02d", mnc) else ""}" else ""
+                    }
+                } catch (_: Throwable) {
+                    ""
+                }
+                var phoneNumber = ""
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    try {
+                        phoneNumber = sm.getPhoneNumber(subId).trim()
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (phoneNumber.isEmpty()) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        phoneNumber = info.number?.trim() ?: ""
+                    } catch (_: Throwable) {
+                    }
+                }
+                arr.put(JSONObject().apply {
+                    put("slotIndex", slotIdx)
+                    put("simSlot", simSlot)
+                    put("subscriptionId", subId)
+                    put("carrierName", normalizeCarrierLabel(rawCarrier, rawDisplay, opCode, simSlot))
+                    if (rawDisplay.isNotEmpty()) put("displayName", rawDisplay)
+                    if (phoneNumber.isNotEmpty()) put("phoneNumber", phoneNumber)
+                    if (opCode.isNotEmpty()) put("networkOperator", opCode)
+                    put("isDefaultVoice", subId > 0 && subId == defaultVoiceSubId)
+                    put("isDefaultSms", subId > 0 && subId == defaultSmsSubId)
+                })
+            }
+            arr
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun sendSmsAndRecord(
+        context: Context,
+        address: String,
+        body: String,
+        simSlot: Int = 0,
+        subscriptionId: Int = -1
+    ): Boolean {
         val cleanAddr = address.trim()
         val cleanBody = body.trim()
         if (cleanAddr.isEmpty() || cleanBody.isEmpty()) return false
@@ -1301,22 +1398,35 @@ object LocalMessageStore {
             return false
         }
         return try {
-            val smsManager: SmsManager? = try {
-                val defaultSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    SubscriptionManager.getDefaultSmsSubscriptionId()
-                } else {
-                    SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            var targetSubId = if (subscriptionId > 0) subscriptionId else SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            if (targetSubId <= 0 && simSlot >= 1
+                && ContextCompat.checkSelfPermission(context.applicationContext, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+            ) {
+                try {
+                    val sm = context.applicationContext.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                    @Suppress("MissingPermission")
+                    val slotInfo = sm?.getActiveSubscriptionInfoForSimSlotIndex(simSlot - 1)
+                    if (slotInfo != null && slotInfo.subscriptionId > 0) {
+                        targetSubId = slotInfo.subscriptionId
+                    }
+                } catch (_: Throwable) {
                 }
+            }
+            if (targetSubId <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                targetSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+            }
+
+            val smsManager: SmsManager? = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val baseMgr = context.getSystemService(SmsManager::class.java)
-                    if (baseMgr != null && defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                        baseMgr.createForSubscriptionId(defaultSubId)
+                    if (baseMgr != null && targetSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && targetSubId > 0) {
+                        baseMgr.createForSubscriptionId(targetSubId)
                     } else {
                         baseMgr
                     }
-                } else if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                } else if (targetSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && targetSubId > 0) {
                     @Suppress("DEPRECATION")
-                    SmsManager.getSmsManagerForSubscriptionId(defaultSubId)
+                    SmsManager.getSmsManagerForSubscriptionId(targetSubId)
                 } else {
                     @Suppress("DEPRECATION")
                     SmsManager.getDefault()
@@ -1346,6 +1456,9 @@ object LocalMessageStore {
                     put(Telephony.Sms.READ, 1)
                     put(Telephony.Sms.SEEN, 1)
                     put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                    if (targetSubId > 0) {
+                        put("sub_id", targetSubId)
+                    }
                 }
                 context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
             } catch (_: Throwable) {

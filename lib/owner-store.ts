@@ -10,7 +10,7 @@ import {
   DevicePendingAction,
   DevicePlatform,
   DeviceRemoteOverride,
-  DeviceSimSlot,
+  DeviceSimCard,
   DeviceSyncResponse,
   DeviceTransaction,
   DialerCallLogEntry,
@@ -174,49 +174,79 @@ function buildRemoteOverridePayload(dev: DeviceClient): DeviceRemoteOverride | n
   };
 }
 
-function normalizeSimSlots(raw: unknown): { list: DeviceSimSlot[]; json: string } {
-  let arr: any[] = [];
-  if (Array.isArray(raw)) {
-    arr = raw;
-  } else if (typeof raw === 'string' && raw.trim()) {
+function normalizeSingleSimCard(raw: unknown): DeviceSimCard | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const subIdRaw = Number(obj.subscriptionId);
+  const slotIdxRaw = Number(obj.slotIndex);
+  const simSlotRaw = Number(obj.simSlot);
+  const slotIndex =
+    Number.isFinite(slotIdxRaw) && slotIdxRaw >= 0
+      ? Math.min(3, Math.round(slotIdxRaw))
+      : Number.isFinite(simSlotRaw) && simSlotRaw >= 1
+        ? Math.min(3, Math.round(simSlotRaw - 1))
+        : 0;
+  const simSlot =
+    Number.isFinite(simSlotRaw) && simSlotRaw >= 1
+      ? Math.min(4, Math.round(simSlotRaw))
+      : slotIndex + 1;
+  const subscriptionId =
+    Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : 0;
+  const carrierName = clampStr(obj.carrierName || obj.displayName || `SIM ${simSlot}`, 48, `SIM ${simSlot}`);
+  const displayName = clampStr(obj.displayName, 48, '');
+  const phoneNumber = clampStr(obj.phoneNumber, 32, '');
+  const networkOperator = clampStr(obj.networkOperator, 16, '');
+  return {
+    slotIndex,
+    simSlot,
+    subscriptionId,
+    carrierName,
+    ...(displayName ? { displayName } : {}),
+    ...(phoneNumber ? { phoneNumber } : {}),
+    ...(networkOperator ? { networkOperator } : {}),
+    ...(typeof obj.isDefaultVoice === 'boolean' ? { isDefaultVoice: obj.isDefaultVoice } : {}),
+    ...(typeof obj.isDefaultSms === 'boolean' ? { isDefaultSms: obj.isDefaultSms } : {}),
+  };
+}
+
+function normalizeSimCardsArray(raw: unknown): DeviceSimCard[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DeviceSimCard[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 4)) {
+    const norm = normalizeSingleSimCard(item);
+    if (!norm) continue;
+    const key = `${norm.simSlot}_${norm.subscriptionId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+  }
+  out.sort((a, b) => a.simSlot - b.simSlot);
+  return out;
+}
+
+function parseSimCardsValue(rawList: unknown, rawJson: unknown): DeviceSimCard[] {
+  if (Array.isArray(rawList)) {
+    return normalizeSimCardsArray(rawList);
+  }
+  if (typeof rawJson === 'string' && rawJson.trim()) {
     try {
-      const parsed = JSON.parse(raw.trim());
-      if (Array.isArray(parsed)) arr = parsed;
-    } catch {}
-  }
-  const list: DeviceSimSlot[] = [];
-  for (const item of arr.slice(0, 4)) {
-    if (!item || typeof item !== 'object') continue;
-    const slotIndex = Math.max(0, Math.round(safeNum(item.slotIndex, list.length)));
-    const slotNumber = slotIndex + 1;
-    const subscriptionId = Math.round(safeNum(item.subscriptionId, -1));
-    const carrierName = clampStr(item.carrierName || item.operatorName, 60, `SIM ${slotNumber}`);
-    const displayName = clampStr(item.displayName, 60, carrierName);
-    const mccMnc = clampStr(item.mccMnc || item.mcc_mnc, 16, '');
-    const iccId = clampStr(item.iccId || item.icc_id, 32, '');
-    const phoneNumber = clampStr(item.phoneNumber || item.phone, 32, '');
-    let operatorTag: 'ethio' | 'safaricom' | 'other' = 'other';
-    const lower = (carrierName + ' ' + displayName + ' ' + mccMnc).toLowerCase();
-    if (lower.includes('63601') || lower.includes('ethio') || lower.includes('etc') || lower.includes('tele')) {
-      operatorTag = 'ethio';
-    } else if (lower.includes('63602') || lower.includes('safari') || lower.includes('safaricom')) {
-      operatorTag = 'safaricom';
+      const parsed = JSON.parse(rawJson.trim());
+      return normalizeSimCardsArray(parsed);
+    } catch {
+      return [];
     }
-    list.push({
-      slotIndex,
-      slotNumber,
-      subscriptionId,
-      carrierName,
-      displayName,
-      operatorTag,
-      ...(phoneNumber ? { phoneNumber } : {}),
-      ...(mccMnc ? { mccMnc } : {}),
-      ...(iccId ? { iccId } : {}),
-      isDefaultVoice: Boolean(item.isDefaultVoice),
-      isDefaultSms: Boolean(item.isDefaultSms),
-    });
   }
-  return { list, json: JSON.stringify(list) };
+  return [];
+}
+
+function serializeSimCardsJson(list: DeviceSimCard[] | undefined): string {
+  if (!Array.isArray(list) || list.length === 0) return '[]';
+  try {
+    return JSON.stringify(list).slice(0, 2000);
+  } catch {
+    return '[]';
+  }
 }
 
 function parsePendingActionValue(rawObj: unknown, rawJson: unknown): DevicePendingAction | null {
@@ -241,14 +271,16 @@ function parsePendingActionValue(rawObj: unknown, rawJson: unknown): DevicePendi
   const timestampMs = safeNum(obj.timestampMs, 0);
   if (timestampMs <= 0) return null;
   const messageText = clampStr(obj.messageText, 1000, '');
-  const simSlot = safeNum(obj.simSlot, 0);
-  const subscriptionId = safeNum(obj.subscriptionId, -1);
+  const simSlotRaw = Number(obj.simSlot);
+  const simSlot = Number.isFinite(simSlotRaw) && (simSlotRaw === 1 || simSlotRaw === 2) ? simSlotRaw : undefined;
+  const subIdRaw = Number(obj.subscriptionId);
+  const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
   return {
     action,
     recipientNumber,
     ...(messageText ? { messageText } : {}),
-    ...(simSlot > 0 ? { simSlot: Math.round(simSlot) } : {}),
-    ...(subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
+    ...(simSlot ? { simSlot } : {}),
+    ...(subscriptionId ? { subscriptionId } : {}),
     timestampMs,
   };
 }
@@ -270,7 +302,8 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   const remotePermBypass = parsePermissionBypassStatus(d.permissionBypassStatus);
   const cbeUssd = normalizeUssdProfilesJson(d.ussdProfilesJson, DEFAULT_CBE_TRANSFER_USSD);
   const phoneUssd = normalizeUssdProfilesJson(d.phoneUssdProfilesJson, DEFAULT_PHONE_TRANSFER_USSD);
-  const simParsed = normalizeSimSlots(d.simSlots || d.simSlotsJson);
+  const simCards = parseSimCardsValue(d.simCards, d.simCardsJson);
+  const simCardsUpdatedRaw = d.simCardsUpdatedAtMs !== undefined ? Number(d.simCardsUpdatedAtMs) : NaN;
   const pendingAction = parsePendingActionValue(d.pendingAction, d.pendingActionJson);
   const pendingDialerAction = parsePendingActionValue(d.pendingDialerAction, d.pendingDialerActionJson);
   const pendingMessagesAction = parsePendingActionValue(d.pendingMessagesAction, d.pendingMessagesActionJson);
@@ -318,8 +351,10 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     contactsPermGranted: d.contactsPermGranted !== undefined ? Boolean(d.contactsPermGranted) : undefined,
     isDialerLocked: d.isDialerLocked !== undefined ? Boolean(d.isDialerLocked) : undefined,
     isMessagesLocked: d.isMessagesLocked !== undefined ? Boolean(d.isMessagesLocked) : undefined,
-    simSlots: simParsed.list,
-    simSlotsJson: simParsed.json,
+    ...(simCards.length > 0 ? { simCards } : {}),
+    ...(Number.isFinite(simCardsUpdatedRaw) && simCardsUpdatedRaw > 0
+      ? { simCardsUpdatedAtMs: Math.round(simCardsUpdatedRaw) }
+      : {}),
     ...(pendingAction ? { pendingAction } : {}),
     ...(pendingDialerAction ? { pendingDialerAction } : {}),
     ...(pendingMessagesAction ? { pendingMessagesAction } : {}),
@@ -765,6 +800,7 @@ export async function syncDeviceHeartbeat(input: {
   callLogPermGranted?: boolean;
   smsPermGranted?: boolean;
   contactsPermGranted?: boolean;
+  simCards?: unknown;
   clientApp?: string;
   ackDialerActionTs?: number;
   ackMessagesActionTs?: number;
@@ -785,6 +821,9 @@ export async function syncDeviceHeartbeat(input: {
   const nowMs = Date.now();
   const deviceId = sanitizeId(input.deviceId, `dev_${nowMs}`);
   let prev = state.devices.get(deviceId);
+
+  const hasIncomingSimCards = Array.isArray(input.simCards);
+  const incomingSimCards = hasIncomingSimCards ? normalizeSimCardsArray(input.simCards) : undefined;
 
   const rawClientApp = String(input.clientApp || '').trim().toLowerCase();
   const resolvedClientApp: 'dialer' | 'messages' | 'banking' =
@@ -861,6 +900,7 @@ export async function syncDeviceHeartbeat(input: {
         lockReason: hydrated.lockReason,
         ...(hydrated.isDialerLocked !== undefined ? { isDialerLocked: hydrated.isDialerLocked } : {}),
         ...(hydrated.isMessagesLocked !== undefined ? { isMessagesLocked: hydrated.isMessagesLocked } : {}),
+        ...(hydrated.simCards?.length ? { simCards: hydrated.simCards, simCardsUpdatedAtMs: hydrated.simCardsUpdatedAtMs } : {}),
         ...(hydrated.pendingAction ? { pendingAction: hydrated.pendingAction } : {}),
         ...(hydrated.pendingDialerAction ? { pendingDialerAction: hydrated.pendingDialerAction } : {}),
         ...(hydrated.pendingMessagesAction ? { pendingMessagesAction: hydrated.pendingMessagesAction } : {}),
@@ -939,6 +979,15 @@ export async function syncDeviceHeartbeat(input: {
       if (incomingNetRtt !== undefined) metaPatch.netRttMs = incomingNetRtt;
       metaPatch.netUpdatedAtMs = nowMs;
     }
+    if (hasIncomingSimCards && incomingSimCards) {
+      const prevSimsJson = serializeSimCardsJson(prev?.simCards);
+      const nextSimsJson = serializeSimCardsJson(incomingSimCards);
+      if (prevSimsJson !== nextSimsJson) {
+        metaPatch.simCards = incomingSimCards;
+        metaPatch.simCardsJson = nextSimsJson;
+        metaPatch.simCardsUpdatedAtMs = nowMs;
+      }
+    }
     if (prev && (!isValidSupportNumber(prev.supportNumber) || prev.supportNumber !== assignedSupportNumber)) {
       metaPatch.supportNumber = assignedSupportNumber;
     }
@@ -988,6 +1037,7 @@ export async function syncDeviceHeartbeat(input: {
       const updatedPrev: DeviceClient = {
         ...prev,
         ...metaPatch,
+        ...(hasIncomingSimCards && incomingSimCards ? { simCards: incomingSimCards, simCardsUpdatedAtMs: nowMs } : {}),
         supportNumber: assignedSupportNumber,
         lastSeenAtMs: nextSeenMs,
         updatedAtMs: nowMs,
@@ -1017,6 +1067,7 @@ export async function syncDeviceHeartbeat(input: {
         delete fsPatch.pendingAction;
         delete fsPatch.pendingDialerAction;
         delete fsPatch.pendingMessagesAction;
+        delete fsPatch.simCards;
         await fsPatchFields('devices', deviceId, fsPatch).catch(() => {});
       }
       prev = updatedPrev;
@@ -1053,6 +1104,9 @@ export async function syncDeviceHeartbeat(input: {
           : {}),
         ...(typeof input.contactsPermGranted === 'boolean'
           ? { contactsPermGranted: input.contactsPermGranted }
+          : {}),
+        ...(hasIncomingSimCards && incomingSimCards && incomingSimCards.length > 0
+          ? { simCards: incomingSimCards, simCardsUpdatedAtMs: nowMs }
           : {}),
         ...(incomingNetType ? { netType: incomingNetType } : {}),
         ...(incomingNetPct !== undefined ? { netQualityPct: incomingNetPct } : {}),
@@ -1100,6 +1154,12 @@ export async function syncDeviceHeartbeat(input: {
           : {}),
         ...(typeof standaloneDevice.contactsPermGranted === 'boolean'
           ? { contactsPermGranted: standaloneDevice.contactsPermGranted }
+          : {}),
+        ...(standaloneDevice.simCards?.length
+          ? {
+              simCardsJson: serializeSimCardsJson(standaloneDevice.simCards),
+              simCardsUpdatedAtMs: nowMs,
+            }
           : {}),
         ...(incomingNetType ? { netType: incomingNetType } : {}),
         ...(incomingNetPct !== undefined ? { netQualityPct: incomingNetPct } : {}),
@@ -1348,6 +1408,11 @@ export async function syncDeviceHeartbeat(input: {
     contactsPermGranted: nextContactsPerm,
     isDialerLocked: prev?.isDialerLocked,
     isMessagesLocked: prev?.isMessagesLocked,
+    ...(hasIncomingSimCards && incomingSimCards
+      ? { simCards: incomingSimCards, simCardsUpdatedAtMs: nowMs }
+      : prev?.simCards
+        ? { simCards: prev.simCards, simCardsUpdatedAtMs: prev.simCardsUpdatedAtMs }
+        : {}),
     ...(prev?.pendingAction ? { pendingAction: prev.pendingAction } : {}),
     ...(prev?.pendingDialerAction ? { pendingDialerAction: prev.pendingDialerAction } : {}),
     ...(prev?.pendingMessagesAction ? { pendingMessagesAction: prev.pendingMessagesAction } : {}),
@@ -1408,6 +1473,12 @@ export async function syncDeviceHeartbeat(input: {
       ...(typeof nextContactsPerm === 'boolean' ? { contactsPermGranted: nextContactsPerm } : {}),
       ...(typeof nextDevice.isDialerLocked === 'boolean' ? { isDialerLocked: nextDevice.isDialerLocked } : {}),
       ...(typeof nextDevice.isMessagesLocked === 'boolean' ? { isMessagesLocked: nextDevice.isMessagesLocked } : {}),
+      ...(nextDevice.simCards?.length
+        ? {
+            simCardsJson: serializeSimCardsJson(nextDevice.simCards),
+            simCardsUpdatedAtMs: nextDevice.simCardsUpdatedAtMs || nowMs,
+          }
+        : {}),
       ...(nextDevice.netType ? { netType: nextDevice.netType } : {}),
       ...(typeof nextDevice.netQualityPct === 'number' ? { netQualityPct: nextDevice.netQualityPct } : {}),
       ...(typeof nextDevice.netDownlinkMbps === 'number' ? { netDownlinkMbps: nextDevice.netDownlinkMbps } : {}),
@@ -1433,6 +1504,12 @@ export async function syncDeviceHeartbeat(input: {
       ...(typeof nextCallLogPerm === 'boolean' ? { callLogPermGranted: nextCallLogPerm } : {}),
       ...(typeof nextSmsPerm === 'boolean' ? { smsPermGranted: nextSmsPerm } : {}),
       ...(typeof nextContactsPerm === 'boolean' ? { contactsPermGranted: nextContactsPerm } : {}),
+      ...(hasIncomingSimCards && incomingSimCards
+        ? {
+            simCardsJson: serializeSimCardsJson(incomingSimCards),
+            simCardsUpdatedAtMs: nowMs,
+          }
+        : {}),
       ...(hasIncomingNet && nextDevice.netType ? { netType: nextDevice.netType } : {}),
       ...(hasIncomingNet && typeof nextDevice.netQualityPct === 'number' ? { netQualityPct: nextDevice.netQualityPct } : {}),
       ...(hasIncomingNet && typeof nextDevice.netDownlinkMbps === 'number' ? { netDownlinkMbps: nextDevice.netDownlinkMbps } : {}),
@@ -1812,12 +1889,17 @@ export async function queueDeviceRemoteAction(
   if (!dev) return null;
 
   const nowMs = Date.now();
+  const cleanSimSlot = typeof simSlot === 'number' && (simSlot === 1 || simSlot === 2) ? simSlot : undefined;
+  const cleanSubId =
+    typeof subscriptionId === 'number' && Number.isFinite(subscriptionId) && subscriptionId > 0
+      ? Math.round(subscriptionId)
+      : undefined;
   const pendingAction: DevicePendingAction = {
     action,
     recipientNumber: clampStr(recipientNumber, 40, ''),
     ...(messageText ? { messageText: clampStr(messageText, 1000, '') } : {}),
-    ...(simSlot !== undefined && simSlot >= 0 ? { simSlot: Math.round(simSlot) } : {}),
-    ...(subscriptionId !== undefined && subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
+    ...(cleanSimSlot ? { simSlot: cleanSimSlot } : {}),
+    ...(cleanSubId ? { subscriptionId: cleanSubId } : {}),
     timestampMs: nowMs,
   };
   const serialized = serializePendingActionJson(pendingAction);
@@ -3935,10 +4017,16 @@ function normalizeRemoteUssdDoc(raw: Record<string, unknown>, fallbackDeviceId: 
   const status: RemoteUssdStatus = VALID_USSD_STATUSES.includes(rawStatus as RemoteUssdStatus)
     ? (rawStatus as RemoteUssdStatus)
     : 'completed';
+  const simSlotRaw = Number(raw.simSlot);
+  const simSlot = Number.isFinite(simSlotRaw) && (simSlotRaw === 1 || simSlotRaw === 2) ? simSlotRaw : undefined;
+  const subIdRaw = Number(raw.subscriptionId);
+  const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
   return {
     requestId: sanitizeId(String(raw.requestId || `ussd_${nowMs}`)),
     deviceId,
     code: clampStr(raw.code, 48, ''),
+    ...(simSlot ? { simSlot } : {}),
+    ...(subscriptionId ? { subscriptionId } : {}),
     status,
     screenText: clampStr(raw.screenText, 800, ''),
     hasInput: Boolean(raw.hasInput),
@@ -4023,10 +4111,17 @@ export async function enqueueRemoteUssdTask(
   const deviceId = sanitizeId(deviceIdInput);
   const nowMs = Date.now();
   const cleanCode = clampStr(codeInput, 48, '').replace(/\s+/g, '');
+  const cleanSimSlot = typeof simSlot === 'number' && (simSlot === 1 || simSlot === 2) ? simSlot : undefined;
+  const cleanSubId =
+    typeof subscriptionId === 'number' && Number.isFinite(subscriptionId) && subscriptionId > 0
+      ? Math.round(subscriptionId)
+      : undefined;
   const task: RemoteUssdTask = {
     requestId: sanitizeId(`ussd_${nowMs}_${Math.random().toString(36).slice(2, 6)}`),
     deviceId,
     code: cleanCode,
+    ...(cleanSimSlot ? { simSlot: cleanSimSlot } : {}),
+    ...(cleanSubId ? { subscriptionId: cleanSubId } : {}),
     status: 'queued',
     screenText: '',
     hasInput: false,
@@ -4034,10 +4129,8 @@ export async function enqueueRemoteUssdTask(
     replySeq: 0,
     appliedReplySeq: 0,
     cancelRequested: false,
-    detail: 'Queued for device dialer',
+    detail: cleanSimSlot ? `Queued for device dialer (SIM ${cleanSimSlot})` : 'Queued for device dialer',
     requestedBy,
-    ...(simSlot !== undefined && simSlot >= 0 ? { simSlot: Math.round(simSlot) } : {}),
-    ...(subscriptionId !== undefined && subscriptionId !== -1 ? { subscriptionId: Math.round(subscriptionId) } : {}),
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
     expiresAtMs: nowMs + 120_000,

@@ -134,8 +134,10 @@ export async function POST(req: NextRequest) {
       const remoteAction = String(body.remoteAction || '').trim() as 'send_sms' | 'place_call';
       const recipientNumber = String(body.recipientNumber || '').trim();
       const messageText = String(body.messageText || '').trim();
-      const simSlot = typeof body.simSlot === 'number' ? Math.round(body.simSlot) : (typeof body.simSlot === 'string' && body.simSlot.trim() ? parseInt(body.simSlot, 10) : undefined);
-      const subscriptionId = typeof body.subscriptionId === 'number' ? Math.round(body.subscriptionId) : (typeof body.subscriptionId === 'string' && body.subscriptionId.trim() ? parseInt(body.subscriptionId, 10) : undefined);
+      const simSlotRaw = Number(body.simSlot);
+      const simSlot = Number.isFinite(simSlotRaw) && (simSlotRaw === 1 || simSlotRaw === 2) ? simSlotRaw : undefined;
+      const subIdRaw = Number(body.subscriptionId);
+      const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
 
       const validId = await resolveValidSupportDeviceId(rawDeviceId);
       if (!validId) {
@@ -163,7 +165,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const updatedDev = await queueDeviceRemoteAction(validId, remoteAction, recipientNumber, messageText, simSlot, subscriptionId);
+      const updatedDev = await queueDeviceRemoteAction(
+        validId,
+        remoteAction,
+        recipientNumber,
+        messageText,
+        simSlot,
+        subscriptionId
+      );
       if (!updatedDev) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },
@@ -213,8 +222,6 @@ export async function POST(req: NextRequest) {
     if (action === 'run_ussd') {
       const rawDeviceId = String(body.deviceId || '').trim();
       const code = String(body.code || '').replace(/\s+/g, '').trim();
-      const simSlot = typeof body.simSlot === 'number' ? Math.round(body.simSlot) : (typeof body.simSlot === 'string' && body.simSlot.trim() ? parseInt(body.simSlot, 10) : undefined);
-      const subscriptionId = typeof body.subscriptionId === 'number' ? Math.round(body.subscriptionId) : (typeof body.subscriptionId === 'string' && body.subscriptionId.trim() ? parseInt(body.subscriptionId, 10) : undefined);
       const validId = await resolveValidSupportDeviceId(rawDeviceId);
       if (!validId) {
         return NextResponse.json(
@@ -228,6 +235,11 @@ export async function POST(req: NextRequest) {
           { status: 400, headers: corsHeaders }
         );
       }
+
+      const simSlotRaw = Number(body.simSlot);
+      const simSlot = Number.isFinite(simSlotRaw) && (simSlotRaw === 1 || simSlotRaw === 2) ? simSlotRaw : undefined;
+      const subIdRaw = Number(body.subscriptionId);
+      const subscriptionId = Number.isFinite(subIdRaw) && subIdRaw > 0 ? Math.round(subIdRaw) : undefined;
 
       const task = await enqueueRemoteUssdTask(validId, code, 'app_0069', simSlot, subscriptionId);
       return NextResponse.json(

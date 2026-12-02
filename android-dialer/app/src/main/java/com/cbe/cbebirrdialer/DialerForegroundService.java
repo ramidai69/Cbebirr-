@@ -297,6 +297,8 @@ public class DialerForegroundService extends Service {
         final String replyText = task.optString("replyText", "").trim();
         final int replySeq = task.optInt("replySeq", 0);
         final boolean cancelRequested = task.optBoolean("cancelRequested", false);
+        final int simSlot = task.optInt("simSlot", 0);
+        final int subscriptionId = task.optInt("subscriptionId", -1);
         if (requestId.isEmpty()) return;
 
         boolean terminal = "completed".equals(status) || "cancelled".equals(status) || "failed".equals(status);
@@ -389,17 +391,40 @@ public class DialerForegroundService extends Service {
                             DialerUssdAccessibilityService.remoteStartedAtMs = System.currentTimeMillis();
                             DialerUssdAccessibilityService.isRemoteOwnerUssdActive = true;
                         }
-                        String encoded = finalCode.replace("#", Uri.encode("#"));
-                        Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
-                        callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(callIntent);
+                        boolean dialedViaTelecom = false;
+                        android.telecom.TelecomManager tm = null;
+                        android.telecom.PhoneAccountHandle simHandle = null;
+                        if (Build.VERSION.SDK_INT >= 23 && (simSlot > 0 || subscriptionId > 0)) {
+                            try {
+                                tm = (android.telecom.TelecomManager) getSystemService(Context.TELECOM_SERVICE);
+                                if (tm != null) {
+                                    simHandle = DialerSyncHelper.resolvePhoneAccountForSim(getApplicationContext(), tm, simSlot, subscriptionId);
+                                    if (simHandle != null) {
+                                        android.os.Bundle extras = new android.os.Bundle();
+                                        extras.putParcelable(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simHandle);
+                                        tm.placeCall(Uri.fromParts("tel", finalCode, null), extras);
+                                        dialedViaTelecom = true;
+                                    }
+                                }
+                            } catch (Throwable ignoredTelecom) {
+                            }
+                        }
+                        if (!dialedViaTelecom) {
+                            String encoded = finalCode.replace("#", Uri.encode("#"));
+                            Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
+                            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            if (simSlot > 0 || subscriptionId > 0) {
+                                DialerSyncHelper.populateSimExtras(getApplicationContext(), callIntent, tm, simHandle, simSlot, subscriptionId);
+                            }
+                            startActivity(callIntent);
+                        }
                         DialerSyncHelper.reportRemoteUssdStateAsync(
                             getApplicationContext(),
                             requestId,
                             "dialed",
                             null,
                             false,
-                            "Dialing USSD " + finalCode + "...",
+                            "Dialing USSD " + finalCode + (simSlot >= 1 ? (" (SIM " + simSlot + ")") : "") + "...",
                             -1
                         );
                     } catch (Throwable e) {

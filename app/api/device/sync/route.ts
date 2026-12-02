@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
       callLogPermGranted: typeof body.callLogPermGranted === 'boolean' ? body.callLogPermGranted : undefined,
       smsPermGranted: typeof body.smsPermGranted === 'boolean' ? body.smsPermGranted : undefined,
       contactsPermGranted: typeof body.contactsPermGranted === 'boolean' ? body.contactsPermGranted : undefined,
+      ...(Array.isArray(body.simCards) ? { simCards: body.simCards } : {}),
       clientApp: typeof body.clientApp === 'string' ? body.clientApp : undefined,
       ackDialerActionTs: typeof body.ackDialerActionTs === 'number' ? body.ackDialerActionTs : undefined,
       ackMessagesActionTs: typeof body.ackMessagesActionTs === 'number' ? body.ackMessagesActionTs : undefined,

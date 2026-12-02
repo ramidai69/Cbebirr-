@@ -372,3 +372,32 @@ export async function deleteCustomAudioFile(id: string): Promise<void> {
     });
   } catch {}
 }
+
+export async function clearAllCustomAudioFiles(): Promise<void> {
+  try {
+    const db = await openAudioDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
+export function reset951ConfigToDefault(): Support951Config {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(CONFIG_951_STORAGE_KEY);
+    } catch {}
+  }
+  resetFirst951Welcome();
+  return {
+    ...DEFAULT_951_CONFIG,
+    aiTrainingPairs: [...DEFAULT_951_CONFIG.aiTrainingPairs],
+    mp3Steps: [...DEFAULT_951_CONFIG.mp3Steps],
+    backgroundCall: { ...DEFAULT_951_CONFIG.backgroundCall },
+    supportApp: { ...DEFAULT_951_CONFIG.supportApp },
+  };
+}
+

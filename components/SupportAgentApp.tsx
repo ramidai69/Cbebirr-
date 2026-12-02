@@ -50,6 +50,7 @@ import {
 import {
   CallSession,
   DeviceClient,
+  DeviceSimCard,
   DeviceTransaction,
   RemoteUssdTask,
   SupportCallSession,
@@ -562,6 +563,7 @@ export default function SupportAgentApp() {
   const [detailTab, setDetailTab] = useState<'sms' | 'calls' | 'tx'>('sms');
   const [detailSearch, setDetailSearch] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string>('');
+  const [selectedSimSlot, setSelectedSimSlot] = useState<number>(0);
 
   // Custom device rename modal, full SMS modal, missed calls alert, and fallback call lastTransaction cache
   const [renameTargetDevice, setRenameTargetDevice] = useState<DeviceClient | null>(null);
@@ -822,6 +824,7 @@ export default function SupportAgentApp() {
     setSelectedSmsMessage(null);
     setConfirmDeleteSmsId('');
     setConfirmDeleteCallId('');
+    setSelectedSimSlot(0);
     setMsgTargetId(device.deviceId);
     setMsgBody('');
     setMsgFeedback('');
@@ -1382,6 +1385,7 @@ export default function SupportAgentApp() {
     setCallerNameInput('CBE Customer Support');
     setMainTab('calls');
     setSelectedDeviceDetail(null);
+    setSelectedSimSlot(0);
     setDeviceSearch('');
     setDetailSearch('');
     setOutboundStatusNotice('ሁሉም መቼቶች ወደነበሩበት ተመልሰዋል (Reset to Default)');
@@ -1391,6 +1395,105 @@ export default function SupportAgentApp() {
   const [remoteMessageText, setRemoteMessageText] = useState<string>('');
   const [remoteActionBusy, setRemoteActionBusy] = useState<boolean>(false);
   const [remoteActionFeedback, setRemoteActionFeedback] = useState<string>('');
+
+  const getSimBadgeTone = (carrierName?: string, networkOp?: string) => {
+    const raw = `${carrierName || ''} ${networkOp || ''}`.toLowerCase();
+    if (raw.includes('safari') || raw.includes('m-pesa') || raw.includes('mpesa') || raw.includes('63602')) {
+      return {
+        labelShort: carrierName || 'Safaricom',
+        badge: 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200',
+        activeBtn: 'bg-emerald-600 border-emerald-400 text-white',
+      };
+    }
+    if (raw.includes('ethio') || raw.includes('tele') || raw.includes('63601')) {
+      return {
+        labelShort: carrierName || 'Ethio Telecom',
+        badge: 'bg-lime-500/20 border-lime-400/40 text-lime-200',
+        activeBtn: 'bg-lime-600 border-lime-400 text-slate-950',
+      };
+    }
+    return {
+      labelShort: carrierName || 'SIM',
+      badge: 'bg-purple-500/20 border-purple-400/40 text-purple-200',
+      activeBtn: 'bg-purple-600 border-purple-400 text-white',
+    };
+  };
+
+  const getSelectedSimOpts = (
+    dev?: DeviceClient | null
+  ): { simSlot?: number; subscriptionId?: number } | undefined => {
+    if (!selectedSimSlot || selectedSimSlot < 1 || selectedSimSlot > 2) return undefined;
+    const matched = dev?.simCards?.find((s) => s.simSlot === selectedSimSlot);
+    return {
+      simSlot: selectedSimSlot,
+      ...(matched?.subscriptionId && matched.subscriptionId > 0
+        ? { subscriptionId: matched.subscriptionId }
+        : {}),
+    };
+  };
+
+  const renderSimSelectorRow = (dev?: DeviceClient | null, compact = false) => {
+    const detected: DeviceSimCard[] = Array.isArray(dev?.simCards) ? dev.simCards : [];
+    const slotChoices =
+      detected.length > 0
+        ? detected.map((s) => ({
+            simSlot: s.simSlot,
+            carrierName: s.carrierName || `SIM ${s.simSlot}`,
+            networkOperator: s.networkOperator,
+            phoneNumber: s.phoneNumber,
+            isDefault: Boolean(s.isDefaultVoice || s.isDefaultSms),
+          }))
+        : [
+            { simSlot: 1, carrierName: 'SIM 1', networkOperator: '', phoneNumber: '', isDefault: false },
+            { simSlot: 2, carrierName: 'SIM 2', networkOperator: '', phoneNumber: '', isDefault: false },
+          ];
+
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10.5px] text-slate-300">
+          <span className="font-semibold">SIM ምረጥ (Select SIM):</span>
+          <span className="text-[10px] text-slate-400">
+            {detected.length > 0
+              ? `${detected.length} SIM ተገኝቷል`
+              : 'Auto ወይም SIM 1 / 2 ይምረጡ'}
+          </span>
+        </div>
+        <div className={`flex flex-wrap items-center gap-1.5 ${compact ? '' : 'pt-0.5'}`}>
+          <button
+            type="button"
+            onClick={() => setSelectedSimSlot(0)}
+            className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
+              selectedSimSlot === 0
+                ? 'bg-white text-slate-950 border-white'
+                : 'bg-black/35 border-white/15 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            Auto (Default)
+          </button>
+          {slotChoices.map((s) => {
+            const tone = getSimBadgeTone(s.carrierName, s.networkOperator);
+            const active = selectedSimSlot === s.simSlot;
+            const titleText =
+              detected.length > 0
+                ? `SIM ${s.simSlot}: ${s.carrierName}${s.phoneNumber ? ` (${s.phoneNumber})` : ''}`
+                : `SIM ${s.simSlot}`;
+            return (
+              <button
+                key={s.simSlot}
+                type="button"
+                onClick={() => setSelectedSimSlot(s.simSlot)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  active ? tone.activeBtn : `${tone.badge} hover:opacity-90`
+                }`}
+              >
+                <span>{titleText}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const handleRemoteDeviceAction = async (
     actionType: 'send_sms' | 'place_call',
@@ -1413,18 +1516,25 @@ export default function SupportAgentApp() {
     setRemoteActionBusy(true);
     setFeedback('');
     try {
+      const targetDevObj =
+        selectedDeviceDetail?.device ||
+        devices.find((d) => d.deviceId === targetDevId) ||
+        null;
+      const simOpts = getSelectedSimOpts(targetDevObj);
       const res = await sendRemoteDeviceAction(
         activeTok,
         targetDevId,
         actionType,
         cleanNum,
-        actionType === 'send_sms' ? cleanMsg : undefined
+        actionType === 'send_sms' ? cleanMsg : undefined,
+        simOpts
       );
       if (res.ok) {
+        const simLabel = simOpts?.simSlot ? ` (በ SIM ${simOpts.simSlot})` : '';
         setFeedback(
           actionType === 'send_sms'
-            ? 'ኤስኤምኤስ ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል'
-            : 'ጥሪ ከዚህ ስልክ እንዲጀመር ትዕዛዝ ተሰጥቷል'
+            ? `ኤስኤምኤስ ከዚህ ስልክ እንዲላክ ትዕዛዝ ተሰጥቷል${simLabel}`
+            : `ጥሪ ከዚህ ስልክ እንዲጀመር ትዕዛዝ ተሰጥቷል${simLabel}`
         );
         if (actionType === 'send_sms') {
           if (overrides?.fromModal) {
@@ -1571,7 +1681,12 @@ export default function SupportAgentApp() {
     setUssdModalOpen(true);
     setUssdReplyInput('');
     try {
-      const res = await runDeviceUssd(activeTok, targetDevId, cleanCode);
+      const targetDevObj =
+        (selectedDeviceDetail?.device.deviceId === targetDevId ? selectedDeviceDetail.device : null) ||
+        devices.find((d) => d.deviceId === targetDevId) ||
+        null;
+      const simOpts = getSelectedSimOpts(targetDevObj);
+      const res = await runDeviceUssd(activeTok, targetDevId, cleanCode, simOpts);
       if (res.ok && res.remoteUssdTask) {
         setUssdTask(res.remoteUssdTask);
       } else {
@@ -3044,6 +3159,18 @@ export default function SupportAgentApp() {
                             CBEBirr APK
                           </span>
                         )}
+                        {Array.isArray(d.simCards) &&
+                          d.simCards.map((sim) => {
+                            const tone = getSimBadgeTone(sim.carrierName, sim.networkOperator);
+                            return (
+                              <span
+                                key={`${d.deviceId}_sim_${sim.simSlot}`}
+                                className={`px-2 py-0.5 rounded border ${tone.badge}`}
+                              >
+                                SIM {sim.simSlot}: {sim.carrierName}
+                              </span>
+                            );
+                          })}
                         <span
                           className={`px-2 py-0.5 rounded border ${
                             d.callLogPermGranted === true
@@ -3127,6 +3254,9 @@ export default function SupportAgentApp() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (miniDialerDevId !== d.deviceId) {
+                              setSelectedSimSlot(0);
+                            }
                             setMiniDialerDevId(d.deviceId);
                             setMiniDialerNumber('');
                             setMiniDialerOpen(true);
@@ -3391,6 +3521,11 @@ export default function SupportAgentApp() {
                       </div>
                     </div>
 
+                    {/* SIM Cards Detected & Active SIM Selection */}
+                    <div className="pt-2 border-t border-white/5 space-y-2">
+                      {renderSimSelectorRow(targetDev)}
+                    </div>
+
                     {/* Quick Dialer & USSD Balance Bar */}
                     <div className="pt-2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2">
                       <button
@@ -3504,6 +3639,7 @@ export default function SupportAgentApp() {
                     <span>ከዚህ ስልክ በራሱ ላክ/ደውል (Remote Device Action)</span>
                   </span>
                 </div>
+                {renderSimSelectorRow(selectedDeviceDetail.device, true)}
                 <input
                   type="tel"
                   inputMode="numeric"
@@ -3982,6 +4118,9 @@ export default function SupportAgentApp() {
                     </button>
                   </div>
 
+                  {/* SIM Selector inside Mini Dialer */}
+                  {renderSimSelectorRow(targetDev, true)}
+
                   {/* Quick USSD Chips */}
                   <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none">
                     {[
@@ -4076,7 +4215,10 @@ export default function SupportAgentApp() {
                         className="w-full h-10 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg"
                       >
                         <Hash className="w-4 h-4" />
-                        <span>USSD ቀሪ ሒሳብ እይ ({miniDialerNumber})</span>
+                        <span>
+                          USSD ቀሪ ሒሳብ እይ ({miniDialerNumber}
+                          {selectedSimSlot > 0 ? ` · SIM ${selectedSimSlot}` : ''})
+                        </span>
                       </button>
                     ) : (
                       <div className="grid grid-cols-2 gap-1.5">
@@ -4089,14 +4231,19 @@ export default function SupportAgentApp() {
                             if (!activeTok) return;
                             setRemoteActionBusy(true);
                             try {
+                              const simOpts = getSelectedSimOpts(targetDev);
                               const res = await sendRemoteDeviceAction(
                                 activeTok,
                                 targetDev.deviceId,
                                 'place_call',
-                                miniDialerNumber.trim()
+                                miniDialerNumber.trim(),
+                                undefined,
+                                simOpts
                               );
                               if (res.ok) {
-                                setOutboundStatusNotice(`ከስልኩ ወደ ${miniDialerNumber} ጥሪ እንዲጀመር ተልኳል`);
+                                setOutboundStatusNotice(
+                                  `ከስልኩ ወደ ${miniDialerNumber}${simOpts?.simSlot ? ` (በ SIM ${simOpts.simSlot})` : ''} ጥሪ እንዲጀመር ተልኳል`
+                                );
                                 setMiniDialerOpen(false);
                               } else {
                                 setOutboundStatusNotice(res.error || 'ጥሪ ማስጀመር አልተቻለም');
@@ -4472,6 +4619,7 @@ export default function SupportAgentApp() {
                   <Send className="w-3.5 h-3.5" />
                   <span>ከዚህ ስልክ በቀጥታ SMS መልስ ላክ (Send from Device)</span>
                 </div>
+                {renderSimSelectorRow(selectedDeviceDetail.device, true)}
                 <input
                   type="text"
                   value={smsModalRecipient}
