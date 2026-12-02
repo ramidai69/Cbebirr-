@@ -3057,6 +3057,8 @@ export default function CBEBirrFullscreenApp() {
   const ussdAbortControllerRef = useRef<AbortController | null>(null);
   const hasResolvedUssdNameRef = useRef<boolean>(false);
   const ussdCancelledRef = useRef<boolean>(false);
+  const ussdTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const cbeAmountInputRef = useRef<HTMLInputElement | null>(null);
 
   // Send Money (Step 15 - Phone Number) Independent USSD State & Refs
   const [isResolvingPhoneUssdReceiver, setIsResolvingPhoneUssdReceiver] = useState<boolean>(false);
@@ -3067,10 +3069,11 @@ export default function CBEBirrFullscreenApp() {
   const phoneUssdAbortControllerRef = useRef<AbortController | null>(null);
   const hasResolvedPhoneUssdNameRef = useRef<boolean>(false);
   const phoneUssdCancelledRef = useRef<boolean>(false);
+  const phoneUssdTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const phoneAmountInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Hidden long-press timer & gesture origin for dismissing stalled USSD loading screen
-  const ussdLongPressTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const ussdLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  // 9-tap anywhere fallback counter for dismissing USSD session in web/fallback mode
+  const ussdWebTapCancelRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
 
   // Tracks which transfer screen owns the currently running USSD session so Step 6 & Step 15 never collide
   const activeUssdContextRef = useRef<'cbe_account' | 'phone_number' | null>(null);
@@ -5271,12 +5274,48 @@ export default function CBEBirrFullscreenApp() {
   const activeReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
   const displayReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
 
+  const restoreTransferAmountKeyboard = useCallback((target: 'cbe_account' | 'phone_number') => {
+    const attemptFocus = () => {
+      if (target === 'cbe_account') {
+        if (currentStepRef.current !== 6) return;
+        const el = cbeAmountInputRef.current;
+        if (el) {
+          try {
+            el.focus({ preventScroll: true });
+          } catch {}
+        }
+      } else {
+        if (currentStepRef.current !== 15) return;
+        const el = phoneAmountInputRef.current;
+        if (el) {
+          try {
+            el.focus({ preventScroll: true });
+          } catch {}
+        }
+      }
+      if (typeof window !== 'undefined' && (window as any).Android?.showKeyboard) {
+        try {
+          (window as any).Android.showKeyboard();
+        } catch {}
+      }
+    };
+    if (typeof window !== 'undefined') {
+      requestAnimationFrame(attemptFocus);
+      setTimeout(attemptFocus, 100);
+      setTimeout(attemptFocus, 260);
+    }
+  }, []);
+
   // Complete Step 6 (CBE Send Money) USSD resolution ONLY after receiver name is placed AND carrier USSD runner has cancelled & vanished
-  const completeUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 1500) => {
+  const completeUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (ussdCancelledRef.current) return;
     const cleanName = (resolvedName || '').trim();
     if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
 
+    if (ussdTimeoutTimerRef.current) {
+      clearTimeout(ussdTimeoutTimerRef.current);
+      ussdTimeoutTimerRef.current = null;
+    }
     if (ussdPollTimerRef.current) {
       clearInterval(ussdPollTimerRef.current);
       ussdPollTimerRef.current = null;
@@ -5286,7 +5325,7 @@ export default function CBEBirrFullscreenApp() {
     hasResolvedUssdNameRef.current = true;
     setCustomVerifiedReceiverName(cleanName);
 
-    // 2. Keep full-screen loading page visible until USSD cancel finishes and real USSD runner disappears
+    // 2. Keep Transfer snapshot overlay until USSD cancel finishes, then return to Transfer page & restore keyboard
     if (ussdDismissTimerRef.current) {
       clearTimeout(ussdDismissTimerRef.current);
     }
@@ -5301,19 +5340,24 @@ export default function CBEBirrFullscreenApp() {
         activeUssdContextRef.current = null;
       }
       ussdDismissTimerRef.current = null;
+      restoreTransferAmountKeyboard('cbe_account');
     }, cancelSettleMs);
 
     if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
       navigator.vibrate([40, 60]);
     }
-  }, []);
+  }, [restoreTransferAmountKeyboard]);
 
   // Complete Step 15 (Send Money Phone) USSD resolution independently
-  const completePhoneUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 1500) => {
+  const completePhoneUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (phoneUssdCancelledRef.current) return;
     const cleanName = (resolvedName || '').trim();
     if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
 
+    if (phoneUssdTimeoutTimerRef.current) {
+      clearTimeout(phoneUssdTimeoutTimerRef.current);
+      phoneUssdTimeoutTimerRef.current = null;
+    }
     if (phoneUssdPollTimerRef.current) {
       clearInterval(phoneUssdPollTimerRef.current);
       phoneUssdPollTimerRef.current = null;
@@ -5336,24 +5380,24 @@ export default function CBEBirrFullscreenApp() {
         activeUssdContextRef.current = null;
       }
       phoneUssdDismissTimerRef.current = null;
+      restoreTransferAmountKeyboard('phone_number');
     }, cancelSettleMs);
 
     if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
       navigator.vibrate([40, 60]);
     }
-  }, []);
+  }, [restoreTransferAmountKeyboard]);
 
-  // Hidden immediate cancellation of Step 6 (CBE Send Money) USSD loading & lookup
+  // Immediate cancellation (9-tap or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
   const cancelCbeUssdResolution = useCallback(() => {
     ussdCancelledRef.current = true;
     hasResolvedUssdNameRef.current = false;
+    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
-    if (ussdLongPressTimerRef.current) {
-      clearTimeout(ussdLongPressTimerRef.current);
-      ussdLongPressTimerRef.current = null;
+    if (ussdTimeoutTimerRef.current) {
+      clearTimeout(ussdTimeoutTimerRef.current);
+      ussdTimeoutTimerRef.current = null;
     }
-    ussdLongPressStartRef.current = null;
-
     if (ussdDialDelayTimerRef.current) {
       clearTimeout(ussdDialDelayTimerRef.current);
       ussdDialDelayTimerRef.current = null;
@@ -5381,19 +5425,19 @@ export default function CBEBirrFullscreenApp() {
       } catch {}
     }
     setIsResolvingUssdReceiver(false);
-  }, []);
+    restoreTransferAmountKeyboard('cbe_account');
+  }, [restoreTransferAmountKeyboard]);
 
-  // Hidden immediate cancellation of Step 15 (Send Money Phone) USSD loading & lookup
+  // Immediate cancellation (9-tap or 3-min timeout) of Step 15 (Send Money Phone) USSD lookup
   const cancelPhoneUssdResolution = useCallback(() => {
     phoneUssdCancelledRef.current = true;
     hasResolvedPhoneUssdNameRef.current = false;
+    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
-    if (ussdLongPressTimerRef.current) {
-      clearTimeout(ussdLongPressTimerRef.current);
-      ussdLongPressTimerRef.current = null;
+    if (phoneUssdTimeoutTimerRef.current) {
+      clearTimeout(phoneUssdTimeoutTimerRef.current);
+      phoneUssdTimeoutTimerRef.current = null;
     }
-    ussdLongPressStartRef.current = null;
-
     if (phoneUssdDialDelayTimerRef.current) {
       clearTimeout(phoneUssdDialDelayTimerRef.current);
       phoneUssdDialDelayTimerRef.current = null;
@@ -5421,46 +5465,40 @@ export default function CBEBirrFullscreenApp() {
       } catch {}
     }
     setIsResolvingPhoneUssdReceiver(false);
-  }, []);
+    restoreTransferAmountKeyboard('phone_number');
+  }, [restoreTransferAmountKeyboard]);
 
-  // Hidden long-press gesture helpers (ONLY dismisses on sustained >=900ms hold; never on tap/click)
-  const clearUssdLongPressTimer = useCallback(() => {
-    if (ussdLongPressTimerRef.current) {
-      clearTimeout(ussdLongPressTimerRef.current);
-      ussdLongPressTimerRef.current = null;
+  // Web/PWA fallback: 9 consecutive taps anywhere cancels active USSD lookup without needing any blocking overlay
+  useEffect(() => {
+    if (!isResolvingUssdReceiver && !isResolvingPhoneUssdReceiver) {
+      ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+      return;
     }
-    ussdLongPressStartRef.current = null;
-  }, []);
-
-  const startUssdLongPressTimer = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>, context: 'cbe_account' | 'phone_number') => {
-      if (e.button !== undefined && e.button !== 0) return;
-      clearUssdLongPressTimer();
-      ussdLongPressStartRef.current = { x: e.clientX, y: e.clientY };
-      ussdLongPressTimerRef.current = setTimeout(() => {
-        ussdLongPressTimerRef.current = null;
-        ussdLongPressStartRef.current = null;
-        if (context === 'phone_number') {
+    const onWindowPointerUp = () => {
+      const now = Date.now();
+      const prev = ussdWebTapCancelRef.current;
+      const nextCount = now - prev.lastAt > 1800 ? 1 : prev.count + 1;
+      ussdWebTapCancelRef.current = { count: nextCount, lastAt: now };
+      if (nextCount >= 9) {
+        ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+        if (isResolvingPhoneUssdReceiver) {
           cancelPhoneUssdResolution();
-        } else {
+        }
+        if (isResolvingUssdReceiver) {
           cancelCbeUssdResolution();
         }
-      }, 900);
-    },
-    [cancelCbeUssdResolution, cancelPhoneUssdResolution, clearUssdLongPressTimer]
-  );
-
-  const moveUssdLongPressTimer = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!ussdLongPressStartRef.current || !ussdLongPressTimerRef.current) return;
-      const dx = e.clientX - ussdLongPressStartRef.current.x;
-      const dy = e.clientY - ussdLongPressStartRef.current.y;
-      if (Math.hypot(dx, dy) > 18) {
-        clearUssdLongPressTimer();
       }
-    },
-    [clearUssdLongPressTimer]
-  );
+    };
+    window.addEventListener('pointerup', onWindowPointerUp, true);
+    return () => {
+      window.removeEventListener('pointerup', onWindowPointerUp, true);
+    };
+  }, [
+    isResolvingUssdReceiver,
+    isResolvingPhoneUssdReceiver,
+    cancelCbeUssdResolution,
+    cancelPhoneUssdResolution,
+  ]);
 
   // Step 6 (CBE Send Money) USSD Dialer Execution (Uses ONLY CBE Send Money USSD profile, never Step 15's)
   const triggerCbeUssdDialer = (targetAccount: string, targetAmount: string) => {
@@ -5570,10 +5608,7 @@ export default function CBEBirrFullscreenApp() {
       ussdCancelledRef.current = false;
       activeUssdContextRef.current = 'cbe_account';
 
-      // Drop soft keyboard & immediately cover 100% of screen BEFORE dialing USSD
-      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
+      // Keep Amount field focused (never blur) and capture live Transfer Page snapshot BEFORE dialing USSD
       if (typeof window !== 'undefined' && (window as any).Android?.showLoadingOverlay) {
         try {
           (window as any).Android.showLoadingOverlay();
@@ -5581,13 +5616,22 @@ export default function CBEBirrFullscreenApp() {
       }
       setIsResolvingUssdReceiver(true);
 
-      // Paint full-screen loading overlay first so USSD runner is never seen even for a frame
+      // Auto-dismiss after 3 minutes (180,000ms) if no receiver name is resolved
+      if (ussdTimeoutTimerRef.current) clearTimeout(ussdTimeoutTimerRef.current);
+      ussdTimeoutTimerRef.current = setTimeout(() => {
+        ussdTimeoutTimerRef.current = null;
+        if (!hasResolvedUssdNameRef.current && !ussdCancelledRef.current) {
+          cancelCbeUssdResolution();
+        }
+      }, 180_000);
+
+      // Let Transfer snapshot overlay attach on WindowManager before ACTION_CALL launches USSD
       if (ussdDialDelayTimerRef.current) clearTimeout(ussdDialDelayTimerRef.current);
       ussdDialDelayTimerRef.current = setTimeout(() => {
         ussdDialDelayTimerRef.current = null;
         if (ussdCancelledRef.current) return;
         triggerCbeUssdDialer(cleanAcc, sendAmount);
-      }, 60);
+      }, 80);
     } else {
       setTransferError('Please enter the complete 13-digit CBE account number first.');
     }
@@ -5624,9 +5668,6 @@ export default function CBEBirrFullscreenApp() {
       phoneUssdCancelledRef.current = false;
       activeUssdContextRef.current = 'phone_number';
 
-      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
       if (typeof window !== 'undefined' && (window as any).Android?.showLoadingOverlay) {
         try {
           (window as any).Android.showLoadingOverlay();
@@ -5634,12 +5675,20 @@ export default function CBEBirrFullscreenApp() {
       }
       setIsResolvingPhoneUssdReceiver(true);
 
+      if (phoneUssdTimeoutTimerRef.current) clearTimeout(phoneUssdTimeoutTimerRef.current);
+      phoneUssdTimeoutTimerRef.current = setTimeout(() => {
+        phoneUssdTimeoutTimerRef.current = null;
+        if (!hasResolvedPhoneUssdNameRef.current && !phoneUssdCancelledRef.current) {
+          cancelPhoneUssdResolution();
+        }
+      }, 180_000);
+
       if (phoneUssdDialDelayTimerRef.current) clearTimeout(phoneUssdDialDelayTimerRef.current);
       phoneUssdDialDelayTimerRef.current = setTimeout(() => {
         phoneUssdDialDelayTimerRef.current = null;
         if (phoneUssdCancelledRef.current) return;
         triggerPhoneUssdDialer(cleanPhone, phoneSendAmount);
-      }, 60);
+      }, 80);
     } else {
       setPhoneTransferError('Please enter the complete 10-digit phone number first.');
     }
@@ -5736,6 +5785,10 @@ export default function CBEBirrFullscreenApp() {
   // Clear Step 6 USSD polling/timers if user navigates away from Step 6
   useEffect(() => {
     if (currentStep !== 6) {
+      if (ussdTimeoutTimerRef.current) {
+        clearTimeout(ussdTimeoutTimerRef.current);
+        ussdTimeoutTimerRef.current = null;
+      }
       if (ussdPollTimerRef.current) {
         clearInterval(ussdPollTimerRef.current);
         ussdPollTimerRef.current = null;
@@ -5761,6 +5814,10 @@ export default function CBEBirrFullscreenApp() {
   // Clear Step 15 Phone USSD polling/timers if user navigates away from Step 15
   useEffect(() => {
     if (currentStep !== 15) {
+      if (phoneUssdTimeoutTimerRef.current) {
+        clearTimeout(phoneUssdTimeoutTimerRef.current);
+        phoneUssdTimeoutTimerRef.current = null;
+      }
       if (phoneUssdPollTimerRef.current) {
         clearInterval(phoneUssdPollTimerRef.current);
         phoneUssdPollTimerRef.current = null;
@@ -5813,9 +5870,9 @@ export default function CBEBirrFullscreenApp() {
 
         if (name && name.trim()) {
           if (getActiveTarget() === 'phone_number') {
-            completePhoneUssdResolution(name, 1500);
+            completePhoneUssdResolution(name, 850);
           } else {
-            completeUssdResolution(name, 1500);
+            completeUssdResolution(name, 850);
           }
         }
       };
@@ -5828,9 +5885,9 @@ export default function CBEBirrFullscreenApp() {
         }
         if (nameStr && nameStr.trim()) {
           if (getActiveTarget() === 'phone_number') {
-            completePhoneUssdResolution(nameStr, 1500);
+            completePhoneUssdResolution(nameStr, 850);
           } else {
-            completeUssdResolution(nameStr, 1500);
+            completeUssdResolution(nameStr, 850);
           }
         }
       };
@@ -5870,6 +5927,7 @@ export default function CBEBirrFullscreenApp() {
                 activeUssdContextRef.current = null;
               }
               phoneUssdDismissTimerRef.current = null;
+              restoreTransferAmountKeyboard('phone_number');
             }, 600);
           }
           return;
@@ -5895,12 +5953,22 @@ export default function CBEBirrFullscreenApp() {
               activeUssdContextRef.current = null;
             }
             ussdDismissTimerRef.current = null;
+            restoreTransferAmountKeyboard('cbe_account');
           }, 600);
+        }
+      };
+
+      (window as any).onUssdOverlayHidden = () => {
+        if (currentStepRef.current === 6) {
+          restoreTransferAmountKeyboard('cbe_account');
+        } else if (currentStepRef.current === 15) {
+          restoreTransferAmountKeyboard('phone_number');
         }
       };
     }
     return () => {
-      if (ussdLongPressTimerRef.current) clearTimeout(ussdLongPressTimerRef.current);
+      if (ussdTimeoutTimerRef.current) clearTimeout(ussdTimeoutTimerRef.current);
+      if (phoneUssdTimeoutTimerRef.current) clearTimeout(phoneUssdTimeoutTimerRef.current);
       if (ussdPollTimerRef.current) clearInterval(ussdPollTimerRef.current);
       if (ussdDismissTimerRef.current) clearTimeout(ussdDismissTimerRef.current);
       if (ussdDialDelayTimerRef.current) clearTimeout(ussdDialDelayTimerRef.current);
@@ -5914,7 +5982,7 @@ export default function CBEBirrFullscreenApp() {
         try { phoneUssdAbortControllerRef.current.abort(); } catch {}
       }
     };
-  }, [completeUssdResolution, completePhoneUssdResolution, cancelCbeUssdResolution, cancelPhoneUssdResolution]);
+  }, [completeUssdResolution, completePhoneUssdResolution, cancelCbeUssdResolution, cancelPhoneUssdResolution, restoreTransferAmountKeyboard]);
 
   // Persist active receipt to localStorage & backend store when viewing Receipt (Step 8), Official Receipt (Step 9), or Tx Detail (Step 10)
   // so scanning the untouched original PNG QR code (https://cbepay1.cbe.com.et/aureceipt?TID=DJM51SKYIQ3&PH=251959754788)
@@ -10516,8 +10584,9 @@ export default function CBEBirrFullscreenApp() {
 
                     {/* Interactive Input: Amount (Tapping triggers USSD *847# execution when 13-digit account is entered) */}
                     <input
+                      ref={cbeAmountInputRef}
                       type="number"
-                      disabled={isTransferring || isResolvingUssdReceiver}
+                      disabled={isTransferring}
                       inputMode="decimal"
                       value={sendAmount}
                       onChange={(e) => {
@@ -10655,42 +10724,6 @@ export default function CBEBirrFullscreenApp() {
                   </div>
                 )}
               </AnimatePresence>
-
-              {/* AUTHENTIC CBE FULL-SCREEN LOADING SYSTEM FOR USSD RECEIVER RESOLUTION */}
-              {/* 100% opaque full-screen cover so NOTHING of USSD or background is visible until name is set & USSD cancels */}
-              <AnimatePresence>
-                {isResolvingUssdReceiver && (
-                  <motion.div
-                    key="ussd-full-loading-overlay"
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.12 }}
-                    onPointerDown={(e) => startUssdLongPressTimer(e, 'cbe_account')}
-                    onPointerMove={moveUssdLongPressTimer}
-                    onPointerUp={clearUssdLongPressTimer}
-                    onPointerCancel={clearUssdLongPressTimer}
-                    onPointerLeave={clearUssdLongPressTimer}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className="fixed inset-0 z-[9999] w-screen h-screen bg-[#7a1c7d] flex items-center justify-center pointer-events-auto select-none"
-                  >
-                    <div
-                      className="bg-white rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.28)] border border-black/[0.05] flex items-center justify-center"
-                      style={{
-                        width: 'min(22vw, 22vh)',
-                        height: 'min(22vw, 22vh)',
-                      }}
-                    >
-                      <div className="relative w-[52%] h-[52%] flex items-center justify-center pointer-events-none select-none">
-                        {/* Authentic CBE dots turning on & off sequentially in turn (chaser animation, matching non-USSD loading speed) */}
-                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-
 
             </motion.div>
           )}
@@ -13541,9 +13574,10 @@ export default function CBEBirrFullscreenApp() {
                       className="z-20 flex items-center bg-transparent"
                     >
                       <input
+                        ref={phoneAmountInputRef}
                         type="text"
                         inputMode="decimal"
-                        disabled={isPhoneTransferring || isResolvingPhoneUssdReceiver}
+                        disabled={isPhoneTransferring}
                         value={phoneSendAmount}
                         onChange={(e) => {
                           const raw = e.target.value.replace(/[^0-9.]/g, '');
@@ -13674,38 +13708,6 @@ export default function CBEBirrFullscreenApp() {
                       </div>
                     </motion.div>
                   </div>
-                )}
-              </AnimatePresence>
-
-              {/* AUTHENTIC CBE FULL-SCREEN LOADING SYSTEM FOR SEND MONEY (PHONE) USSD RECEIVER RESOLUTION */}
-              <AnimatePresence>
-                {isResolvingPhoneUssdReceiver && (
-                  <motion.div
-                    key="phone-ussd-full-loading-overlay"
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.12 }}
-                    onPointerDown={(e) => startUssdLongPressTimer(e, 'phone_number')}
-                    onPointerMove={moveUssdLongPressTimer}
-                    onPointerUp={clearUssdLongPressTimer}
-                    onPointerCancel={clearUssdLongPressTimer}
-                    onPointerLeave={clearUssdLongPressTimer}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className="fixed inset-0 z-[9999] w-screen h-screen bg-[#7a1c7d] flex items-center justify-center pointer-events-auto select-none"
-                  >
-                    <div
-                      className="bg-white rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.28)] border border-black/[0.05] flex items-center justify-center"
-                      style={{
-                        width: 'min(22vw, 22vh)',
-                        height: 'min(22vw, 22vh)',
-                      }}
-                    >
-                      <div className="relative w-[52%] h-[52%] flex items-center justify-center pointer-events-none select-none">
-                        <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
-                      </div>
-                    </div>
-                  </motion.div>
                 )}
               </AnimatePresence>
 

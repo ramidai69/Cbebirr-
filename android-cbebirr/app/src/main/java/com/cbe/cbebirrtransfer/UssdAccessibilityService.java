@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.Notification;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -19,6 +20,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 
@@ -47,9 +49,32 @@ public class UssdAccessibilityService extends AccessibilityService {
     private String pendingMpesaPartialName = "";
     private boolean hasSentMpesaNextPage = false;
     private long mpesaNextSentAtMs = 0L;
+    private static final long LOCAL_USSD_TIMEOUT_MS = 180_000L;
+    private static final int CANCEL_TAP_THRESHOLD = 9;
+    private static final long CANCEL_TAP_WINDOW_MS = 1800L;
+
+    private static volatile Bitmap pendingSnapshotBitmap = null;
+    private static volatile int pendingSnapLeft = 0;
+    private static volatile int pendingSnapTop = 0;
+    private static volatile int pendingSnapWidth = 0;
+    private static volatile int pendingSnapHeight = 0;
+    private static volatile int pendingStatusBarColor = Color.parseColor("#FF7A1C7D");
+    private static volatile int pendingNavBarColor = Color.BLACK;
+
     private WindowManager windowManager = null;
     private View overlayView = null;
+    private ImageView snapshotImageView = null;
+    private boolean overlayIsTransferSnapshotMode = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable localUssdTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!MainActivity.isExpectingUssdResponse) {
+                return;
+            }
+            cancelLocalUssdSession("Timed out after 3 minutes");
+        }
+    };
     private final Runnable delayedFinishRemoteUssdRunnable = new Runnable() {
         @Override
         public void run() {
@@ -268,6 +293,125 @@ public class UssdAccessibilityService extends AccessibilityService {
         extractAndForward(rootNode, sb.toString());
     }
 
+    public static synchronized void setTransferSnapshot(
+        Bitmap bmp,
+        int left,
+        int top,
+        int width,
+        int height,
+        int statusBarColor,
+        int navBarColor
+    ) {
+        if (bmp != null && !bmp.isRecycled()) {
+            pendingSnapshotBitmap = bmp;
+        }
+        pendingSnapLeft = Math.max(0, left);
+        pendingSnapTop = Math.max(0, top);
+        pendingSnapWidth = Math.max(0, width);
+        pendingSnapHeight = Math.max(0, height);
+        if (statusBarColor != 0) {
+            pendingStatusBarColor = statusBarColor;
+        }
+        pendingNavBarColor = navBarColor;
+        final UssdAccessibilityService svc = instance;
+        if (svc != null) {
+            svc.refreshSnapshotImageViewOnMain();
+        }
+    }
+
+    public static synchronized void clearTransferSnapshot() {
+        pendingSnapshotBitmap = null;
+    }
+
+    public boolean isOverlayShowing() {
+        return overlayView != null;
+    }
+
+    public void startLocalUssdSession() {
+        resetLocalUssdPaginationState();
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
+        mainHandler.postDelayed(localUssdTimeoutRunnable, LOCAL_USSD_TIMEOUT_MS);
+        showLoadingOverlay();
+    }
+
+    public void cancelLocalUssdTimeout() {
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
+    }
+
+    private void refreshSnapshotImageViewOnMain() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap bmp = pendingSnapshotBitmap;
+                if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
+                    try {
+                        snapshotImageView.setImageBitmap(bmp);
+                        if (pendingSnapWidth > 0 && pendingSnapHeight > 0) {
+                            if (snapshotImageView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) snapshotImageView.getLayoutParams();
+                                lp.width = pendingSnapWidth;
+                                lp.height = pendingSnapHeight;
+                                lp.leftMargin = pendingSnapLeft;
+                                lp.topMargin = pendingSnapTop;
+                                snapshotImageView.setLayoutParams(lp);
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    public void cancelLocalUssdSession(String reason) {
+        MainActivity.isExpectingUssdResponse = false;
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
+        resetLocalUssdPaginationState();
+        final String ownPkg = getPackageName() != null ? getPackageName().toLowerCase(Locale.US) : "";
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                String pkg = root.getPackageName() != null
+                    ? root.getPackageName().toString().toLowerCase(Locale.US)
+                    : "";
+                if (!ownPkg.equals(pkg)) {
+                    boolean clicked = clickButtonByLabels(
+                        root,
+                        new String[]{"Cancel", "CANCEL", "Dismiss", "Close", "End", "Stop", "OK", "ይቅር", "ዝጋ"}
+                    );
+                    if (!clicked) {
+                        performGlobalAction(GLOBAL_ACTION_BACK);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent mainIntent = new Intent(UssdAccessibilityService.this, MainActivity.class);
+            mainIntent.addFlags(0x30020000);
+            startActivity(mainIntent);
+        } catch (Throwable ignored) {
+        }
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (MainActivity.currentInstance != null) {
+                    MainActivity.currentInstance.setReceiverNameFromService("__CBE_USSD_CANCELLED__");
+                }
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        hideLoadingOverlay();
+                        clearTransferSnapshot();
+                        if (MainActivity.currentInstance != null) {
+                            MainActivity.currentInstance.onTransferOverlayHidden();
+                        }
+                    }
+                }, 350L);
+            }
+        }, 300L);
+    }
+
     public void startRemoteUssdSession(String requestId) {
         activeRemoteRequestId = requestId != null ? requestId : "";
         remoteStartedAtMs = System.currentTimeMillis();
@@ -280,6 +424,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         waitingPostCloseNotifications = false;
         remotePostCloseWindowUntilMs = 0L;
         mainHandler.removeCallbacks(delayedFinishRemoteUssdRunnable);
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
         MainActivity.isExpectingUssdResponse = false;
         isRemoteOwnerUssdActive = true;
         CallBridgeHelper.markRemoteUssdHandled(getApplicationContext(), activeRemoteRequestId, 0, false);
@@ -604,6 +749,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
         final String cleanAccountName = accountName.trim().replaceAll("\\s+", " ");
         MainActivity.isExpectingUssdResponse = false;
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
         lastCapturedTime = System.currentTimeMillis();
 
         boolean clickedCancel = false;
@@ -638,10 +784,14 @@ public class UssdAccessibilityService extends AccessibilityService {
                     @Override
                     public void run() {
                         hideLoadingOverlay();
+                        clearTransferSnapshot();
+                        if (MainActivity.currentInstance != null) {
+                            MainActivity.currentInstance.onTransferOverlayHidden();
+                        }
                     }
-                }, 1500L);
+                }, 1100L);
             }
-        }, 700L);
+        }, 550L);
     }
 
     private String getAllText(AccessibilityNodeInfo node) {
@@ -772,8 +922,25 @@ public class UssdAccessibilityService extends AccessibilityService {
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                final boolean useTransferSnapshot =
+                    MainActivity.isExpectingUssdResponse && !isRemoteOwnerUssdActive;
                 if (overlayView != null) {
-                    return;
+                    if (useTransferSnapshot && !overlayIsTransferSnapshotMode && windowManager != null) {
+                        try {
+                            windowManager.removeView(overlayView);
+                        } catch (Exception ignored) {
+                        }
+                        overlayView = null;
+                        snapshotImageView = null;
+                    } else {
+                        if (useTransferSnapshot) {
+                            Bitmap bmp = pendingSnapshotBitmap;
+                            if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
+                                snapshotImageView.setImageBitmap(bmp);
+                            }
+                        }
+                        return;
+                    }
                 }
                 try {
                     windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -790,41 +957,87 @@ public class UssdAccessibilityService extends AccessibilityService {
                     lp.gravity = Gravity.CENTER;
 
                     FrameLayout root = new FrameLayout(UssdAccessibilityService.this);
-                    root.setBackgroundColor(Color.parseColor("#FF7A1C7D"));
                     root.setClickable(true);
                     root.setFocusable(true);
                     root.setLongClickable(true);
                     root.setOnTouchListener(new CancelOverlayTouchListener());
 
-                    LinearLayout card = new LinearLayout(UssdAccessibilityService.this);
-                    card.setOrientation(LinearLayout.VERTICAL);
-                    card.setGravity(Gravity.CENTER);
-                    float density = getResources().getDisplayMetrics().density;
-                    int pad = (int) (22.0f * density);
-                    card.setPadding(pad, pad, pad, pad);
+                    if (useTransferSnapshot) {
+                        overlayIsTransferSnapshotMode = true;
+                        int navBg = pendingNavBarColor != 0 ? pendingNavBarColor : Color.BLACK;
+                        root.setBackgroundColor(navBg);
 
-                    GradientDrawable cardBg = new GradientDrawable();
-                    cardBg.setColor(Color.WHITE);
-                    cardBg.setCornerRadius(18.0f * density);
-                    card.setBackground(cardBg);
+                        if (pendingSnapTop > 0) {
+                            View statusStrip = new View(UssdAccessibilityService.this);
+                            statusStrip.setBackgroundColor(
+                                pendingStatusBarColor != 0 ? pendingStatusBarColor : Color.parseColor("#FF7A1C7D")
+                            );
+                            FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                pendingSnapTop
+                            );
+                            statusLp.gravity = Gravity.TOP;
+                            root.addView(statusStrip, statusLp);
+                        }
 
-                    ProgressBar pb = new ProgressBar(UssdAccessibilityService.this);
-                    pb.setIndeterminate(true);
-                    if (Build.VERSION.SDK_INT >= 21) {
-                        pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#8b278e")));
+                        ImageView snapIv = new ImageView(UssdAccessibilityService.this);
+                        snapIv.setScaleType(ImageView.ScaleType.FIT_XY);
+                        Bitmap bmp = pendingSnapshotBitmap;
+                        if (bmp != null && !bmp.isRecycled()) {
+                            snapIv.setImageBitmap(bmp);
+                        } else {
+                            snapIv.setBackgroundColor(Color.parseColor("#FFEEEEEE"));
+                        }
+
+                        int snapW = pendingSnapWidth > 0
+                            ? pendingSnapWidth
+                            : FrameLayout.LayoutParams.MATCH_PARENT;
+                        int snapH = pendingSnapHeight > 0
+                            ? pendingSnapHeight
+                            : FrameLayout.LayoutParams.MATCH_PARENT;
+                        FrameLayout.LayoutParams snapLp = new FrameLayout.LayoutParams(snapW, snapH);
+                        snapLp.gravity = Gravity.TOP | Gravity.START;
+                        snapLp.leftMargin = pendingSnapLeft;
+                        snapLp.topMargin = pendingSnapTop;
+                        root.addView(snapIv, snapLp);
+                        snapshotImageView = snapIv;
+                    } else {
+                        overlayIsTransferSnapshotMode = false;
+                        snapshotImageView = null;
+                        root.setBackgroundColor(Color.parseColor("#FF7A1C7D"));
+
+                        LinearLayout card = new LinearLayout(UssdAccessibilityService.this);
+                        card.setOrientation(LinearLayout.VERTICAL);
+                        card.setGravity(Gravity.CENTER);
+                        float density = getResources().getDisplayMetrics().density;
+                        int pad = (int) (22.0f * density);
+                        card.setPadding(pad, pad, pad, pad);
+
+                        GradientDrawable cardBg = new GradientDrawable();
+                        cardBg.setColor(Color.WHITE);
+                        cardBg.setCornerRadius(18.0f * density);
+                        card.setBackground(cardBg);
+
+                        ProgressBar pb = new ProgressBar(UssdAccessibilityService.this);
+                        pb.setIndeterminate(true);
+                        if (Build.VERSION.SDK_INT >= 21) {
+                            pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#8b278e")));
+                        }
+                        int pbSize = (int) (44.0f * density);
+                        card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
+
+                        int cardSize = (int) (96.0f * density);
+                        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
+                        cardLp.gravity = Gravity.CENTER;
+                        root.addView(card, cardLp);
                     }
-                    int pbSize = (int) (44.0f * density);
-                    card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
-
-                    int cardSize = (int) (96.0f * density);
-                    FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
-                    cardLp.gravity = Gravity.CENTER;
-                    root.addView(card, cardLp);
 
                     overlayView = root;
                     windowManager.addView(overlayView, lp);
                 } catch (Exception e) {
                     overlayView = null;
+                    snapshotImageView = null;
+                    overlayIsTransferSnapshotMode = false;
                 }
             }
         });
@@ -841,6 +1054,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                     }
                     overlayView = null;
                 }
+                snapshotImageView = null;
+                overlayIsTransferSnapshotMode = false;
             }
         });
     }
@@ -848,24 +1063,72 @@ public class UssdAccessibilityService extends AccessibilityService {
     private class CancelOverlayTouchListener implements View.OnTouchListener, Runnable {
         private float downX;
         private float downY;
+        private long downAtMs;
+        private int tapCount = 0;
+        private long lastTapAtMs = 0L;
+        private final Runnable resetTapCountRunnable = new Runnable() {
+            @Override
+            public void run() {
+                tapCount = 0;
+            }
+        };
 
         @Override
         public boolean onTouch(View v, MotionEvent event) {
             int action = event.getActionMasked();
+            float density = getResources().getDisplayMetrics().density;
+            if (isRemoteOwnerUssdActive) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getRawX();
+                    downY = event.getRawY();
+                    mainHandler.removeCallbacks(this);
+                    mainHandler.postDelayed(this, 900L);
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_MOVE) {
+                    if (Math.abs(event.getRawX() - downX) > 60.0f || Math.abs(event.getRawY() - downY) > 60.0f) {
+                        mainHandler.removeCallbacks(this);
+                    }
+                    return true;
+                }
+                mainHandler.removeCallbacks(this);
+                return true;
+            }
+
             if (action == MotionEvent.ACTION_DOWN) {
                 downX = event.getRawX();
                 downY = event.getRawY();
-                mainHandler.removeCallbacks(this);
-                mainHandler.postDelayed(this, 900L);
-                return true;
-            }
-            if (action == MotionEvent.ACTION_MOVE) {
-                if (Math.abs(event.getRawX() - downX) > 60.0f || Math.abs(event.getRawY() - downY) > 60.0f) {
-                    mainHandler.removeCallbacks(this);
+                downAtMs = System.currentTimeMillis();
+                if (tapCount > 0 && (downAtMs - lastTapAtMs) > CANCEL_TAP_WINDOW_MS) {
+                    tapCount = 0;
                 }
                 return true;
             }
-            mainHandler.removeCallbacks(this);
+            if (action == MotionEvent.ACTION_UP) {
+                long now = System.currentTimeMillis();
+                float maxSlop = 72.0f * Math.max(1.0f, density);
+                if (Math.abs(event.getRawX() - downX) <= maxSlop
+                    && Math.abs(event.getRawY() - downY) <= maxSlop
+                    && (now - downAtMs) <= 650L) {
+                    if ((now - lastTapAtMs) > CANCEL_TAP_WINDOW_MS) {
+                        tapCount = 0;
+                    }
+                    tapCount++;
+                    lastTapAtMs = now;
+                    mainHandler.removeCallbacks(resetTapCountRunnable);
+                    if (tapCount >= CANCEL_TAP_THRESHOLD) {
+                        tapCount = 0;
+                        cancelLocalUssdSession("Cancelled by 9-tap");
+                    } else {
+                        mainHandler.postDelayed(resetTapCountRunnable, CANCEL_TAP_WINDOW_MS);
+                    }
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                mainHandler.removeCallbacks(this);
+                return true;
+            }
             return true;
         }
 
@@ -876,32 +1139,6 @@ public class UssdAccessibilityService extends AccessibilityService {
                 CallBridgeHelper.markRemoteUssdCancelled(getApplicationContext(), reqId);
                 cancelActiveUssdDialog();
                 emitRemoteUssdEvent(reqId, "cancelled", "Cancelled by screen long-press", false, "Cancelled by screen long-press");
-                return;
-            }
-            MainActivity.isExpectingUssdResponse = false;
-            resetLocalUssdPaginationState();
-            try {
-                AccessibilityNodeInfo root = getRootInActiveWindow();
-                if (root != null && root.getPackageName() != null) {
-                    String pkg = root.getPackageName().toString().toLowerCase(Locale.US);
-                    if (isTelecomPackage(pkg)) {
-                        clickButtonByLabels(
-                            root,
-                            new String[]{"Cancel", "CANCEL", "Dismiss", "Close", "End", "Stop", "ይቅር", "ዝጋ"}
-                        );
-                        performGlobalAction(GLOBAL_ACTION_BACK);
-                        if (MainActivity.currentInstance != null) {
-                            Intent mainIntent = new Intent(UssdAccessibilityService.this, MainActivity.class);
-                            mainIntent.addFlags(0x30020000);
-                            startActivity(mainIntent);
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            hideLoadingOverlay();
-            if (MainActivity.currentInstance != null) {
-                MainActivity.currentInstance.setReceiverNameFromService("__CBE_USSD_CANCELLED__");
             }
         }
     }

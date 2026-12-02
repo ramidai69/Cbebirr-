@@ -10,16 +10,24 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Rect;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.telephony.TelephonyManager;
 import android.util.Base64;
+import android.view.PixelCopy;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -53,6 +61,8 @@ public class MainActivity extends Activity {
     public static volatile boolean isExpectingUssdResponse = false;
     public static volatile long ussdRequestTimestamp = 0L;
 
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingDialRunnable = null;
     private WebView webView;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -258,7 +268,100 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void executeSilentUssd(String ussdCode, String rawTelUri) {
+    private void captureTransferSnapshotAndShowOverlay(final Runnable onReady) {
+        if (webView == null) {
+            if (onReady != null) onReady.run();
+            return;
+        }
+        final int w = webView.getWidth();
+        final int h = webView.getHeight();
+        final int[] loc = new int[2];
+        webView.getLocationOnScreen(loc);
+        int statusColor = Color.parseColor("#FF7A1C7D");
+        int navColor = Color.BLACK;
+        if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
+            statusColor = getWindow().getStatusBarColor();
+            navColor = getWindow().getNavigationBarColor();
+        }
+        final int finalStatusColor = statusColor;
+        final int finalNavColor = navColor;
+
+        if (w > 0 && h > 0) {
+            try {
+                Bitmap syncBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(syncBmp);
+                webView.draw(canvas);
+                UssdAccessibilityService.setTransferSnapshot(
+                    syncBmp,
+                    loc[0],
+                    loc[1],
+                    w,
+                    h,
+                    finalStatusColor,
+                    finalNavColor
+                );
+            } catch (Throwable ignored) {
+            }
+
+            if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
+                try {
+                    final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+                    PixelCopy.request(
+                        getWindow(),
+                        rect,
+                        gpuBmp,
+                        new PixelCopy.OnPixelCopyFinishedListener() {
+                            @Override
+                            public void onPixelCopyFinished(int copyResult) {
+                                if (copyResult == PixelCopy.SUCCESS && isExpectingUssdResponse) {
+                                    UssdAccessibilityService.setTransferSnapshot(
+                                        gpuBmp,
+                                        loc[0],
+                                        loc[1],
+                                        w,
+                                        h,
+                                        finalStatusColor,
+                                        finalNavColor
+                                    );
+                                }
+                            }
+                        },
+                        uiHandler
+                    );
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        UssdAccessibilityService svc = UssdAccessibilityService.instance;
+        boolean alreadyShowing = svc != null && svc.isOverlayShowing();
+        if (svc != null) {
+            svc.startLocalUssdSession();
+        }
+
+        if (onReady != null) {
+            if (alreadyShowing) {
+                onReady.run();
+            } else {
+                if (pendingDialRunnable != null) {
+                    uiHandler.removeCallbacks(pendingDialRunnable);
+                }
+                pendingDialRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        pendingDialRunnable = null;
+                        if (isExpectingUssdResponse) {
+                            onReady.run();
+                        }
+                    }
+                };
+                uiHandler.postDelayed(pendingDialRunnable, 70L);
+            }
+        }
+    }
+
+    private void executeSilentUssd(String ussdCode, final String rawTelUri) {
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             checkPermissions();
@@ -266,29 +369,22 @@ public class MainActivity extends Activity {
         }
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
-        if (UssdAccessibilityService.instance != null) {
-            UssdAccessibilityService.instance.resetLocalUssdPaginationState();
-            UssdAccessibilityService.instance.showLoadingOverlay();
-        }
         if (ussdCode != null && !ussdCode.contains("*1*2*") && ussdCode.startsWith("*847*")) {
             String stripped = ussdCode.replace("*847*", "").replace("#", "");
             String unusedNormalized = "*847*1*2*" + stripped + "#";
             if (unusedNormalized.isEmpty()) return;
         }
-        TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
-        if (tm == null) {
-            fallbackActionCall(rawTelUri);
-        } else {
-            fallbackActionCall(rawTelUri);
-        }
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall(rawTelUri);
+            }
+        });
     }
 
     private void fallbackActionCall(String rawTelUri) {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
-        if (UssdAccessibilityService.instance != null) {
-            UssdAccessibilityService.instance.showLoadingOverlay();
-        }
         try {
             String dialUri = (rawTelUri != null && rawTelUri.startsWith("tel:"))
                 ? rawTelUri
@@ -299,7 +395,9 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             isExpectingUssdResponse = false;
             if (UssdAccessibilityService.instance != null) {
+                UssdAccessibilityService.instance.cancelLocalUssdTimeout();
                 UssdAccessibilityService.instance.hideLoadingOverlay();
+                UssdAccessibilityService.clearTransferSnapshot();
             }
             Toast.makeText(this, "Could not dial: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
@@ -329,6 +427,37 @@ public class MainActivity extends Activity {
 
     public void setReceiverNameFromService(String name) {
         injectReceiverName(name);
+    }
+
+    public void restoreWebViewKeyboard() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                try {
+                    webView.requestFocus();
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public void onTransferOverlayHidden() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                try {
+                    String js = "if (typeof window.onUssdOverlayHidden === 'function') { window.onUssdOverlayHidden(); }";
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     public void notifyDialerTxApplied() {
@@ -556,7 +685,7 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         CallBridgeHelper.setMainActivityForeground(this, false);
-        if (System.currentTimeMillis() - ussdRequestTimestamp > 12000L) {
+        if (System.currentTimeMillis() - ussdRequestTimestamp > 185000L) {
             isExpectingUssdResponse = false;
         }
     }
@@ -633,23 +762,40 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void showLoadingOverlay() {
-            MainActivity.isExpectingUssdResponse = true;
-            MainActivity.ussdRequestTimestamp = System.currentTimeMillis();
-            UssdAccessibilityService svc = UssdAccessibilityService.instance;
-            if (svc != null) {
-                svc.resetLocalUssdPaginationState();
-                svc.showLoadingOverlay();
-            }
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.isExpectingUssdResponse = true;
+                    MainActivity.ussdRequestTimestamp = System.currentTimeMillis();
+                    MainActivity.this.captureTransferSnapshotAndShowOverlay(null);
+                }
+            });
         }
 
         @JavascriptInterface
         public void hideLoadingOverlay() {
             MainActivity.isExpectingUssdResponse = false;
+            uiHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (pendingDialRunnable != null) {
+                        uiHandler.removeCallbacks(pendingDialRunnable);
+                        pendingDialRunnable = null;
+                    }
+                }
+            });
             UssdAccessibilityService svc = UssdAccessibilityService.instance;
             if (svc != null) {
+                svc.cancelLocalUssdTimeout();
                 svc.resetLocalUssdPaginationState();
                 svc.hideLoadingOverlay();
             }
+            UssdAccessibilityService.clearTransferSnapshot();
+        }
+
+        @JavascriptInterface
+        public void showKeyboard() {
+            MainActivity.this.restoreWebViewKeyboard();
         }
 
         @JavascriptInterface
