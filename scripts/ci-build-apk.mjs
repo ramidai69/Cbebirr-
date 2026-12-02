@@ -467,6 +467,8 @@ if (fs.existsSync(cbeDir) && fs.existsSync(logoPng512) && fs.existsSync(cleanWal
         'loding__d053620a.png',
         'cbe_transfer_logo_static.png',
         'cbe_transfer_ring_spinner.png',
+        'cbe_birr_center_logo_clean.png',
+        'transaction__1724e170.png',
       ]);
       for (const f of fs.readdirSync(aistudioAssetsDir)) {
         if (!keepAistudio.has(f)) {

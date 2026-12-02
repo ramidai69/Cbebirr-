@@ -8826,7 +8826,7 @@ export default function CBEBirrFullscreenApp() {
 
                   {/* Crisp Balance (ETB) & Reward (Pts) Labels */}
                   <div
-                    style={{ position: 'absolute', top: '70.8%', left: '6.3%', maxWidth: '18.2%' }}
+                    style={{ position: 'absolute', top: '70.8%', left: '6.3%', maxWidth: '16.5%' }}
                     className="pointer-events-none select-none z-10 flex items-center overflow-hidden"
                   >
                     <span
