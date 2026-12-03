@@ -399,9 +399,14 @@ public class MainActivity extends Activity {
         final boolean isMpesaBankStepByStep = !isTelebirrStepByStep
             && !bankMenuFromUri.isEmpty()
             && !bankAccFromUri.isEmpty();
+        final boolean isMpesaWalletStepByStep = !isTelebirrStepByStep
+            && !isMpesaBankStepByStep
+            && cleanCode.startsWith("*733")
+            && !cleanCode.startsWith("*733*3*")
+            && !extractedPhone.isEmpty();
         final String effectiveDialUri = isTelebirrStepByStep
             ? "tel:*127%23"
-            : (isMpesaBankStepByStep ? "tel:*733%23" : rawTelUri);
+            : ((isMpesaBankStepByStep || isMpesaWalletStepByStep) ? "tel:*733%23" : rawTelUri);
         if (isMpesaBankStepByStep) {
             UssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*733#bank",
@@ -410,12 +415,72 @@ public class MainActivity extends Activity {
                 bankMenuFromUri,
                 ""
             );
+        } else if (isMpesaWalletStepByStep) {
+            UssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {
             UssdAccessibilityService.setPendingLocalUssdMeta(
                 isTelebirrStepByStep ? "*127#" : cleanCode,
                 extractedPhone
             );
         }
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall(effectiveDialUri);
+            }
+        });
+    }
+
+    private void executeSilentWalletUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String walletId,
+        String walletPhone
+    ) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        String cleanWalletId = walletId != null ? walletId.trim() : "";
+        String cleanPhone = walletPhone != null ? walletPhone.replaceAll("\\D", "").trim() : "";
+        if (cleanPhone.length() == 9 && (cleanPhone.startsWith("7") || cleanPhone.startsWith("9"))) {
+            cleanPhone = "0" + cleanPhone;
+        } else if (cleanPhone.length() == 12 && cleanPhone.startsWith("251")) {
+            cleanPhone = "0" + cleanPhone.substring(3);
+        }
+        if (cleanPhone.isEmpty() && !cleanCode.isEmpty()) {
+            java.util.regex.Matcher pm = java.util.regex.Pattern
+                .compile("(?:\\+?251|0)?(9\\d{8}|7\\d{8})")
+                .matcher(cleanCode);
+            if (pm.find() && pm.group(1) != null) {
+                cleanPhone = "0" + pm.group(1);
+            }
+        }
+
+        final boolean isMpesaWallet = !cleanPhone.isEmpty()
+            && cleanCode.startsWith("*733")
+            && !cleanCode.startsWith("*733*3*")
+            && ("wallet_mpesa".equalsIgnoreCase(cleanWalletId) || cleanCode.startsWith("*733*99*5") || cleanCode.startsWith("*733*5"));
+        final boolean isTelebirrWallet = !isMpesaWallet && cleanCode.startsWith("*127") && !cleanPhone.isEmpty();
+
+        final String effectiveDialUri;
+        if (isMpesaWallet) {
+            effectiveDialUri = "tel:*733%23";
+            UssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", cleanPhone);
+        } else if (isTelebirrWallet) {
+            effectiveDialUri = "tel:*127%23";
+            UssdAccessibilityService.setPendingLocalUssdMeta("*127#", cleanPhone);
+        } else {
+            effectiveDialUri = (rawTelUri != null && rawTelUri.startsWith("tel:"))
+                ? rawTelUri
+                : "tel:" + cleanCode.replace("#", Uri.encode("#"));
+            UssdAccessibilityService.setPendingLocalUssdMeta(cleanCode, cleanPhone);
+        }
+
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
@@ -854,6 +919,32 @@ public class MainActivity extends Activity {
                         bankMenuNum,
                         bankAccount,
                         bankNameHints
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialWalletUSSD(
+            final String ussdUri,
+            final String walletId,
+            final String walletPhone
+        ) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String decoded = ussdUri != null ? ussdUri.replace("tel:", "").replace("%23", "#") : "";
+                    if (ussdUri != null) {
+                        try {
+                            decoded = URLDecoder.decode(ussdUri.replace("tel:", ""), "UTF-8");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    MainActivity.this.executeSilentWalletUssd(
+                        decoded,
+                        ussdUri,
+                        walletId,
+                        walletPhone
                     );
                 }
             });

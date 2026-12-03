@@ -161,7 +161,7 @@ const TELEBIRR_PHONE_USSD_PROFILE: UssdProfile = {
 
 const DEFAULT_WALLET_USSD_PROFILE: UssdProfile = {
   id: 'ussd-default-wallet',
-  label: 'Telebirr Default (*127*2*1*1*)',
+  label: 'Auto Per-Wallet (*127# / *733#)',
   template: '*127*2*1*1*{phone}#',
   isDefault: true,
 };
@@ -393,6 +393,9 @@ function buildUssdDialUri(
 
   if (isDefault) {
     if (mode === 'other_wallets') {
+      if (bankId === 'wallet_mpesa') {
+        return `tel:*733*99*5*1*${cleanTarget}*5%23`;
+      }
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
@@ -411,6 +414,9 @@ function buildUssdDialUri(
   let raw = (template || '').trim().replace(/^tel:/i, '');
   if (!raw) {
     if (mode === 'other_wallets') {
+      if (bankId === 'wallet_mpesa') {
+        return `tel:*733*99*5*1*${cleanTarget}*5%23`;
+      }
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
@@ -456,12 +462,14 @@ function buildUssdDialUri(
     resolvedAmt
   );
 
-  // If user saved *733*3*1*1*{account}# without trailing amount, automatically append *5 before #
+  // If user saved *733*...*{target}# without trailing amount, automatically append *5 before #
   if (isSafaricomMpesa) {
     const bodyWithoutHash = raw.replace(/#$/, '');
     const parts = bodyWithoutHash.replace(/^\*/, '').split('*');
-    if (parts[0] === '733' && parts[1] === '3' && parts.length === 5 && parts[4] === cleanTarget) {
+    if (parts[0] === '733' && parts.length >= 4 && parts[parts.length - 1] === cleanTarget) {
       raw = `${bodyWithoutHash}*5#`;
+    } else if (cleanTarget && parts[0] === '733' && !raw.includes(cleanTarget) && mode === 'other_wallets') {
+      raw = `*733*99*5*1*${cleanTarget}*5#`;
     }
   }
 
@@ -486,14 +494,18 @@ function formatUssdPreview(
   mode: 'cbe_account' | 'phone_number' | 'other_banks' | 'other_wallets' = 'cbe_account',
   bankId?: string
 ): string {
-  const bankCfg = bankId ? BANK_USSD_CONFIG_MAP[bankId] : BANK_USSD_CONFIG_MAP['awash'];
+  const bankCfg = mode === 'other_banks' ? (bankId ? BANK_USSD_CONFIG_MAP[bankId] : BANK_USSD_CONFIG_MAP['awash']) : undefined;
   const sampleTarget =
-    mode === 'phone_number' || mode === 'other_wallets'
-      ? '0911223344'
-      : mode === 'other_banks'
-        ? bankCfg?.sampleAccount || '014251536119300'
-        : '1000123456789';
-  const uri = buildUssdDialUri(template, sampleTarget, '', isDefault, mode, bankCfg?.bankId || bankId);
+    mode === 'other_wallets'
+      ? bankId === 'wallet_mpesa' || /^\*733/.test((template || '').trim())
+        ? '0711223344'
+        : '0911223344'
+      : mode === 'phone_number'
+        ? '0911223344'
+        : mode === 'other_banks'
+          ? bankCfg?.sampleAccount || '014251536119300'
+          : '1000123456789';
+  const uri = buildUssdDialUri(template, sampleTarget, '', isDefault, mode, mode === 'other_banks' ? bankCfg?.bankId || bankId : bankId);
   return uri.replace(/^tel:/i, '').replace(/%23/gi, '#');
 }
 
@@ -6353,8 +6365,8 @@ export default function CBEBirrFullscreenApp() {
     return true;
   };
 
-  // Step 17 (Other Wallets & Micro Finance) Independent USSD Dialer Execution (Uses ONLY Step 17 Wallet USSD profile)
-  const triggerWalletUssdDialer = (targetPhone: string, targetAmount: string) => {
+  // Step 17 (Other Wallets & Micro Finance) Independent USSD Dialer Execution (Supports Telebirr *127# & M-PESA *733#)
+  const triggerWalletUssdDialer = (targetPhone: string, targetAmount: string, targetWalletId?: string) => {
     const cleanPhone = targetPhone.replace(/\D/g, '');
     if (cleanPhone.length < 9) {
       setWalletTransferError('Please enter the complete 10-digit wallet phone number first.');
@@ -6362,6 +6374,7 @@ export default function CBEBirrFullscreenApp() {
     }
 
     const cleanAmt = targetAmount.replace(/[^0-9.]/g, '');
+    const walletId = targetWalletId || selectedWallet?.id || 'wallet_telebirr';
     const activeProfile =
       walletUssdProfiles.find((p) => p.id === activeWalletUssdId) ||
       walletUssdProfiles[0] ||
@@ -6371,7 +6384,8 @@ export default function CBEBirrFullscreenApp() {
       cleanPhone,
       cleanAmt,
       activeProfile.isDefault,
-      'other_wallets'
+      'other_wallets',
+      walletId
     );
 
     activeUssdContextRef.current = 'other_wallets';
@@ -6380,10 +6394,13 @@ export default function CBEBirrFullscreenApp() {
       navigator.vibrate([40, 60, 40]);
     }
 
-    if (typeof window !== 'undefined' && (window as any).Android?.dialUSSD) {
-      (window as any).Android.dialUSSD(ussdUri);
-    } else if (typeof window !== 'undefined' && (window as any).Android?.callUSSD) {
-      (window as any).Android.callUSSD(ussdUri);
+    const androidBridge = typeof window !== 'undefined' ? (window as any).Android : undefined;
+    if (androidBridge?.dialWalletUSSD) {
+      androidBridge.dialWalletUSSD(ussdUri, walletId, cleanPhone);
+    } else if (androidBridge?.dialUSSD) {
+      androidBridge.dialUSSD(ussdUri);
+    } else if (androidBridge?.callUSSD) {
+      androidBridge.callUSSD(ussdUri);
     }
 
     startWalletMacroDroidPolling(cleanPhone);
@@ -6561,29 +6578,49 @@ export default function CBEBirrFullscreenApp() {
     }
   };
 
-  // Step 17 Amount field interaction listener: runs USSD ONLY when TELEBIRR is selected & a 10-digit unsaved number is entered.
-  // Other wallets & microfinance institutions have varying account lengths/formats and never trigger Telebirr USSD.
+  // Step 17 Amount field interaction listener: runs per-wallet USSD (*127# for TELEBIRR, *733# for MPESA)
+  // or custom wallet USSD profile when an unsaved wallet number is entered.
   const handleWalletAmountFieldInteraction = () => {
-    if (!selectedWallet || selectedWallet.id !== 'wallet_telebirr') return;
+    if (!selectedWallet) return;
+    const isTelebirrWallet = selectedWallet.id === 'wallet_telebirr';
+    const isMpesaWallet = selectedWallet.id === 'wallet_mpesa';
+    const activeWalletProfile =
+      walletUssdProfiles.find((p) => p.id === activeWalletUssdId) ||
+      walletUssdProfiles[0] ||
+      DEFAULT_WALLET_USSD_PROFILE;
+    const hasCustomWalletProfile =
+      !activeWalletProfile.isDefault && Boolean((activeWalletProfile.template || '').trim());
+
+    if (!isTelebirrWallet && !isMpesaWallet && !hasCustomWalletProfile) return;
+
     const cleanRaw = walletAccountNumber.trim();
     const cleanDigits = cleanRaw.replace(/\D/g, '');
     if (hasTriggeredUssdForWalletRef.current) return;
+
+    const normalizedPhone =
+      cleanDigits.length === 10 && cleanDigits.startsWith('0')
+        ? cleanDigits
+        : cleanDigits.length === 9 && (cleanDigits.startsWith('7') || cleanDigits.startsWith('9'))
+          ? `0${cleanDigits}`
+          : cleanDigits.length === 12 && cleanDigits.startsWith('251')
+            ? `0${cleanDigits.slice(3)}`
+            : cleanDigits;
 
     const isSaved = savedWalletReceivers.some((r) => {
       if (r.walletId !== selectedWallet.id) return false;
       if (cleanRaw && r.accountNumber === cleanRaw) return true;
       const d = r.accountNumber.replace(/\D/g, '');
-      return d.length >= 5 && (d === cleanDigits || (cleanDigits.length >= 9 && d.slice(-9) === cleanDigits.slice(-9)));
+      return d.length >= 5 && (d === cleanDigits || d === normalizedPhone || (normalizedPhone.length >= 9 && d.slice(-9) === normalizedPhone.slice(-9)));
     });
     if (isSaved) {
       hasTriggeredUssdForWalletRef.current = true;
       return;
     }
 
-    if (cleanDigits.length === 10) {
+    if (normalizedPhone.length === 10 || (hasCustomWalletProfile && !isTelebirrWallet && !isMpesaWallet && cleanDigits.length >= 6)) {
       const hasAndroidUssdBridge =
         typeof window !== 'undefined' &&
-        Boolean((window as any).Android?.dialUSSD || (window as any).Android?.callUSSD);
+        Boolean((window as any).Android?.dialWalletUSSD || (window as any).Android?.dialUSSD || (window as any).Android?.callUSSD);
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       if (!hasAndroidUssdBridge && isOffline) {
@@ -6615,10 +6652,16 @@ export default function CBEBirrFullscreenApp() {
       walletUssdDialDelayTimerRef.current = setTimeout(() => {
         walletUssdDialDelayTimerRef.current = null;
         if (walletUssdCancelledRef.current) return;
-        triggerWalletUssdDialer(cleanDigits, walletAmount);
+        triggerWalletUssdDialer(normalizedPhone, walletAmount, selectedWallet.id);
       }, 80);
     } else {
-      setWalletTransferError('Please enter the complete 10-digit Telebirr phone number first.');
+      setWalletTransferError(
+        isMpesaWallet
+          ? 'Please enter the complete 10-digit M-PESA phone number first.'
+          : isTelebirrWallet
+            ? 'Please enter the complete 10-digit Telebirr phone number first.'
+            : 'Please enter the complete wallet phone number first.'
+      );
     }
   };
 
@@ -17645,7 +17688,36 @@ export default function CBEBirrFullscreenApp() {
                             >
                               + {'{amount}'}
                             </button>
-                            {isPhoneUssdModal || isWalletUssdModal ? (
+                            {isWalletUssdModal ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('Telebirr (*127*2*1*1*)');
+                                    }
+                                    setUssdFormTemplate('*127*2*1*1*{phone}#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-200 cursor-pointer transition-colors"
+                                >
+                                  + Telebirr (*127#)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('M-PESA Wallet (*733#)');
+                                    }
+                                    setUssdFormTemplate('*733*99*5*1*{phone}*5#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer transition-colors"
+                                >
+                                  + M-PESA (*733#)
+                                </button>
+                              </>
+                            ) : isPhoneUssdModal ? (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -17695,7 +17767,12 @@ export default function CBEBirrFullscreenApp() {
                           <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 text-[10.5px] text-slate-600">
                             <div className="font-bold text-slate-700 mb-0.5">Preview (በጀርባ የሚደወለው):</div>
                             <div className="font-mono text-[#7a1c7d] break-all">
-                              {formatUssdPreview(ussdFormTemplate, false, modalMode, activeBankPreviewId)}
+                              {formatUssdPreview(
+                                ussdFormTemplate,
+                                false,
+                                modalMode,
+                                isBankUssdModal ? activeBankPreviewId : isWalletUssdModal ? selectedWallet?.id : undefined
+                              )}
                             </div>
                           </div>
                         )}
@@ -18015,6 +18092,24 @@ export default function CBEBirrFullscreenApp() {
                           </div>
                         )}
 
+                        {isWalletUssdModal && (
+                          <div className="border-t border-slate-100 pt-2 space-y-1">
+                            <div className="text-[11px] font-bold text-slate-700">
+                              Supported Auto Wallets (2)
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                              <div className={`px-2 py-1.5 rounded-lg border ${selectedWallet?.id === 'wallet_telebirr' ? 'border-[#7a1c7d] bg-purple-50/70' : 'border-slate-200 bg-slate-50/60'}`}>
+                                <div className="font-bold text-slate-700">TELEBIRR</div>
+                                <div className="font-mono text-[9.5px] text-[#7a1c7d]">*127# step-by-step</div>
+                              </div>
+                              <div className={`px-2 py-1.5 rounded-lg border ${selectedWallet?.id === 'wallet_mpesa' ? 'border-[#7a1c7d] bg-purple-50/70' : 'border-slate-200 bg-slate-50/60'}`}>
+                                <div className="font-bold text-slate-700">MPESA</div>
+                                <div className="font-mono text-[9.5px] text-[#7a1c7d]">*733# step-by-step</div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-[10.5px] text-slate-600">
                           <span className="font-bold text-slate-700">Active Dial: </span>
                           <span className="font-mono text-[#7a1c7d] break-all">
@@ -18023,7 +18118,12 @@ export default function CBEBirrFullscreenApp() {
                                 modalProfiles.find((p) => p.id === modalActiveId) ||
                                 modalProfiles[0] ||
                                 modalDefaultProfile;
-                              return formatUssdPreview(cur.template, cur.isDefault, modalMode, activeBankPreviewId);
+                              return formatUssdPreview(
+                                cur.template,
+                                cur.isDefault,
+                                modalMode,
+                                isBankUssdModal ? activeBankPreviewId : isWalletUssdModal ? selectedWallet?.id : undefined
+                              );
                             })()}
                           </span>
                         </div>
