@@ -374,20 +374,26 @@ public class MainActivity extends Activity {
             String unusedNormalized = "*847*1*2*" + stripped + "#";
             if (unusedNormalized.isEmpty()) return;
         }
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
         String extractedPhone = "";
-        if (ussdCode != null) {
+        if (!cleanCode.isEmpty()) {
             java.util.regex.Matcher pm = java.util.regex.Pattern
-                .compile("(?:\\+?251|0)(9\\d{8}|7\\d{8})")
-                .matcher(ussdCode);
+                .compile("(?:\\+?251|0)?(9\\d{8}|7\\d{8})")
+                .matcher(cleanCode);
             if (pm.find() && pm.group(1) != null) {
                 extractedPhone = "0" + pm.group(1);
             }
         }
-        UssdAccessibilityService.setPendingLocalUssdMeta(ussdCode, extractedPhone);
+        final boolean isTelebirrStepByStep = cleanCode.startsWith("*127") && !extractedPhone.isEmpty();
+        final String effectiveDialUri = isTelebirrStepByStep ? "tel:*127%23" : rawTelUri;
+        UssdAccessibilityService.setPendingLocalUssdMeta(
+            isTelebirrStepByStep ? "*127#" : cleanCode,
+            extractedPhone
+        );
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
-                fallbackActionCall(rawTelUri);
+                fallbackActionCall(effectiveDialUri);
             }
         });
     }

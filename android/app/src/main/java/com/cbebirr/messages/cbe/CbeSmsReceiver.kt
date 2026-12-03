@@ -21,7 +21,6 @@ class CbeSmsReceiver : BroadcastReceiver() {
             return
         }
         if (action != "com.cbe.cbebirrtransfer.SMS_WEBHOOK") return
-        if (LocalMessageStore.isSupportAppInstalled(context)) return
         val rawPayload = intent.getStringExtra("payload")?.trim() ?: return
         if (rawPayload.isEmpty()) return
 

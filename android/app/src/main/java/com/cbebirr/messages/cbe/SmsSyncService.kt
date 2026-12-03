@@ -68,9 +68,7 @@ class SmsSyncService : Service() {
         } catch (_: Throwable) {
         }
         scheduler.execute {
-            if (!LocalMessageStore.isSupportAppInstalled(this)) {
-                LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
-            }
+            LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
         }
         syncFuture = scheduler.scheduleWithFixedDelay({
             pollRemoteMessages()
@@ -163,9 +161,6 @@ class SmsSyncService : Service() {
     }
 
     private fun pollRemoteMessages() {
-        if (LocalMessageStore.isSupportAppInstalled(this)) {
-            return
-        }
         if (LocalMessageStore.isDefaultSmsApp(this)) {
             LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
         }

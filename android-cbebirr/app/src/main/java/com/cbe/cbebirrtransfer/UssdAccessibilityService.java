@@ -52,6 +52,8 @@ public class UssdAccessibilityService extends AccessibilityService {
     private int lastTelebirrAutoStage = 0;
     private long lastTelebirrReplyAtMs = 0L;
     private boolean hasTriedTelebirrMenuFallback = false;
+    private boolean telebirrReplyPending = false;
+    private long telebirrReplyPendingAtMs = 0L;
     private static volatile String pendingLocalDialCode = "";
     private static volatile String pendingLocalTargetPhone = "";
     private static final long LOCAL_USSD_TIMEOUT_MS = 180_000L;
@@ -100,6 +102,24 @@ public class UssdAccessibilityService extends AccessibilityService {
             } catch (Throwable ignored) {
             }
             finishLocalReceiverExtraction(root, fallbackName);
+        }
+    };
+    private final Runnable telebirrRecheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!MainActivity.isExpectingUssdResponse || isRemoteOwnerUssdActive) {
+                return;
+            }
+            if (!pendingLocalDialCode.startsWith("*127")) {
+                return;
+            }
+            try {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                if (root != null) {
+                    extractAndForward(root, "");
+                }
+            } catch (Throwable ignored) {
+            }
         }
     };
 
@@ -179,7 +199,10 @@ public class UssdAccessibilityService extends AccessibilityService {
         lastTelebirrAutoStage = 0;
         lastTelebirrReplyAtMs = 0L;
         hasTriedTelebirrMenuFallback = false;
+        telebirrReplyPending = false;
+        telebirrReplyPendingAtMs = 0L;
         mainHandler.removeCallbacks(mpesaPage2FallbackRunnable);
+        mainHandler.removeCallbacks(telebirrRecheckRunnable);
     }
 
     private boolean isCurrentRootTelecom() {
@@ -289,7 +312,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                 return;
             }
         }
-        if (System.currentTimeMillis() - lastCapturedTime < 750L) {
+        long minCaptureIntervalMs = (!isRemoteOwnerUssdActive && pendingLocalDialCode.startsWith("*127")) ? 180L : 750L;
+        if (System.currentTimeMillis() - lastCapturedTime < minCaptureIntervalMs) {
             return;
         }
         AccessibilityNodeInfo rootNode = getRootInActiveWindow();
@@ -638,6 +662,34 @@ public class UssdAccessibilityService extends AccessibilityService {
         return null;
     }
 
+    private AccessibilityNodeInfo findButtonByLabelsRecursive(AccessibilityNodeInfo node, String[] labels) {
+        if (node == null || labels == null) return null;
+        if (!node.isEditable()) {
+            CharSequence txt = node.getText();
+            CharSequence desc = node.getContentDescription();
+            String t = txt != null ? txt.toString().trim() : "";
+            String d = desc != null ? desc.toString().trim() : "";
+            for (String label : labels) {
+                if (label == null) continue;
+                if ((!t.isEmpty() && t.equalsIgnoreCase(label)) || (!d.isEmpty() && d.equalsIgnoreCase(label))) {
+                    if (node.isClickable() && node.isEnabled()) {
+                        return node;
+                    }
+                    AccessibilityNodeInfo parent = node.getParent();
+                    if (parent != null && parent.isClickable() && parent.isEnabled()) {
+                        return parent;
+                    }
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo found = findButtonByLabelsRecursive(node.getChild(i), labels);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     private boolean clickButtonByLabels(AccessibilityNodeInfo root, String[] labels) {
         if (root == null || labels == null) return false;
         for (String label : labels) {
@@ -645,18 +697,25 @@ public class UssdAccessibilityService extends AccessibilityService {
                 List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(label);
                 if (nodes != null) {
                     for (AccessibilityNodeInfo node : nodes) {
-                        if (node == null) continue;
-                        if (node.isClickable()) {
+                        if (node == null || node.isEditable()) continue;
+                        if (node.isClickable() && node.isEnabled()) {
                             return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                         }
                         AccessibilityNodeInfo parent = node.getParent();
-                        if (parent != null && parent.isClickable()) {
+                        if (parent != null && parent.isClickable() && parent.isEnabled()) {
                             return parent.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                         }
                     }
                 }
             } catch (Throwable ignored) {
             }
+        }
+        try {
+            AccessibilityNodeInfo matched = findButtonByLabelsRecursive(root, labels);
+            if (matched != null) {
+                return matched.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        } catch (Throwable ignored) {
         }
         return false;
     }
@@ -668,13 +727,120 @@ public class UssdAccessibilityService extends AccessibilityService {
             if (root == null) return false;
             AccessibilityNodeInfo input = findFirstEditableNode(root);
             if (input != null) {
+                input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                if (input.isClickable()) {
+                    input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, replyText.trim());
                 input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             }
-            return clickButtonByLabels(root, new String[]{"Send", "Reply", "OK", "Submit", "Confirm", "ላክ", "እሺ"});
+            return clickButtonByLabels(root, new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Submit", "Confirm", "ላክ", "እሺ"});
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private static String extractMenuOptionNumber(String text, String labelPattern, String fallbackNum) {
+        if (text != null && labelPattern != null) {
+            try {
+                Matcher m = Pattern.compile(
+                    "(?i)(?:^|\\r?\\n)\\s*(\\d{1,2})\\s*\\.?\\s*" + labelPattern
+                ).matcher(text);
+                if (m.find() && m.group(1) != null && !m.group(1).trim().isEmpty()) {
+                    return m.group(1).trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallbackNum;
+    }
+
+    private void sendTelebirrStepReplyAsync(final int stage, final String replyText) {
+        if (replyText == null || replyText.trim().isEmpty()) return;
+        final long startMs = System.currentTimeMillis();
+        if (telebirrReplyPending && (startMs - telebirrReplyPendingAtMs) < 1200L) {
+            return;
+        }
+        final String cleanReply = replyText.trim();
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return;
+            AccessibilityNodeInfo input = findFirstEditableNode(root);
+            if (input == null) return;
+
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            if (input.isClickable()) {
+                input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cleanReply);
+            boolean setOk = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (!setOk) {
+                return;
+            }
+
+            telebirrReplyPending = true;
+            telebirrReplyPendingAtMs = startMs;
+            lastCapturedTime = startMs;
+
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!MainActivity.isExpectingUssdResponse || isRemoteOwnerUssdActive) {
+                            telebirrReplyPending = false;
+                            return;
+                        }
+                        AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+                        if (freshRoot == null) {
+                            telebirrReplyPending = false;
+                            return;
+                        }
+                        // Safety check: if confirmation screen with receiver name arrived already, extract & close without sending
+                        String currentText = getAllText(freshRoot);
+                        String maybeName = parseAccountName(currentText);
+                        if (maybeName != null && !maybeName.isEmpty()) {
+                            telebirrReplyPending = false;
+                            resetLocalUssdPaginationState();
+                            clearPendingLocalUssdMeta();
+                            finishLocalReceiverExtraction(freshRoot, maybeName);
+                            return;
+                        }
+                        AccessibilityNodeInfo freshInput = findFirstEditableNode(freshRoot);
+                        if (freshInput != null) {
+                            CharSequence curTxt = freshInput.getText();
+                            if (curTxt == null || !cleanReply.equals(curTxt.toString().trim())) {
+                                freshInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                                Bundle retryArgs = new Bundle();
+                                retryArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cleanReply);
+                                freshInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, retryArgs);
+                            }
+                        }
+                        boolean clicked = clickButtonByLabels(
+                            freshRoot,
+                            new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Submit", "Confirm", "ላክ", "እሺ"}
+                        );
+                        long doneMs = System.currentTimeMillis();
+                        telebirrReplyPending = false;
+                        if (clicked) {
+                            lastTelebirrAutoStage = stage;
+                            lastTelebirrReplyAtMs = doneMs;
+                            lastCapturedTime = doneMs;
+                            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, 1100L);
+                        } else {
+                            lastCapturedTime = 0L;
+                            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, 450L);
+                        }
+                    } catch (Throwable ignored) {
+                        telebirrReplyPending = false;
+                    }
+                }
+            }, 170L);
+        } catch (Throwable ignored) {
+            telebirrReplyPending = false;
         }
     }
 
@@ -741,66 +907,108 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         final String accountName = parseAccountName(fullText);
         if (accountName == null || accountName.isEmpty()) {
-            // Handle interactive Telebirr (*127#) menus or *127*2*1*1*...# fallback if carrier stops on a menu
+            // Handle interactive Telebirr (*127#) step-by-step menus or fallback safely
             if (pendingLocalDialCode.startsWith("*127") && !pendingLocalTargetPhone.isEmpty()) {
                 long now = System.currentTimeMillis();
-                if (hasEditableNode(rootNode)) {
+                if (telebirrReplyPending && (now - telebirrReplyPendingAtMs) < 1200L) {
+                    return;
+                }
+                String lowerText = fullText.toLowerCase(Locale.US);
+                boolean isConfirmScreen = fullText.contains("ያረጋግጡ")
+                    || fullText.contains("1.አዎ")
+                    || fullText.contains("1. አዎ")
+                    || lowerText.contains("please confirm")
+                    || lowerText.contains("1. yes")
+                    || lowerText.contains("1.yes");
+                if (!isConfirmScreen && hasEditableNode(rootNode)) {
                     int stage = 0;
                     String reply = "";
-                    if ((fullText.contains("ስልክ ቁጥር") || fullText.contains("ስልክ"))
-                        && (fullText.contains("ያስገቡ") || fullText.contains("የተቀባዩ") || fullText.contains("የተቀባይ"))) {
+                    if (((fullText.contains("ስልክ ቁጥር") || fullText.contains("ስልክ"))
+                            && (fullText.contains("ያስገቡ") || fullText.contains("የተቀባዩ") || fullText.contains("የተቀባይ")))
+                        || ((lowerText.contains("phone number") || lowerText.contains("mobile number") || lowerText.contains("recipient number"))
+                            && (lowerText.contains("enter") || lowerText.contains("please"))
+                            && !fullText.contains("1.")
+                            && !fullText.contains("2."))) {
                         stage = 4;
                         reply = pendingLocalTargetPhone;
                     } else if (fullText.contains("የተቀባዩ ቁጥር")
                         || fullText.contains("የተቀባይ ቁጥር")
-                        || fullText.contains("በመዝገቡት ቁጥር")) {
+                        || fullText.contains("በመዝገቡት ቁጥር")
+                        || (lowerText.contains("recipient") && (lowerText.contains("favorite") || lowerText.contains("saved") || lowerText.contains("1.")))) {
                         stage = 3;
-                        reply = "1";
-                    } else if (fullText.contains("ወደ ቴሌብር")
-                        && (fullText.contains("ወደ ባንክ") || fullText.contains("ገንዘብ ለመላክ"))) {
+                        reply = extractMenuOptionNumber(fullText, "(?:የተቀባዩ?\\s*ቁጥር|Recipient\\s*Number|Enter\\s*Number)", "1");
+                    } else if ((fullText.contains("ወደ ቴሌብር") || lowerText.contains("to telebirr"))
+                        && (fullText.contains("ወደ ባንክ")
+                            || fullText.contains("ወደ ዋሌት")
+                            || fullText.contains("ገንዘብ ለመላክ")
+                            || lowerText.contains("to bank")
+                            || lowerText.contains("to wallet")
+                            || lowerText.contains("send money"))) {
                         stage = 2;
-                        reply = "1";
-                    } else if (fullText.contains("ገንዘብ መላክ")
-                        && (fullText.contains("ሚስጥር ቁጥር") || fullText.contains("ፋይናንሺያል") || fullText.contains("ቴሌብር"))
-                        && !fullText.contains("ወደ ቴሌብር")) {
+                        reply = extractMenuOptionNumber(fullText, "(?:ወደ\\s*ቴሌብር|To\\s*telebirr)", "1");
+                    } else if ((fullText.contains("ገንዘብ መላክ") || lowerText.contains("send money"))
+                        && (fullText.contains("ሚስጥር ቁጥር")
+                            || fullText.contains("ፋይናንሺያል")
+                            || fullText.contains("አየርሰዓት")
+                            || fullText.contains("ቴሌብር")
+                            || lowerText.contains("telebirr")
+                            || lowerText.contains("financial")
+                            || lowerText.contains("airtime"))
+                        && !fullText.contains("ወደ ቴሌብር")
+                        && !lowerText.contains("to telebirr")) {
                         stage = 1;
-                        reply = "2";
+                        reply = extractMenuOptionNumber(fullText, "(?:ገንዘብ\\s*መላክ|Send\\s*Money)", "2");
                     }
-                    if (stage > 0 && !reply.isEmpty() && (stage != lastTelebirrAutoStage || (now - lastTelebirrReplyAtMs) >= 2400L)) {
-                        lastTelebirrAutoStage = stage;
-                        lastTelebirrReplyAtMs = now;
-                        lastCapturedTime = now;
-                        replyActiveUssdDialog(reply);
+                    if (stage > 0 && !reply.isEmpty() && (stage != lastTelebirrAutoStage || (now - lastTelebirrReplyAtMs) >= 2600L)) {
+                        sendTelebirrStepReplyAsync(stage, reply);
                         return;
                     }
-                } else if (pendingLocalDialCode.startsWith("*127*") && !hasTriedTelebirrMenuFallback) {
-                    String lower = fullText.toLowerCase(Locale.US);
-                    if (lower.contains("invalid")
-                        || lower.contains("connection problem")
-                        || lower.contains("unknown application")
-                        || lower.contains("unable to process")
-                        || fullText.contains("ይቅርታ")
-                        || fullText.contains("ስህተት")
-                        || fullText.contains("ያልተሳካ")
-                        || fullText.contains("አልተሳካም")) {
-                        hasTriedTelebirrMenuFallback = true;
-                        lastTelebirrAutoStage = 0;
-                        lastCapturedTime = now;
-                        boolean closed = clickButtonByLabels(
-                            rootNode,
-                            new String[]{"OK", "Cancel", "CANCEL", "Dismiss", "Close", "እሺ", "ይቅር", "ዝጋ"}
-                        );
-                        if (!closed) {
-                            performGlobalAction(GLOBAL_ACTION_BACK);
-                        }
-                        mainHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (MainActivity.isExpectingUssdResponse && MainActivity.currentInstance != null) {
-                                    MainActivity.currentInstance.fallbackActionCall("tel:*127%23");
-                                }
+                } else if (!isConfirmScreen) {
+                    boolean isRunningBanner = lowerText.contains("ussd code running");
+                    boolean isErrorDialog = !isRunningBanner && (
+                        lowerText.contains("invalid")
+                            || lowerText.contains("connection problem")
+                            || lowerText.contains("unknown application")
+                            || lowerText.contains("unable to process")
+                            || lowerText.contains("not registered")
+                            || lowerText.contains("unregistered")
+                            || lowerText.contains("failed")
+                            || lowerText.contains("wrong")
+                            || lowerText.contains("mmi")
+                            || lowerText.contains("try again")
+                            || fullText.contains("ይቅርታ")
+                            || fullText.contains("ስህተት")
+                            || fullText.contains("ያልተሳካ")
+                            || fullText.contains("አልተሳካም")
+                            || fullText.contains("አልተመዘገበም")
+                            || fullText.contains("አልተቻለም")
+                            || fullText.contains("ትክክል አይደለም")
+                            || fullText.contains("ደግመው ይሞክሩ")
+                    );
+                    if (isErrorDialog) {
+                        if (pendingLocalDialCode.startsWith("*127*") && !hasTriedTelebirrMenuFallback) {
+                            hasTriedTelebirrMenuFallback = true;
+                            pendingLocalDialCode = "*127#";
+                            lastTelebirrAutoStage = 0;
+                            lastCapturedTime = now;
+                            boolean closed = clickButtonByLabels(
+                                rootNode,
+                                new String[]{"OK", "Cancel", "CANCEL", "Dismiss", "Close", "እሺ", "ይቅር", "ዝጋ"}
+                            );
+                            if (!closed) {
+                                performGlobalAction(GLOBAL_ACTION_BACK);
                             }
-                        }, 380L);
+                            mainHandler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (MainActivity.isExpectingUssdResponse && MainActivity.currentInstance != null) {
+                                        MainActivity.currentInstance.fallbackActionCall("tel:*127%23");
+                                    }
+                                }
+                            }, 380L);
+                        } else {
+                            cancelLocalUssdSession("Telebirr USSD error");
+                        }
                     }
                 }
             }
@@ -960,13 +1168,17 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
         }
 
-        boolean isTelebirrMenu = Pattern.compile(
-            "(?i)(?:2\\s*\\.?\\s*ገንዘብ\\s*መላክ|ወደ\\s*ቴሌብር|የተቀባዩ?\\s*ቁጥር|ስልክ\\s*ቁጥር|ሚስጥር\\s*ቁጥር|ፋይናንሺያል|ዋና\\s*ማውጫ)"
+        boolean hasTelebirrConfirm = Pattern.compile(
+            "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s*[-–—:]?\\s*[A-Za-z\\u1200-\\u137F]"
+        ).matcher(text).find();
+
+        boolean isTelebirrMenu = !hasTelebirrConfirm && Pattern.compile(
+            "(?i)(?:2\\s*\\.?\\s*ገንዘብ\\s*መላክ|ወደ\\s*ቴሌብር|የተቀባዩ?\\s*ቁጥር|ስልክ\\s*ቁጥር|ሚስጥር\\s*ቁጥር|ፋይናንሺያል|ዋና\\s*ማውጫ|Send\\s*Money|To\\s*Telebirr|Recipient\\s*Number)"
         ).matcher(text).find();
 
         if (!isTelebirrMenu) {
             Matcher mTelebirr = Pattern.compile(
-                "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\r?\\n|እባክዎ|ያረጋግጡ|1\\.?\\s*አዎ|0\\.?\\s*ሰርዝ|Please\\s+confirm|1\\.?\\s*Yes|0\\.?\\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))"
+                "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s*[-–—:]?\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\r?\\n|እባክዎ|ያረጋግጡ|1\\.?\\s*አዎ|0\\.?\\s*ሰርዝ|Please\\s+confirm|1\\.?\\s*Yes|0\\.?\\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))"
             ).matcher(text);
             if (mTelebirr.find()) {
                 String g = mTelebirr.group(1);

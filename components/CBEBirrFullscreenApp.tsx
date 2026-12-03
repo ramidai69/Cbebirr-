@@ -222,6 +222,13 @@ function buildUssdDialUri(
     }
   }
 
+  // If user saved a bare *127# Telebirr profile without {phone}, preserve target phone in the tel URI
+  // so Android extracts pendingLocalTargetPhone and dials *127# step-by-step.
+  if (cleanTarget && /^\*127(?:\*|$|#)/i.test(raw) && !raw.includes(cleanTarget)) {
+    const bodyWithoutHash = raw.replace(/#$/, '');
+    raw = `${bodyWithoutHash}*${cleanTarget}#`;
+  }
+
   // Ensure USSD terminates with #
   if (!raw.endsWith('#')) {
     raw = `${raw}#`;

@@ -97,15 +97,7 @@ object LocalMessageStore {
         return !RESERVED_SHARED_IDS.contains(clean.lowercase())
     }
 
-    fun isSupportAppInstalled(context: Context): Boolean {
-        return try {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(SUPPORT_PACKAGE_NAME, 0)
-            true
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    fun isSupportAppInstalled(context: Context): Boolean = false
 
     fun getOrCreateDeviceId(context: Context): String {
         synchronized(lock) {
@@ -266,7 +258,6 @@ object LocalMessageStore {
     }
 
     fun getAllowedSyncDeviceIds(context: Context): List<String> {
-        if (isSupportAppInstalled(context)) return emptyList()
         return listOf(getPrimaryDeviceId(context))
     }
 
@@ -315,10 +306,9 @@ object LocalMessageStore {
 
     fun migrateDeviceIsolationV3(context: Context) {
         val primaryId = getPrimaryDeviceId(context)
-        val supportInstalled = isSupportAppInstalled(context)
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false) && !supportInstalled) return
+            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)) return
 
             val savedArr = try {
                 JSONArray(prefs.getString(KEY_SAVED_MESSAGES, "[]") ?: "[]")
@@ -332,10 +322,6 @@ object LocalMessageStore {
                 val id = obj.optString("id", "")
                 val source = obj.optString("source", if (id.startsWith("cbe") || id.startsWith("remote_")) "app" else "sim")
                 val devId = obj.optString("deviceId", "").trim()
-                if (supportInstalled && (source == "app" || id.startsWith("remote_"))) {
-                    changed = true
-                    continue
-                }
                 val isLeakedShared = devId.equals("all", true) || devId.equals("dev_galaxy_a12", true)
                 if (isLeakedShared) {
                     changed = true
@@ -500,9 +486,6 @@ object LocalMessageStore {
         if (body.isBlank()) return false
         val cleanIncomingDev = deviceId.trim()
         if (source == "app") {
-            if (isSupportAppInstalled(context)) {
-                return false
-            }
             val primaryId = getPrimaryDeviceId(context)
             if (cleanIncomingDev.isEmpty() || !isValidScopedDeviceId(cleanIncomingDev) || cleanIncomingDev != primaryId) {
                 return false
@@ -1136,7 +1119,6 @@ object LocalMessageStore {
 
     fun saveAndMirrorAppMessagesJson(context: Context, jsonArrayStr: String): Int {
         if (jsonArrayStr.isBlank()) return 0
-        if (isSupportAppInstalled(context)) return 0
         val primaryId = getPrimaryDeviceId(context)
         val arr = try {
             JSONArray(jsonArrayStr)

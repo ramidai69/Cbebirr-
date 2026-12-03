@@ -2437,12 +2437,6 @@
     }
 
     function isSupportDeviceMessagesLocked() {
-      try {
-        const b = getBridge();
-        if (b && typeof b.isSupportAppInstalled === 'function') {
-          return b.isSupportAppInstalled() === true;
-        }
-      } catch (e) {}
       return false;
     }
 
