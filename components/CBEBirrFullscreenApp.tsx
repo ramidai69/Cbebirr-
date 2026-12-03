@@ -6,6 +6,10 @@ import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
 import CBETransferLoadingBox from './CBETransferLoadingBox';
 import ReceiptBadgeSwap from './ReceiptBadgeSwap';
+import ChangeLanguageScreen from './ChangeLanguageScreen';
+import RecentTransferAccountsList, {
+  RecentTransferRecipient,
+} from './RecentTransferAccountsList';
 import {
   sendTransactionSms,
   generate8CharTxnId,
@@ -112,7 +116,7 @@ import {
   stopIncomingRingtone,
 } from '@/lib/call-ringtone';
 
-type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
+type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
 
 interface SavedReceiver {
   id: string;
@@ -437,9 +441,19 @@ export default function CBEBirrFullscreenApp() {
   const [isBalanceShown, setIsBalanceShown] = useState<boolean>(true);
   const [isRewardShown, setIsRewardShown] = useState<boolean>(false);
   const [appLang, setAppLang] = useState<CbeLang>('en');
-  const toggleAppLang = useCallback(() => {
-    setAppLang((prev) => (prev === 'en' ? 'am' : 'en'));
-  }, []);
+  const [langReturnStep, setLangReturnStep] = useState<ScreenStep>(4);
+  const [loginLangMenuOpen, setLoginLangMenuOpen] = useState<boolean>(false);
+  const [showCbeReason, setShowCbeReason] = useState<boolean>(false);
+  const [showPhoneReason, setShowPhoneReason] = useState<boolean>(false);
+  const [showBankReason, setShowBankReason] = useState<boolean>(false);
+  const [showWalletReason, setShowWalletReason] = useState<boolean>(false);
+  const [dismissedRecentKeys, setDismissedRecentKeys] = useState<string[]>([]);
+
+  const openChangeLanguageScreen = useCallback(() => {
+    setLangReturnStep(currentStep === 19 ? 4 : currentStep);
+    setCurrentStep(19);
+  }, [currentStep]);
+  const toggleAppLang = openChangeLanguageScreen;
 
   // Dynamic numeric Balance and Reward values (new devices start at 500 ETB each, persisted in localStorage)
   const [balance, setBalance] = useState<number>(500.0);
@@ -453,6 +467,15 @@ export default function CBEBirrFullscreenApp() {
       // ignore
     }
   }, [appLang, isStorageHydrated]);
+
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    try {
+      localStorage.setItem('cbebirr_dismissed_recent_keys', JSON.stringify(dismissedRecentKeys));
+    } catch {
+      // ignore
+    }
+  }, [dismissedRecentKeys, isStorageHydrated]);
 
   // Keep Balance, Reward, and Phone Number persisted in localStorage across all sessions
   useEffect(() => {
@@ -3691,6 +3714,7 @@ export default function CBEBirrFullscreenApp() {
       16: 'Bank Transfer',
       17: 'Wallet & Micro Finance',
       18: 'Transaction Detail Menu',
+      19: 'Change Language',
     };
 
     const activeTab =
@@ -4350,19 +4374,20 @@ export default function CBEBirrFullscreenApp() {
   const bannerAutoScrollTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isBannerUserInteractingRef = useRef<boolean>(false);
 
-  // Helper to open CBE Account Transfer page (Step 6) completely clean (no pre-filled data)
+  // Helper to open CBE Account Transfer page (Step 6) completely clean (no pre-filled data, Reason hidden)
   const openCbeAccountTransfer = useCallback(() => {
     setTransferError('');
     setReceiverAccount('');
     setCustomVerifiedReceiverName('');
     setSendAmount('');
     setSendReason('');
+    setShowCbeReason(false);
     setTransferPin('');
     setTransferSource('cbe_account');
     setCurrentStep(6);
   }, []);
 
-  // Helper to open Phone Transfer page (Step 15) completely clean (no pre-filled data)
+  // Helper to open Phone Transfer page (Step 15) completely clean (no pre-filled data, Reason hidden)
   const openPhoneTransfer = useCallback(() => {
     setIsSendMoneyMenuOpen(false);
     setPhoneTransferError('');
@@ -4370,12 +4395,13 @@ export default function CBEBirrFullscreenApp() {
     setPhoneReceiverName('');
     setPhoneSendAmount('');
     setPhoneReason('');
+    setShowPhoneReason(false);
     setTransferPin('');
     setTransferSource('phone_number');
     setCurrentStep(15);
   }, []);
 
-  // Helper to open Other Bank Transfer page (Step 16) completely clean (no pre-filled data)
+  // Helper to open Other Bank Transfer page (Step 16) completely clean (no pre-filled data, Reason hidden)
   const openOtherBanksTransfer = useCallback(() => {
     setBankTransferError('');
     setSelectedBank(null);
@@ -4383,12 +4409,13 @@ export default function CBEBirrFullscreenApp() {
     setBankReceiverName('');
     setBankAmount('');
     setBankReason('');
+    setShowBankReason(false);
     setTransferPin('');
     setTransferSource('other_banks');
     setCurrentStep(16);
   }, []);
 
-  // Helper to open Other Wallet & Micro Finance Transfer page (Step 17) completely clean
+  // Helper to open Other Wallet & Micro Finance Transfer page (Step 17) completely clean (Reason hidden)
   const openOtherWalletsTransfer = useCallback(() => {
     setWalletTransferError('');
     setSelectedWallet(null);
@@ -4396,6 +4423,7 @@ export default function CBEBirrFullscreenApp() {
     setWalletReceiverName('');
     setWalletAmount('');
     setWalletReason('');
+    setShowWalletReason(false);
     setTransferPin('');
     hasTriggeredUssdForWalletRef.current = false;
     hasResolvedWalletUssdNameRef.current = false;
@@ -4729,6 +4757,13 @@ export default function CBEBirrFullscreenApp() {
         if (storedPhoneRecs) {
           const parsedPhoneRecs = JSON.parse(storedPhoneRecs);
           if (Array.isArray(parsedPhoneRecs)) setSavedPhoneReceivers(parsedPhoneRecs);
+        }
+        const storedDismissedRecent = localStorage.getItem('cbebirr_dismissed_recent_keys');
+        if (storedDismissedRecent) {
+          const parsedDismissed = JSON.parse(storedDismissedRecent);
+          if (Array.isArray(parsedDismissed)) {
+            setDismissedRecentKeys(parsedDismissed.filter((x) => typeof x === 'string'));
+          }
         }
         const storedTx = localStorage.getItem('cbebirr_transactions');
         if (storedTx) {
@@ -5408,6 +5443,95 @@ export default function CBEBirrFullscreenApp() {
   );
   const activeReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
   const displayReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
+
+  const dismissRecentAccount = useCallback((channel: 'cbe' | 'phone' | 'bank' | 'wallet', accountNumber: string) => {
+    const norm = accountNumber.replace(/\s+/g, '').trim();
+    if (!norm) return;
+    const key = `${channel}:${norm}`;
+    setDismissedRecentKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+  }, []);
+
+  // Recent Recipients strictly from completed real debit transactions (NEVER saved accounts)
+  const cbeRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
+    const seen = new Set<string>();
+    const out: RecentTransferRecipient[] = [];
+    for (const tx of transactions) {
+      if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Send Money') continue;
+      const digits = (tx.account || '').replace(/\D/g, '');
+      if (!digits || digits.length !== 13 || digits.startsWith('09') || digits.startsWith('07')) continue;
+      if (tx.bank === 'CBEBirr') continue;
+      const key = `cbe:${digits}`;
+      if (seen.has(key) || dismissedRecentKeys.includes(key)) continue;
+      seen.add(key);
+      out.push({
+        id: tx.id || key,
+        name: tx.receiverName || 'CBE CUSTOMER',
+        accountNumber: digits,
+      });
+    }
+    return out;
+  }, [transactions, dismissedRecentKeys]);
+
+  const phoneRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
+    const seen = new Set<string>();
+    const out: RecentTransferRecipient[] = [];
+    for (const tx of transactions) {
+      if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Send Money') continue;
+      const raw = (tx.account || '').replace(/\D/g, '');
+      const isPhoneAccount = tx.bank === 'CBEBirr' || raw.startsWith('09') || raw.startsWith('07') || raw.startsWith('251');
+      if (!raw || !isPhoneAccount) continue;
+      const formatted = raw.startsWith('251') ? `0${raw.slice(3)}` : raw.startsWith('0') ? raw : `0${raw}`;
+      const key = `phone:${formatted}`;
+      if (seen.has(key) || dismissedRecentKeys.includes(key)) continue;
+      seen.add(key);
+      out.push({
+        id: tx.id || key,
+        name: tx.receiverName || 'CBEBIRR CUSTOMER',
+        accountNumber: formatted,
+      });
+    }
+    return out;
+  }, [transactions, dismissedRecentKeys]);
+
+  const bankRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
+    const seen = new Set<string>();
+    const out: RecentTransferRecipient[] = [];
+    for (const tx of transactions) {
+      if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Bank Transfer') continue;
+      const acc = (tx.account || '').trim();
+      if (!acc) continue;
+      const key = `bank:${acc}`;
+      if (seen.has(key) || dismissedRecentKeys.includes(key)) continue;
+      seen.add(key);
+      out.push({
+        id: tx.id || key,
+        name: tx.receiverName || tx.bank || 'BANK RECIPIENT',
+        accountNumber: acc,
+        subtitle: tx.bank,
+      });
+    }
+    return out;
+  }, [transactions, dismissedRecentKeys]);
+
+  const walletRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
+    const seen = new Set<string>();
+    const out: RecentTransferRecipient[] = [];
+    for (const tx of transactions) {
+      if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Wallet Transfer') continue;
+      const acc = (tx.account || '').trim();
+      if (!acc) continue;
+      const key = `wallet:${acc}`;
+      if (seen.has(key) || dismissedRecentKeys.includes(key)) continue;
+      seen.add(key);
+      out.push({
+        id: tx.id || key,
+        name: tx.receiverName || tx.bank || 'WALLET RECIPIENT',
+        accountNumber: acc,
+        subtitle: tx.bank,
+      });
+    }
+    return out;
+  }, [transactions, dismissedRecentKeys]);
 
   const restoreTransferAmountKeyboard = useCallback((target: 'cbe_account' | 'phone_number' | 'other_wallets') => {
     const attemptFocus = () => {
@@ -7136,6 +7260,29 @@ export default function CBEBirrFullscreenApp() {
         };
         setTransactions((prev) => [newTx, ...prev]);
         setSelectedTx(newTx);
+        const recentChannel = isOtherBanks
+          ? 'bank'
+          : isOtherWallets
+            ? 'wallet'
+            : isPhone
+              ? 'phone'
+              : 'cbe';
+        const recentNorm = isPhone
+          ? (() => {
+              const rawDigits = activeAccount.replace(/\D/g, '');
+              return rawDigits.startsWith('251')
+                ? `0${rawDigits.slice(3)}`
+                : rawDigits.startsWith('0')
+                  ? rawDigits
+                  : `0${rawDigits}`;
+            })()
+          : activeAccount.replace(/\s+/g, '').trim();
+        if (recentNorm) {
+          const unDismissKey = `${recentChannel}:${recentNorm}`;
+          setDismissedRecentKeys((prev) =>
+            prev.includes(unDismissKey) ? prev.filter((k) => k !== unDismissKey) : prev
+          );
+        }
 
         // Also persist locally + in server receipt-store when online
         const currentTxnId = generate8CharTxnId(newRef);
@@ -7491,6 +7638,7 @@ export default function CBEBirrFullscreenApp() {
           }
         }
 
+        setShowCbeReason(false);
         setCurrentStep(8);
       }, 2200);
       return () => clearTimeout(timer);
@@ -7523,6 +7671,7 @@ export default function CBEBirrFullscreenApp() {
           }
         }
 
+        setShowPhoneReason(false);
         setCurrentStep(8);
       }, 2200);
       return () => clearTimeout(timer);
@@ -7555,6 +7704,7 @@ export default function CBEBirrFullscreenApp() {
           }
         }
 
+        setShowBankReason(false);
         setCurrentStep(8);
       }, 2200);
       return () => clearTimeout(timer);
@@ -7587,6 +7737,7 @@ export default function CBEBirrFullscreenApp() {
           }
         }
 
+        setShowWalletReason(false);
         setCurrentStep(8);
       }, 2200);
       return () => clearTimeout(timer);
@@ -7626,6 +7777,7 @@ export default function CBEBirrFullscreenApp() {
   // Click on "Next" button in Step 2 (Phone Number page) goes to Step 3 (PIN page)
   const handleNextFromPhonePage = () => {
     if (isLoggingIn) return;
+    setLoginLangMenuOpen(false);
     setPin('');
     setShowLoginPin(false);
     setPinError('');
@@ -8576,6 +8728,9 @@ export default function CBEBirrFullscreenApp() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.06, ease: 'easeOut' }}
+              onClick={() => {
+                if (loginLangMenuOpen) setLoginLangMenuOpen(false);
+              }}
               className="absolute inset-0 w-full h-full bg-[#e7e7e8] overflow-y-auto overflow-x-hidden select-none"
             >
               <div className="w-full min-h-full flex flex-col justify-between">
@@ -8587,6 +8742,99 @@ export default function CBEBirrFullscreenApp() {
                   sliceY={0}
                   sliceHeight={1065}
                 >
+                  {/* Top-Left Login Language Selector ("English v" / "Amharic ^") */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLoginLangMenuOpen((prev) => !prev);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: sliceTopPct(5.1, 1527, 0, 1065),
+                      left: '4.5%',
+                      width: '28.5%',
+                      height: sliceHeightPct(3.6, 1527, 1065),
+                    }}
+                    aria-label="Select Language"
+                    className="cursor-pointer bg-[#ebeaed] border-0 outline-none flex items-center gap-[5cqw] px-[1.2cqw] z-30 rounded-lg"
+                  >
+                    <span
+                      style={{ fontSize: '2.95cqw', fontWeight: 500 }}
+                      className="text-[#8b278e] leading-none"
+                    >
+                      {appLang === 'am' ? 'Amharic' : 'English'}
+                    </span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      style={{ width: '3.2cqw', height: '3.2cqw' }}
+                      fill="none"
+                      stroke="#8b278e"
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className={`transition-transform duration-150 ${
+                        loginLangMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {/* Speech-Bubble Dropdown Menu (English / Amharic) */}
+                  {loginLangMenuOpen && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(13.8, 1527, 0, 1065),
+                        left: '2.4%',
+                        width: '48.8%',
+                      }}
+                      className="z-40"
+                    >
+                      <div
+                        style={{
+                          marginLeft: '16.5%',
+                          width: 0,
+                          height: 0,
+                          borderLeft: '2.2cqw solid transparent',
+                          borderRight: '2.2cqw solid transparent',
+                          borderBottom: '3.2cqw solid #ffffff',
+                        }}
+                      />
+                      <div className="w-full bg-white rounded-[2.4cqw] shadow-[0_6px_24px_rgba(0,0,0,0.12)] py-[1.8cqw] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppLang('en');
+                            setLoginLangMenuOpen(false);
+                          }}
+                          style={{ fontSize: '2.95cqw', fontWeight: 400 }}
+                          className={`w-full text-left px-[5.0cqw] py-[2.8cqw] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
+                            appLang === 'en' ? 'text-[#8b278e] font-medium' : 'text-[#262626]'
+                          }`}
+                        >
+                          English
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppLang('am');
+                            setLoginLangMenuOpen(false);
+                          }}
+                          style={{ fontSize: '2.95cqw', fontWeight: 400 }}
+                          className={`w-full text-left px-[5.0cqw] py-[2.8cqw] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
+                            appLang === 'am' ? 'text-[#8b278e] font-medium' : 'text-[#262626]'
+                          }`}
+                        >
+                          Amharic
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Animated Horizontal Marquee for 'Welcome to CBEBirr Plus app!' */}
                   <div
                     style={{
@@ -10869,7 +11117,9 @@ export default function CBEBirrFullscreenApp() {
           )}
 
           {/* STEP 6: CBE SEND MONEY SCREEN */}
-          {currentStep === 6 && (
+          {currentStep === 6 && (() => {
+            const cbeTopSliceH = showCbeReason ? 820 : 500;
+            return (
             <motion.div
               key="step-6-send-money"
               initial={{ opacity: 0 }}
@@ -10889,7 +11139,7 @@ export default function CBEBirrFullscreenApp() {
                     naturalWidth={720}
                     naturalHeight={1527}
                     sliceY={0}
-                    sliceHeight={830}
+                    sliceHeight={cbeTopSliceH}
                   >
                     {/* Hotspot: Back Button (Top Left Arrow) */}
                     <button
@@ -10900,15 +11150,16 @@ export default function CBEBirrFullscreenApp() {
                         setCustomVerifiedReceiverName('');
                         setSendAmount('');
                         setSendReason('');
+                        setShowCbeReason(false);
                         setTransferPin('');
                         setCurrentStep(4);
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        top: sliceTopPct(1.2, 1527, 0, cbeTopSliceH),
                         left: '2.5%',
                         width: '18.0%',
-                        height: sliceHeightPct(5.2, 1527, 830),
+                        height: sliceHeightPct(5.2, 1527, cbeTopSliceH),
                       }}
                       aria-label="Back to Home"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
@@ -10932,31 +11183,42 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        top: sliceTopPct(1.2, 1527, 0, cbeTopSliceH),
                         left: '82.5%',
                         width: '10.5%',
-                        height: sliceHeightPct(5.2, 1527, 830),
+                        height: sliceHeightPct(5.2, 1527, cbeTopSliceH),
                       }}
                       aria-label="Manage Saved Receivers (Long-press)"
                       title="Long press to manage saved receivers"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
                     />
 
-                    {/* Hotspot: Top Header Language Switcher (EN) */}
+                    {/* Hotspot: Top Header Language Switcher (EN / አማ -> Opens Change Language Screen) */}
                     <button
                       type="button"
-                      onClick={() => {}}
+                      onClick={openChangeLanguageScreen}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.2, 1527, 0, 830),
+                        top: sliceTopPct(1.2, 1527, 0, cbeTopSliceH),
                         left: '91.5%',
                         width: '7.5%',
-                        height: sliceHeightPct(5.2, 1527, 830),
+                        height: sliceHeightPct(5.2, 1527, cbeTopSliceH),
                       }}
                       aria-label="Change Language"
                       title="Change Language / ቋንቋ ይምረጡ"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-                    />
+                      className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center ${
+                        appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                      }`}
+                    >
+                      {appLang === 'am' && (
+                        <span
+                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          className="text-white leading-none font-sans"
+                        >
+                          {CBE_UI_TEXT.langBadge[appLang]}
+                        </span>
+                      )}
+                    </button>
 
                     {/* Interactive Input: Receivers Account Number (Strictly 13 Digits) */}
                     <input
@@ -10989,10 +11251,10 @@ export default function CBEBirrFullscreenApp() {
                       placeholder="Receivers Account Number"
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(15.0, 1527, 0, 830),
+                        top: sliceTopPct(15.0, 1527, 0, cbeTopSliceH),
                         left: '21.5%',
                         width: '60.0%',
-                        height: sliceHeightPct(3.0, 1527, 830),
+                        height: sliceHeightPct(3.0, 1527, cbeTopSliceH),
                         fontSize: '2.68cqw',
                         fontWeight: 400,
                       }}
@@ -11009,24 +11271,24 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(14.5, 1527, 0, 830),
+                        top: sliceTopPct(14.5, 1527, 0, cbeTopSliceH),
                         left: '81.5%',
                         width: '9.5%',
-                        height: sliceHeightPct(4.5, 1527, 830),
+                        height: sliceHeightPct(4.5, 1527, cbeTopSliceH),
                       }}
                       aria-label="QR Code Icon"
                       className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
                     />
 
-                    {/* Receiver Name: Displayed cleanly below the account box (Saved name or CBE customer) */}
+                    {/* Receiver Name: Displayed cleanly below the account box */}
                     {activeReceiverName && (
                       <div
                         style={{
                           position: 'absolute',
-                          top: sliceTopPct(21.02, 1527, 0, 830),
+                          top: sliceTopPct(21.02, 1527, 0, cbeTopSliceH),
                           left: '5.0%',
                           width: '90.0%',
-                          height: sliceHeightPct(2.4, 1527, 830),
+                          height: sliceHeightPct(2.4, 1527, cbeTopSliceH),
                           fontSize: '2.85cqw',
                           fontWeight: 500,
                         }}
@@ -11053,10 +11315,10 @@ export default function CBEBirrFullscreenApp() {
                       placeholder="Amount"
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(27.1, 1527, 0, 830),
+                        top: sliceTopPct(27.1, 1527, 0, cbeTopSliceH),
                         left: '21.5%',
                         width: '60.0%',
-                        height: sliceHeightPct(3.5, 1527, 830),
+                        height: sliceHeightPct(3.5, 1527, cbeTopSliceH),
                         fontSize: '2.68cqw',
                         fontWeight: 400,
                       }}
@@ -11070,70 +11332,170 @@ export default function CBEBirrFullscreenApp() {
                       onClick={() => openCalculator('cbe_account', sendAmount)}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(26.8, 1527, 0, 830),
+                        top: sliceTopPct(26.8, 1527, 0, cbeTopSliceH),
                         left: '83.0%',
                         width: '8.5%',
-                        height: sliceHeightPct(4.0, 1527, 830),
+                        height: sliceHeightPct(4.0, 1527, cbeTopSliceH),
                       }}
                       title="Calculator"
                       aria-label="Calculator"
                       className={`cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-lg ${isTransferring ? 'pointer-events-none' : ''}`}
                     />
 
-                    {/* Interactive Input: Reason */}
-                    <input
-                      type="text"
-                      disabled={isTransferring}
-                      value={sendReason}
-                      onChange={(e) => {
-                        setSendReason(e.target.value);
-                        if (transferError) setTransferError('');
-                      }}
-                      placeholder="Reason"
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(37.3, 1527, 0, 830),
-                        left: '21.5%',
-                        width: '70.0%',
-                        height: sliceHeightPct(3.5, 1527, 830),
-                        fontSize: '2.68cqw',
-                        fontWeight: 400,
-                      }}
-                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
-                    />
+                    {/* Expanded Reason Field + Clickable Reason Label to Hide Back */}
+                    {showCbeReason && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowCbeReason(false)}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(33.8, 1527, 0, cbeTopSliceH),
+                            left: '7.5%',
+                            width: '22.0%',
+                            height: sliceHeightPct(2.6, 1527, cbeTopSliceH),
+                          }}
+                          aria-label="Hide Reason"
+                          className="cursor-pointer bg-transparent border-0 outline-none z-30"
+                        />
+                        <input
+                          type="text"
+                          disabled={isTransferring}
+                          value={sendReason}
+                          onChange={(e) => {
+                            setSendReason(e.target.value);
+                            if (transferError) setTransferError('');
+                          }}
+                          placeholder="Reason"
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(37.3, 1527, 0, cbeTopSliceH),
+                            left: '21.5%',
+                            width: '70.0%',
+                            height: sliceHeightPct(3.5, 1527, cbeTopSliceH),
+                            fontSize: '2.68cqw',
+                            fontWeight: 400,
+                          }}
+                          className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                        />
 
-                    {/* Inline Error Alert if validation fails */}
-                    {transferError && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: sliceTopPct(41.3, 1527, 0, 830),
-                          left: '8.0%',
-                          width: '84.0%',
-                          fontSize: '2.6cqw',
-                        }}
-                        className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
-                      >
-                        {transferError}
-                      </div>
+                        {/* Inline Error Alert if validation fails */}
+                        {transferError && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(41.3, 1527, 0, cbeTopSliceH),
+                              left: '8.0%',
+                              width: '84.0%',
+                              fontSize: '2.6cqw',
+                            }}
+                            className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
+                          >
+                            {transferError}
+                          </div>
+                        )}
+
+                        {/* Hotspot: Send Money Button (Proceeds to Step 7 PIN Authentication) */}
+                        <button
+                          type="button"
+                          disabled={isTransferring}
+                          onClick={handleProceedToTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(44.3, 1527, 0, cbeTopSliceH),
+                            left: '8.0%',
+                            width: '84.0%',
+                            height: sliceHeightPct(5.2, 1527, cbeTopSliceH),
+                          }}
+                          aria-label="Send Money"
+                          className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
+                        />
+                      </>
                     )}
-
-                    {/* Hotspot: Send Money Button (Proceeds to Step 7 PIN Authentication) */}
-                    <button
-                      type="button"
-                      disabled={isTransferring}
-                      onClick={handleProceedToTransferPin}
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(44.3, 1527, 0, 830),
-                        left: '8.0%',
-                        width: '84.0%',
-                        height: sliceHeightPct(5.2, 1527, 830),
-                      }}
-                      aria-label="Send Money"
-                      className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
-                    />
                   </PngSlice>
+
+                  {/* Collapsed Reason Strip ("⊕ Add Reason +") + Original Send Money Button Slice */}
+                  {!showCbeReason && (
+                    <>
+                      <div className="w-full bg-[#eeeeee] flex justify-center">
+                        <div
+                          style={{ width: '92.639%', marginLeft: '-0.14%' }}
+                          className="bg-[#f7f2fa] px-[1.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowCbeReason(true)}
+                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              fill="none"
+                              stroke="#8c288e"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <circle cx="12" cy="12" r="9.5" />
+                              <path d="M12 8v8" />
+                              <path d="M8 12h8" />
+                            </svg>
+                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                              Add Reason +
+                            </span>
+                          </button>
+
+                          {transferError && (
+                            <div
+                              style={{ fontSize: '2.6cqw' }}
+                              className="mt-[1.4cqw] text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
+                            >
+                              {transferError}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <PngSlice
+                        src="/screens/screen_cbe_send_money_clean.png"
+                        alt="Send Money Button"
+                        naturalWidth={720}
+                        naturalHeight={1527}
+                        sliceY={665}
+                        sliceHeight={155}
+                      >
+                        <button
+                          type="button"
+                          disabled={isTransferring}
+                          onClick={handleProceedToTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(44.3, 1527, 665, 155),
+                            left: '8.0%',
+                            width: '84.0%',
+                            height: sliceHeightPct(5.2, 1527, 155),
+                          }}
+                          aria-label="Send Money"
+                          className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
+                        />
+                      </PngSlice>
+                    </>
+                  )}
+
+                  {/* Recent Previous Transfers ONLY (No Saved Accounts) */}
+                  <RecentTransferAccountsList
+                    items={cbeRecentRecipients}
+                    onSelect={(item) => {
+                      setTransferError('');
+                      setReceiverAccount(item.accountNumber);
+                      setCustomVerifiedReceiverName(item.name);
+                      hasTriggeredUssdForAccountRef.current = true;
+                      hasResolvedUssdNameRef.current = true;
+                    }}
+                    onDelete={(item) => dismissRecentAccount('cbe', item.accountNumber)}
+                  />
+
                   <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
               </div>
@@ -11157,7 +11519,8 @@ export default function CBEBirrFullscreenApp() {
               </AnimatePresence>
 
             </motion.div>
-          )}
+            );
+          })()}
 
           {/* STEP 7: TRANSFER PIN AUTHENTICATION SCREEN (Authentic CBE Design from Screenshot_20261107-231751_750ff58f.png) */}
           {currentStep === 7 && (
@@ -11201,12 +11564,16 @@ export default function CBEBirrFullscreenApp() {
                       >
                         <Search style={{ width: '4.8cqw', height: '4.8cqw' }} strokeWidth={2} />
                       </button>
-                      <span
+                      <button
+                        type="button"
+                        onClick={openChangeLanguageScreen}
                         style={{ fontSize: '2.7cqw' }}
-                        className="text-white font-bold tracking-wider uppercase ml-[0.8cqw]"
+                        aria-label="Change Language"
+                        title="Change Language / ቋንቋ ይምረጡ"
+                        className="text-white font-bold tracking-wider uppercase ml-[0.8cqw] cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity"
                       >
-                        EN
-                      </span>
+                        {CBE_UI_TEXT.langBadge[appLang]}
+                      </button>
                     </div>
                   </div>
 
@@ -11505,7 +11872,7 @@ export default function CBEBirrFullscreenApp() {
                       {/* Hotspot: Top Right Language Switcher (EN / አማ) */}
                       <button
                         type="button"
-                        onClick={() => {}}
+                        onClick={openChangeLanguageScreen}
                         style={{
                           position: 'absolute',
                           top: sliceTopPct(1.2, 1527, 0, 468),
@@ -11515,8 +11882,19 @@ export default function CBEBirrFullscreenApp() {
                         }}
                         aria-label="Change Language"
                         title="Change Language / ቋንቋ ይምረጡ"
-                        className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-                      />
+                        className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg flex items-center justify-center ${
+                          appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                        }`}
+                      >
+                        {appLang === 'am' && (
+                          <span
+                            style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                            className="text-white leading-none font-sans"
+                          >
+                            {CBE_UI_TEXT.langBadge[appLang]}
+                          </span>
+                        )}
+                      </button>
 
                       {/* Hotspot: Top Purple Chevron-Down (Back to originating transfer page) */}
                       <button
@@ -12398,11 +12776,11 @@ export default function CBEBirrFullscreenApp() {
                   <Search className="w-5 h-5 text-white/90 cursor-pointer" />
                   <button
                     type="button"
-                    onClick={() => {}}
+                    onClick={openChangeLanguageScreen}
                     className="cursor-pointer text-white text-[2.5cqw] font-semibold tracking-wider hover:opacity-80 transition-opacity bg-white/10 px-1.5 py-0.5 rounded"
                     title="Change Language / ቋንቋ ይምረጡ"
                   >
-                    
+                    {CBE_UI_TEXT.langBadge[appLang]}
                   </button>
                 </div>
               </div>
@@ -12660,10 +13038,10 @@ export default function CBEBirrFullscreenApp() {
                   className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-40 rounded-xl"
                 />
 
-                {/* Hotspot: Top Header Language Switcher (EN) */}
+                {/* Hotspot: Top Header Language Switcher (EN / አማ -> Opens Change Language Screen) */}
                 <button
                   type="button"
-                  onClick={() => {}}
+                  onClick={openChangeLanguageScreen}
                   style={{
                     position: 'absolute',
                     top: '12.0%',
@@ -12673,8 +13051,19 @@ export default function CBEBirrFullscreenApp() {
                   }}
                   aria-label="Change Language"
                   title="Change Language / ቋንቋ ይምረጡ"
-                  className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-40 rounded-lg"
-                />
+                  className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-40 rounded-lg flex items-center justify-center ${
+                    appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                  }`}
+                >
+                  {appLang === 'am' && (
+                    <span
+                      style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                      className="text-white leading-none font-sans"
+                    >
+                      {CBE_UI_TEXT.langBadge[appLang]}
+                    </span>
+                  )}
+                </button>
                 
 
                 {/* Filter Tabs Hotspots & Active Indicators */}
@@ -13831,7 +14220,9 @@ export default function CBEBirrFullscreenApp() {
           )}
 
           {/* STEP 15: CBEBIRR SEND MONEY BY PHONE NUMBER SCREEN (Screenshot_20261105-141425.png) */}
-          {currentStep === 15 && (
+          {currentStep === 15 && (() => {
+            const phoneTopSliceH = showPhoneReason ? 800 : 492;
+            return (
             <motion.div
               key="step-15-send-money-phone"
               initial={{ opacity: 0 }}
@@ -13851,7 +14242,7 @@ export default function CBEBirrFullscreenApp() {
                     naturalWidth={720}
                     naturalHeight={1527}
                     sliceY={0}
-                    sliceHeight={800}
+                    sliceHeight={phoneTopSliceH}
                   >
                     {/* Hotspot: Top Header Back Button (Navigates to Home Step 4) */}
                     <button
@@ -13862,6 +14253,7 @@ export default function CBEBirrFullscreenApp() {
                         setPhoneReceiverName('');
                         setPhoneSendAmount('');
                         setPhoneReason('');
+                        setShowPhoneReason(false);
                         setTransferPin('');
                         hasTriggeredUssdForPhoneRef.current = false;
                         hasResolvedPhoneUssdNameRef.current = false;
@@ -13870,10 +14262,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.2, 1527, 0, 800),
+                        top: sliceTopPct(1.2, 1527, 0, phoneTopSliceH),
                         left: '2.5%',
                         width: '16.0%',
-                        height: sliceHeightPct(5.2, 1527, 800),
+                        height: sliceHeightPct(5.2, 1527, phoneTopSliceH),
                       }}
                       aria-label="Back to Home"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
@@ -13893,44 +14285,54 @@ export default function CBEBirrFullscreenApp() {
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.5, 1527, 0, 800),
+                        top: sliceTopPct(1.5, 1527, 0, phoneTopSliceH),
                         left: '81.0%',
                         width: '10.0%',
-                        height: sliceHeightPct(4.8, 1527, 800),
+                        height: sliceHeightPct(4.8, 1527, phoneTopSliceH),
                       }}
                       aria-label="Manage Receivers (Long-press)"
                       title="Long press to manage saved receivers"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
                     />
 
-                    {/* Hotspot: Top Header Language Switcher (EN) */}
+                    {/* Hotspot: Top Header Language Switcher (EN / አማ -> Opens Change Language Screen) */}
                     <button
                       type="button"
-                      onClick={() => {}}
+                      onClick={openChangeLanguageScreen}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(1.2, 1527, 0, 800),
+                        top: sliceTopPct(1.2, 1527, 0, phoneTopSliceH),
                         left: '91.0%',
                         width: '8.0%',
-                        height: sliceHeightPct(5.2, 1527, 800),
+                        height: sliceHeightPct(5.2, 1527, phoneTopSliceH),
                       }}
                       aria-label="Change Language"
                       title="Change Language / ቋንቋ ይምረጡ"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-lg"
-                    />
+                      className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center ${
+                        appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                      }`}
+                    >
+                      {appLang === 'am' && (
+                        <span
+                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          className="text-white leading-none font-sans"
+                        >
+                          {CBE_UI_TEXT.langBadge[appLang]}
+                        </span>
+                      )}
+                    </button>
 
                     {/* Field 1: Receivers Phone Input Area (Strictly 10 digits, e.g. 0969096909) */}
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(12.9, 1527, 0, 800),
+                        top: sliceTopPct(12.9, 1527, 0, phoneTopSliceH),
                         left: '21.4%',
                         width: '59.7%',
-                        height: sliceHeightPct(5.4, 1527, 800),
+                        height: sliceHeightPct(5.4, 1527, phoneTopSliceH),
                       }}
                       className="z-20 flex items-center bg-transparent"
                     >
@@ -13951,11 +14353,9 @@ export default function CBEBirrFullscreenApp() {
                             });
                             if (matched) {
                               setPhoneReceiverName(matched.accountName);
-                              // Mark USSD as handled so it never triggers for saved phone numbers!
                               hasTriggeredUssdForPhoneRef.current = true;
                               hasResolvedPhoneUssdNameRef.current = true;
                             } else {
-                              // Unsaved phone number: strictly empty until USSD resolves
                               setPhoneReceiverName('');
                               hasTriggeredUssdForPhoneRef.current = false;
                               hasResolvedPhoneUssdNameRef.current = false;
@@ -13972,34 +14372,33 @@ export default function CBEBirrFullscreenApp() {
                       />
                     </div>
 
-                    {/* Hotspot: QR Code Icon on right of Receivers Phone (Clicking does NOTHING per user request) */}
+                    {/* Hotspot: QR Code Icon on right of Receivers Phone */}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        // Strictly does nothing per user request - clicking QR icon must not open saved receivers
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(12.8, 1527, 0, 800),
+                        top: sliceTopPct(12.8, 1527, 0, phoneTopSliceH),
                         left: '81.5%',
                         width: '9.5%',
-                        height: sliceHeightPct(5.5, 1527, 800),
+                        height: sliceHeightPct(5.5, 1527, phoneTopSliceH),
                       }}
                       aria-label="QR Code Icon"
                       className="cursor-default bg-transparent border-0 outline-none z-20 rounded-xl"
                     />
 
-                    {/* Receiver Name: Displayed cleanly below the phone input box (Saved or USSD-resolved receiver name) */}
+                    {/* Receiver Name */}
                     {phoneReceiverNumber.length === 10 && phoneReceiverName ? (
                       <div
                         style={{
                           position: 'absolute',
-                          top: sliceTopPct(19.2, 1527, 0, 800),
+                          top: sliceTopPct(19.2, 1527, 0, phoneTopSliceH),
                           left: '5.0%',
                           width: '90.0%',
-                          height: sliceHeightPct(2.4, 1527, 800),
+                          height: sliceHeightPct(2.4, 1527, phoneTopSliceH),
                           fontSize: '2.85cqw',
                           fontWeight: 500,
                         }}
@@ -14009,14 +14408,14 @@ export default function CBEBirrFullscreenApp() {
                       </div>
                     ) : null}
 
-                    {/* Field 2: Amount Input Area (Tapping triggers Send Money USSD execution when 10-digit unsaved phone is entered) */}
+                    {/* Field 2: Amount Input Area */}
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(25.1, 1527, 0, 800),
+                        top: sliceTopPct(25.1, 1527, 0, phoneTopSliceH),
                         left: '21.0%',
                         width: '60.5%',
-                        height: sliceHeightPct(5.4, 1527, 800),
+                        height: sliceHeightPct(5.4, 1527, phoneTopSliceH),
                       }}
                       className="z-20 flex items-center bg-transparent"
                     >
@@ -14040,96 +14439,214 @@ export default function CBEBirrFullscreenApp() {
                       />
                     </div>
 
-                    {/* Hotspot: Calculator quick amount button on right of Amount */}
+                    {/* Hotspot: Calculator quick amount button */}
                     <button
                       type="button"
                       disabled={isPhoneTransferring}
                       onClick={() => openCalculator('phone_number', phoneSendAmount)}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(25.0, 1527, 0, 800),
+                        top: sliceTopPct(25.0, 1527, 0, phoneTopSliceH),
                         left: '81.5%',
                         width: '9.5%',
-                        height: sliceHeightPct(5.5, 1527, 800),
+                        height: sliceHeightPct(5.5, 1527, phoneTopSliceH),
                       }}
                       aria-label="Calculator"
                       title="Calculator"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
                     />
 
-                    {/* Field 3: Reason Input Area */}
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(35.2, 1527, 0, 800),
-                        left: '21.0%',
-                        width: '69.5%',
-                        height: sliceHeightPct(5.4, 1527, 800),
-                      }}
-                      className="z-20 flex items-center bg-transparent"
-                    >
-                      <input
-                        type="text"
-                        disabled={isPhoneTransferring}
-                        value={phoneReason}
-                        onChange={(e) => setPhoneReason(e.target.value)}
-                        placeholder="Reason"
-                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
-                        className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
-                      />
-                    </div>
+                    {/* Expanded Reason Field + Clickable Reason Label to Hide Back */}
+                    {showPhoneReason && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowPhoneReason(false)}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(31.8, 1527, 0, phoneTopSliceH),
+                            left: '7.5%',
+                            width: '22.0%',
+                            height: sliceHeightPct(2.6, 1527, phoneTopSliceH),
+                          }}
+                          aria-label="Hide Reason"
+                          className="cursor-pointer bg-transparent border-0 outline-none z-30"
+                        />
 
-                    {/* Error Message Display */}
-                    {phoneTransferError && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: sliceTopPct(41.2, 1527, 0, 800),
-                          left: '9.0%',
-                          width: '82.0%',
-                          fontSize: '2.6cqw',
-                        }}
-                        className="text-[#d32f2f] font-medium text-center z-20"
-                      >
-                        {phoneTransferError}
-                      </div>
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(35.2, 1527, 0, phoneTopSliceH),
+                            left: '21.0%',
+                            width: '69.5%',
+                            height: sliceHeightPct(5.4, 1527, phoneTopSliceH),
+                          }}
+                          className="z-20 flex items-center bg-transparent"
+                        >
+                          <input
+                            type="text"
+                            disabled={isPhoneTransferring}
+                            value={phoneReason}
+                            onChange={(e) => setPhoneReason(e.target.value)}
+                            placeholder="Reason"
+                            style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                            className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
+                          />
+                        </div>
+
+                        {phoneTransferError && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(41.2, 1527, 0, phoneTopSliceH),
+                              left: '9.0%',
+                              width: '82.0%',
+                              fontSize: '2.6cqw',
+                            }}
+                            className="text-[#d32f2f] font-medium text-center z-20"
+                          >
+                            {phoneTransferError}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isPhoneTransferring}
+                          onClick={() => {
+                            const clean = phoneReceiverNumber.replace(/\D/g, '');
+                            if (clean.length < 9) {
+                              setPhoneTransferError('እባክዎ ትክክለኛ የስልክ ቁጥር ያስገቡ (09... ወይም 07...)');
+                              return;
+                            }
+                            const amt = parseFloat(phoneSendAmount);
+                            if (isNaN(amt) || amt <= 0) {
+                              setPhoneTransferError('እባክዎ የሚተላለፍ የገንዘብ መጠን ያስገቡ');
+                              return;
+                            }
+                            if (amt > balance) {
+                              setPhoneTransferError('በቂ ያልሆነ ሂሳብ (Insufficient balance)');
+                              return;
+                            }
+                            setPhoneTransferError('');
+                            setTransferSource('phone_number');
+                            setTransferPin('');
+                            setCurrentStep(7);
+                          }}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(43.5, 1527, 0, phoneTopSliceH),
+                            left: '9.2%',
+                            width: '81.5%',
+                            height: sliceHeightPct(5.2, 1527, phoneTopSliceH),
+                          }}
+                          aria-label="Send Money"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </>
                     )}
-
-                    {/* Hotspot: Solid Purple "Send Money" CTA Button */}
-                    <button
-                      type="button"
-                      disabled={isPhoneTransferring}
-                      onClick={() => {
-                        const clean = phoneReceiverNumber.replace(/\D/g, '');
-                        if (clean.length < 9) {
-                          setPhoneTransferError('እባክዎ ትክክለኛ የስልክ ቁጥር ያስገቡ (09... ወይም 07...)');
-                          return;
-                        }
-                        const amt = parseFloat(phoneSendAmount);
-                        if (isNaN(amt) || amt <= 0) {
-                          setPhoneTransferError('እባክዎ የሚተላለፍ የገንዘብ መጠን ያስገቡ');
-                          return;
-                        }
-                        if (amt > balance) {
-                          setPhoneTransferError('በቂ ያልሆነ ሂሳብ (Insufficient balance)');
-                          return;
-                        }
-                        setPhoneTransferError('');
-                        setTransferSource('phone_number');
-                        setTransferPin('');
-                        setCurrentStep(7);
-                      }}
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(43.5, 1527, 0, 800),
-                        left: '9.2%',
-                        width: '81.5%',
-                        height: sliceHeightPct(5.2, 1527, 800),
-                      }}
-                      aria-label="Send Money"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-                    />
                   </PngSlice>
+
+                  {/* Collapsed Reason Strip ("⊕ Add Reason +") + Original Send Money Button Slice */}
+                  {!showPhoneReason && (
+                    <>
+                      <div className="w-full bg-[#eeeeee] flex justify-center">
+                        <div
+                          style={{ width: '92.639%', marginLeft: '-0.14%' }}
+                          className="bg-[#f7f2fa] px-[1.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowPhoneReason(true)}
+                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              fill="none"
+                              stroke="#8c288e"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <circle cx="12" cy="12" r="9.5" />
+                              <path d="M12 8v8" />
+                              <path d="M8 12h8" />
+                            </svg>
+                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                              Add Reason +
+                            </span>
+                          </button>
+
+                          {phoneTransferError && (
+                            <div
+                              style={{ fontSize: '2.6cqw' }}
+                              className="mt-[1.4cqw] text-center text-[#d32f2f] font-medium"
+                            >
+                              {phoneTransferError}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <PngSlice
+                        src="/screens/screen_send_money_phone.png"
+                        alt="Send Money Button"
+                        naturalWidth={720}
+                        naturalHeight={1527}
+                        sliceY={650}
+                        sliceHeight={150}
+                      >
+                        <button
+                          type="button"
+                          disabled={isPhoneTransferring}
+                          onClick={() => {
+                            const clean = phoneReceiverNumber.replace(/\D/g, '');
+                            if (clean.length < 9) {
+                              setPhoneTransferError('እባክዎ ትክክለኛ የስልክ ቁጥር ያስገቡ (09... ወይም 07...)');
+                              return;
+                            }
+                            const amt = parseFloat(phoneSendAmount);
+                            if (isNaN(amt) || amt <= 0) {
+                              setPhoneTransferError('እባክዎ የሚተላለፍ የገንዘብ መጠን ያስገቡ');
+                              return;
+                            }
+                            if (amt > balance) {
+                              setPhoneTransferError('በቂ ያልሆነ ሂሳብ (Insufficient balance)');
+                              return;
+                            }
+                            setPhoneTransferError('');
+                            setTransferSource('phone_number');
+                            setTransferPin('');
+                            setCurrentStep(7);
+                          }}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(43.5, 1527, 650, 150),
+                            left: '9.2%',
+                            width: '81.5%',
+                            height: sliceHeightPct(5.2, 1527, 150),
+                          }}
+                          aria-label="Send Money"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </PngSlice>
+                    </>
+                  )}
+
+                  {/* Recent Previous Phone Transfers ONLY (No Saved Accounts) */}
+                  <RecentTransferAccountsList
+                    items={phoneRecentRecipients}
+                    onSelect={(item) => {
+                      setPhoneTransferError('');
+                      setPhoneReceiverNumber(item.accountNumber);
+                      setPhoneReceiverName(item.name);
+                      hasTriggeredUssdForPhoneRef.current = true;
+                      hasResolvedPhoneUssdNameRef.current = true;
+                    }}
+                    onDelete={(item) => dismissRecentAccount('phone', item.accountNumber)}
+                  />
+
                   <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
               </div>
@@ -14168,10 +14685,13 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               )}
             </motion.div>
-          )}
+            );
+          })()}
 
           {/* STEP 16: CBEBIRR TRANSFER TO OTHER BANKS SCREEN (screen_bank_transfer_base.png) */}
-          {currentStep === 16 && (
+          {currentStep === 16 && (() => {
+            const bankTopSliceH = showBankReason ? 905 : 632;
+            return (
             <motion.div
               key="step-16-bank-transfer"
               initial={{ opacity: 0 }}
@@ -14191,7 +14711,7 @@ export default function CBEBirrFullscreenApp() {
                     naturalWidth={720}
                     naturalHeight={1527}
                     sliceY={0}
-                    sliceHeight={905}
+                    sliceHeight={bankTopSliceH}
                   >
                     {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
                     <button
@@ -14203,15 +14723,16 @@ export default function CBEBirrFullscreenApp() {
                         setBankReceiverName('');
                         setBankAmount('');
                         setBankReason('');
+                        setShowBankReason(false);
                         setTransferPin('');
                         setCurrentStep(4);
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(0.8, 1527, 0, 905),
+                        top: sliceTopPct(0.8, 1527, 0, bankTopSliceH),
                         left: '2.5%',
                         width: '15.0%',
-                        height: sliceHeightPct(4.8, 1527, 905),
+                        height: sliceHeightPct(4.8, 1527, bankTopSliceH),
                       }}
                       aria-label="Back to Home"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
@@ -14231,19 +14752,45 @@ export default function CBEBirrFullscreenApp() {
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(0.8, 1527, 0, 905),
+                        top: sliceTopPct(0.8, 1527, 0, bankTopSliceH),
                         left: '81.5%',
-                        width: '10.5%',
-                        height: sliceHeightPct(5.2, 1527, 905),
+                        width: '10.0%',
+                        height: sliceHeightPct(5.2, 1527, bankTopSliceH),
                       }}
                       aria-label="Manage Saved Bank Receivers (Long-press)"
                       title="Long press to manage saved bank accounts"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
                     />
+
+                    {/* Hotspot: Top Header Language Switcher (EN / አማ -> Opens Change Language Screen) */}
+                    <button
+                      type="button"
+                      onClick={openChangeLanguageScreen}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1527, 0, bankTopSliceH),
+                        left: '91.5%',
+                        width: '7.5%',
+                        height: sliceHeightPct(5.2, 1527, bankTopSliceH),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center ${
+                        appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                      }`}
+                    >
+                      {appLang === 'am' && (
+                        <span
+                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          className="text-white leading-none font-sans"
+                        >
+                          {CBE_UI_TEXT.langBadge[appLang]}
+                        </span>
+                      )}
+                    </button>
 
                     {/* Hotspot 2: * Banks Selector Box -> Opens Select Banks Bottom Sheet */}
                     <button
@@ -14254,10 +14801,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(11.8, 1527, 0, 905),
+                        top: sliceTopPct(11.8, 1527, 0, bankTopSliceH),
                         left: '8.5%',
                         width: '83.0%',
-                        height: sliceHeightPct(8.8, 1527, 905),
+                        height: sliceHeightPct(8.8, 1527, bankTopSliceH),
                       }}
                       aria-label="Select Bank"
                       className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
@@ -14282,7 +14829,7 @@ export default function CBEBirrFullscreenApp() {
                       </div>
                     </button>
 
-                    {/* Contact icon on Bank Account field (Click does nothing - only top search long-press opens save modal) */}
+                    {/* Contact icon on Bank Account field */}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -14291,10 +14838,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(22.8, 1527, 0, 905),
+                        top: sliceTopPct(22.8, 1527, 0, bankTopSliceH),
                         left: '8.5%',
                         width: '12.5%',
-                        height: sliceHeightPct(6.2, 1527, 905),
+                        height: sliceHeightPct(6.2, 1527, bankTopSliceH),
                       }}
                       aria-label="Bank Account Contact Icon"
                       className="cursor-default bg-transparent border-0 outline-none z-20"
@@ -14304,10 +14851,10 @@ export default function CBEBirrFullscreenApp() {
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(23.0, 1527, 0, 905),
+                        top: sliceTopPct(23.0, 1527, 0, bankTopSliceH),
                         left: '21.5%',
                         width: '69.0%',
-                        height: sliceHeightPct(5.8, 1527, 905),
+                        height: sliceHeightPct(5.8, 1527, bankTopSliceH),
                       }}
                       className="z-20 flex items-center"
                     >
@@ -14331,7 +14878,6 @@ export default function CBEBirrFullscreenApp() {
                                 if (bObj) setSelectedBank(bObj);
                               }
                             } else {
-                              // Unsaved account: strictly BADO (empty/blank) per user instruction
                               setBankReceiverName('');
                             }
                           } else {
@@ -14344,15 +14890,15 @@ export default function CBEBirrFullscreenApp() {
                       />
                     </div>
 
-                    {/* Receiver Name: Displayed cleanly below Bank Account input ONLY when it is a SAVED account (bado if unsaved) */}
+                    {/* Receiver Name */}
                     {bankAccountNumber.trim().length >= 5 && bankReceiverName && (
                       <div
                         style={{
                           position: 'absolute',
-                          top: sliceTopPct(29.6, 1527, 0, 905),
+                          top: sliceTopPct(29.6, 1527, 0, bankTopSliceH),
                           left: '5.0%',
                           width: '90.0%',
-                          height: sliceHeightPct(2.4, 1527, 905),
+                          height: sliceHeightPct(2.4, 1527, bankTopSliceH),
                           fontSize: '2.85cqw',
                           fontWeight: 500,
                         }}
@@ -14366,10 +14912,10 @@ export default function CBEBirrFullscreenApp() {
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(34.0, 1527, 0, 905),
+                        top: sliceTopPct(34.0, 1527, 0, bankTopSliceH),
                         left: '21.5%',
                         width: '60.0%',
-                        height: sliceHeightPct(5.8, 1527, 905),
+                        height: sliceHeightPct(5.8, 1527, bankTopSliceH),
                       }}
                       className="z-20 flex items-center"
                     >
@@ -14394,52 +14940,146 @@ export default function CBEBirrFullscreenApp() {
                       onClick={() => openCalculator('other_banks', bankAmount)}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(34.0, 1527, 0, 905),
+                        top: sliceTopPct(34.0, 1527, 0, bankTopSliceH),
                         left: '81.5%',
                         width: '9.5%',
-                        height: sliceHeightPct(5.8, 1527, 905),
+                        height: sliceHeightPct(5.8, 1527, bankTopSliceH),
                       }}
                       aria-label="Calculator"
                       title="Calculator"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
                     />
 
-                    {/* Functional Input: Reason */}
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(44.8, 1527, 0, 905),
-                        left: '21.5%',
-                        width: '69.0%',
-                        height: sliceHeightPct(5.8, 1527, 905),
-                      }}
-                      className="z-20 flex items-center"
-                    >
-                      <input
-                        type="text"
-                        value={bankReason}
-                        onChange={(e) => setBankReason(e.target.value)}
-                        placeholder="Reason"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
-                      />
-                    </div>
+                    {/* Expanded Reason Field + Clickable Reason Label to Hide Back */}
+                    {showBankReason && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowBankReason(false)}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(41.8, 1527, 0, bankTopSliceH),
+                            left: '7.5%',
+                            width: '22.0%',
+                            height: sliceHeightPct(2.6, 1527, bankTopSliceH),
+                          }}
+                          aria-label="Hide Reason"
+                          className="cursor-pointer bg-transparent border-0 outline-none z-30"
+                        />
 
-                    {/* Hotspot 4: Bank Transfer Submit Button */}
-                    <button
-                      type="button"
-                      onClick={handleProceedToBankTransferPin}
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(51.5, 1527, 0, 905),
-                        left: '8.0%',
-                        width: '84.0%',
-                        height: sliceHeightPct(5.5, 1527, 905),
-                      }}
-                      aria-label="Proceed to Bank Transfer PIN"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-                    />
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(44.8, 1527, 0, bankTopSliceH),
+                            left: '21.5%',
+                            width: '69.0%',
+                            height: sliceHeightPct(5.8, 1527, bankTopSliceH),
+                          }}
+                          className="z-20 flex items-center"
+                        >
+                          <input
+                            type="text"
+                            value={bankReason}
+                            onChange={(e) => setBankReason(e.target.value)}
+                            placeholder="Reason"
+                            style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                            className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleProceedToBankTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(51.5, 1527, 0, bankTopSliceH),
+                            left: '8.0%',
+                            width: '84.0%',
+                            height: sliceHeightPct(5.5, 1527, bankTopSliceH),
+                          }}
+                          aria-label="Proceed to Bank Transfer PIN"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </>
+                    )}
                   </PngSlice>
+
+                  {/* Collapsed Reason Strip ("⊕ Add Reason +") + Original Bank Transfer Button Slice */}
+                  {!showBankReason && (
+                    <>
+                      <div className="w-full bg-[#eeeeee] flex justify-center">
+                        <div
+                          style={{ width: '94.861%' }}
+                          className="bg-[#ffffff] px-[2.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowBankReason(true)}
+                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              fill="none"
+                              stroke="#8c288e"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <circle cx="12" cy="12" r="9.5" />
+                              <path d="M12 8v8" />
+                              <path d="M8 12h8" />
+                            </svg>
+                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                              Add Reason +
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <PngSlice
+                        src="/assets/banks/screen_bank_transfer_base.png"
+                        alt="Proceed to Bank Transfer PIN"
+                        naturalWidth={720}
+                        naturalHeight={1527}
+                        sliceY={772}
+                        sliceHeight={130}
+                      >
+                        <button
+                          type="button"
+                          onClick={handleProceedToBankTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(51.5, 1527, 772, 130),
+                            left: '8.0%',
+                            width: '84.0%',
+                            height: sliceHeightPct(5.5, 1527, 130),
+                          }}
+                          aria-label="Proceed to Bank Transfer PIN"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </PngSlice>
+                    </>
+                  )}
+
+                  {/* Recent Previous Bank Transfers ONLY (No Saved Accounts) */}
+                  <RecentTransferAccountsList
+                    items={bankRecentRecipients}
+                    onSelect={(item) => {
+                      setBankTransferError('');
+                      setBankAccountNumber(item.accountNumber);
+                      setBankReceiverName(item.name);
+                      if (item.subtitle) {
+                        const found = ALL_BANKS.find(
+                          (b) => b.name.toLowerCase() === item.subtitle?.toLowerCase()
+                        );
+                        if (found) setSelectedBank(found);
+                      }
+                    }}
+                    onDelete={(item) => dismissRecentAccount('bank', item.accountNumber)}
+                  />
+
                   <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
               </div>
@@ -14589,10 +15229,13 @@ export default function CBEBirrFullscreenApp() {
                 )}
               </AnimatePresence>
             </motion.div>
-          )}
+            );
+          })()}
 
           {/* STEP 17: CBEBIRR TRANSFER TO OTHER WALLET & MICRO FINANCE SCREEN (screen_wallet_transfer_base.png) */}
-          {currentStep === 17 && (
+          {currentStep === 17 && (() => {
+            const walletTopSliceH = showWalletReason ? 740 : 510;
+            return (
             <motion.div
               key="step-17-wallet-transfer"
               initial={{ opacity: 0 }}
@@ -14612,7 +15255,7 @@ export default function CBEBirrFullscreenApp() {
                     naturalWidth={604}
                     naturalHeight={1280}
                     sliceY={0}
-                    sliceHeight={740}
+                    sliceHeight={walletTopSliceH}
                   >
                     {/* Hotspot 1: Top Bar Purple Back Button -> Returns to Home Page (Step 4) */}
                     <button
@@ -14624,6 +15267,7 @@ export default function CBEBirrFullscreenApp() {
                         setWalletReceiverName('');
                         setWalletAmount('');
                         setWalletReason('');
+                        setShowWalletReason(false);
                         setTransferPin('');
                         hasTriggeredUssdForWalletRef.current = false;
                         hasResolvedWalletUssdNameRef.current = false;
@@ -14631,10 +15275,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(0.8, 1280, 0, 740),
+                        top: sliceTopPct(0.8, 1280, 0, walletTopSliceH),
                         left: '2.5%',
                         width: '15.0%',
-                        height: sliceHeightPct(4.8, 1280, 740),
+                        height: sliceHeightPct(4.8, 1280, walletTopSliceH),
                       }}
                       aria-label="Back to Home"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-xl"
@@ -14654,19 +15298,45 @@ export default function CBEBirrFullscreenApp() {
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        // Regular click does NOTHING per user request - only long-press opens saved receivers modal!
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(0.8, 1280, 0, 740),
+                        top: sliceTopPct(0.8, 1280, 0, walletTopSliceH),
                         left: '81.5%',
-                        width: '10.5%',
-                        height: sliceHeightPct(5.2, 1280, 740),
+                        width: '10.0%',
+                        height: sliceHeightPct(5.2, 1280, walletTopSliceH),
                       }}
                       aria-label="Manage Saved Wallet Receivers (Long-press)"
                       title="Long press to manage saved wallet accounts"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full touch-none"
                     />
+
+                    {/* Hotspot: Top Header Language Switcher (EN / አማ -> Opens Change Language Screen) */}
+                    <button
+                      type="button"
+                      onClick={openChangeLanguageScreen}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(0.8, 1280, 0, walletTopSliceH),
+                        left: '91.5%',
+                        width: '7.5%',
+                        height: sliceHeightPct(5.2, 1280, walletTopSliceH),
+                      }}
+                      aria-label="Change Language"
+                      title="Change Language / ቋንቋ ይምረጡ"
+                      className={`cursor-pointer border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center ${
+                        appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                      }`}
+                    >
+                      {appLang === 'am' && (
+                        <span
+                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          className="text-white leading-none font-sans"
+                        >
+                          {CBE_UI_TEXT.langBadge[appLang]}
+                        </span>
+                      )}
+                    </button>
 
                     {/* Hotspot 2: * Wallets Selector Box -> Opens Select Wallets Bottom Sheet */}
                     <button
@@ -14677,10 +15347,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(11.72, 1280, 0, 740),
+                        top: sliceTopPct(11.72, 1280, 0, walletTopSliceH),
                         left: '7.95%',
                         width: '84.11%',
-                        height: sliceHeightPct(7.81, 1280, 740),
+                        height: sliceHeightPct(7.81, 1280, walletTopSliceH),
                       }}
                       aria-label="Select Wallet or Micro Finance"
                       className="cursor-pointer bg-transparent border-0 outline-none active:bg-black/5 transition-colors z-20 rounded-2xl flex items-center"
@@ -14714,10 +15384,10 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(22.0, 1280, 0, 740),
+                        top: sliceTopPct(22.0, 1280, 0, walletTopSliceH),
                         left: '8.0%',
                         width: '13.0%',
-                        height: sliceHeightPct(6.2, 1280, 740),
+                        height: sliceHeightPct(6.2, 1280, walletTopSliceH),
                       }}
                       aria-label="Wallet Account Contact Icon"
                       className="cursor-default bg-transparent border-0 outline-none z-20"
@@ -14727,10 +15397,10 @@ export default function CBEBirrFullscreenApp() {
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(22.66, 1280, 0, 740),
+                        top: sliceTopPct(22.66, 1280, 0, walletTopSliceH),
                         left: '23.51%',
                         width: '65.56%',
-                        height: sliceHeightPct(5.00, 1280, 740),
+                        height: sliceHeightPct(5.00, 1280, walletTopSliceH),
                       }}
                       className="z-20 flex items-center"
                     >
@@ -14756,7 +15426,6 @@ export default function CBEBirrFullscreenApp() {
                                 if (wObj) setSelectedWallet(wObj);
                               }
                             } else {
-                              // Unsaved account: strictly BADO until USSD lookup populates it
                               setWalletReceiverName('');
                               hasTriggeredUssdForWalletRef.current = false;
                               hasResolvedWalletUssdNameRef.current = false;
@@ -14773,15 +15442,15 @@ export default function CBEBirrFullscreenApp() {
                       />
                     </div>
 
-                    {/* Receiver Name: Displayed cleanly below Wallet Account input ONLY when saved or resolved via USSD */}
+                    {/* Receiver Name */}
                     {walletAccountNumber.trim().length >= 5 && walletReceiverName && (
                       <div
                         style={{
                           position: 'absolute',
-                          top: sliceTopPct(28.8, 1280, 0, 740),
+                          top: sliceTopPct(28.8, 1280, 0, walletTopSliceH),
                           left: '5.0%',
                           width: '90.0%',
-                          height: sliceHeightPct(2.8, 1280, 740),
+                          height: sliceHeightPct(2.8, 1280, walletTopSliceH),
                           fontSize: '2.85cqw',
                           fontWeight: 500,
                         }}
@@ -14795,10 +15464,10 @@ export default function CBEBirrFullscreenApp() {
                     <div
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(33.59, 1280, 0, 740),
+                        top: sliceTopPct(33.59, 1280, 0, walletTopSliceH),
                         left: '23.51%',
                         width: '57.12%',
-                        height: sliceHeightPct(5.00, 1280, 740),
+                        height: sliceHeightPct(5.00, 1280, walletTopSliceH),
                       }}
                       className="z-20 flex items-center"
                     >
@@ -14828,52 +15497,148 @@ export default function CBEBirrFullscreenApp() {
                       onClick={() => openCalculator('other_wallets', walletAmount)}
                       style={{
                         position: 'absolute',
-                        top: sliceTopPct(33.59, 1280, 0, 740),
+                        top: sliceTopPct(33.59, 1280, 0, walletTopSliceH),
                         left: '80.63%',
                         width: '9.5%',
-                        height: sliceHeightPct(5.00, 1280, 740),
+                        height: sliceHeightPct(5.00, 1280, walletTopSliceH),
                       }}
                       aria-label="Calculator"
                       title="Calculator"
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 rounded-xl"
                     />
 
-                    {/* Functional Input: Reason */}
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(42.97, 1280, 0, 740),
-                        left: '23.51%',
-                        width: '65.56%',
-                        height: sliceHeightPct(5.00, 1280, 740),
-                      }}
-                      className="z-20 flex items-center"
-                    >
-                      <input
-                        type="text"
-                        value={walletReason}
-                        onChange={(e) => setWalletReason(e.target.value)}
-                        placeholder="Reason"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
-                        className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
-                      />
-                    </div>
+                    {/* Expanded Reason Field + Clickable Reason Label to Hide Back */}
+                    {showWalletReason && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowWalletReason(false)}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(40.2, 1280, 0, walletTopSliceH),
+                            left: '7.5%',
+                            width: '22.0%',
+                            height: sliceHeightPct(2.6, 1280, walletTopSliceH),
+                          }}
+                          aria-label="Hide Reason"
+                          className="cursor-pointer bg-transparent border-0 outline-none z-30"
+                        />
 
-                    {/* Hotspot 4: Wallet Transfer Submit Button */}
-                    <button
-                      type="button"
-                      onClick={handleProceedToWalletTransferPin}
-                      style={{
-                        position: 'absolute',
-                        top: sliceTopPct(50.31, 1280, 0, 740),
-                        left: '7.95%',
-                        width: '84.11%',
-                        height: sliceHeightPct(5.31, 1280, 740),
-                      }}
-                      aria-label="Proceed to Wallet Transfer PIN"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
-                    />
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(42.97, 1280, 0, walletTopSliceH),
+                            left: '23.51%',
+                            width: '65.56%',
+                            height: sliceHeightPct(5.00, 1280, walletTopSliceH),
+                          }}
+                          className="z-20 flex items-center"
+                        >
+                          <input
+                            type="text"
+                            value={walletReason}
+                            onChange={(e) => setWalletReason(e.target.value)}
+                            placeholder="Reason"
+                            style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                            className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleProceedToWalletTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(50.31, 1280, 0, walletTopSliceH),
+                            left: '7.95%',
+                            width: '84.11%',
+                            height: sliceHeightPct(5.31, 1280, walletTopSliceH),
+                          }}
+                          aria-label="Proceed to Wallet Transfer PIN"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </>
+                    )}
                   </PngSlice>
+
+                  {/* Collapsed Reason Strip ("⊕ Add Reason +") + Original Wallet Transfer Button Slice */}
+                  {!showWalletReason && (
+                    <>
+                      <div className="w-full bg-[#eeeeee] flex justify-center">
+                        <div
+                          style={{ width: '94.7%' }}
+                          className="bg-[#f7f2fa] px-[2.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowWalletReason(true)}
+                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              fill="none"
+                              stroke="#8c288e"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <circle cx="12" cy="12" r="9.5" />
+                              <path d="M12 8v8" />
+                              <path d="M8 12h8" />
+                            </svg>
+                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                              Add Reason +
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <PngSlice
+                        src="/assets/wallets/screen_wallet_transfer_base_clean.png"
+                        alt="Proceed to Wallet Transfer PIN"
+                        naturalWidth={604}
+                        naturalHeight={1280}
+                        sliceY={628}
+                        sliceHeight={112}
+                      >
+                        <button
+                          type="button"
+                          onClick={handleProceedToWalletTransferPin}
+                          style={{
+                            position: 'absolute',
+                            top: sliceTopPct(50.31, 1280, 628, 112),
+                            left: '7.95%',
+                            width: '84.11%',
+                            height: sliceHeightPct(5.31, 1280, 112),
+                          }}
+                          aria-label="Proceed to Wallet Transfer PIN"
+                          className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
+                        />
+                      </PngSlice>
+                    </>
+                  )}
+
+                  {/* Recent Previous Wallet Transfers ONLY (No Saved Accounts) */}
+                  <RecentTransferAccountsList
+                    items={walletRecentRecipients}
+                    onSelect={(item) => {
+                      setWalletTransferError('');
+                      setWalletAccountNumber(item.accountNumber);
+                      setWalletReceiverName(item.name);
+                      hasTriggeredUssdForWalletRef.current = true;
+                      hasResolvedWalletUssdNameRef.current = true;
+                      if (item.subtitle) {
+                        const found = ALL_WALLETS.find(
+                          (w) => w.name.toLowerCase() === item.subtitle?.toLowerCase()
+                        );
+                        if (found) setSelectedWallet(found);
+                      }
+                    }}
+                    onDelete={(item) => dismissRecentAccount('wallet', item.accountNumber)}
+                  />
+
                   <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
                 </div>
               </div>
@@ -15023,7 +15788,8 @@ export default function CBEBirrFullscreenApp() {
                 )}
               </AnimatePresence>
             </motion.div>
-          )}
+            );
+          })()}
 
           {/* STEP 18: TRANSACTION DETAIL MENU SCREEN (Exact uploaded PNG: transaction__1724e170.png) */}
           {currentStep === 18 && (
@@ -15078,10 +15844,10 @@ export default function CBEBirrFullscreenApp() {
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-full"
                     />
 
-                    {/* Hotspot: Top-Right Language Switcher (EN) */}
+                    {/* Hotspot: Top-Right Language Switcher (EN / አማ -> Opens Change Language Screen) */}
                     <button
                       type="button"
-                      onClick={() => {}}
+                      onClick={openChangeLanguageScreen}
                       style={{
                         position: 'absolute',
                         top: sliceTopPct(1.4, 1527, 0, 430),
@@ -15091,8 +15857,19 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       aria-label="Change Language"
                       title="Change Language / ቋንቋ ይምረጡ"
-                      className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-20 rounded-lg"
-                    />
+                      className={`cursor-pointer border-0 outline-none active:opacity-50 transition-opacity z-30 rounded-lg flex items-center justify-center ${
+                        appLang === 'am' ? 'bg-[#8d288e]' : 'bg-transparent'
+                      }`}
+                    >
+                      {appLang === 'am' && (
+                        <span
+                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          className="text-white leading-none font-sans"
+                        >
+                          {CBE_UI_TEXT.langBadge[appLang]}
+                        </span>
+                      )}
+                    </button>
 
                     {/* Hotspot: Card 1 - Recent Transactions -> Navigates to Step 11 (Recent Transactions List) */}
                     <button
@@ -15150,6 +15927,27 @@ export default function CBEBirrFullscreenApp() {
                   {receiptToast}
                 </div>
               )}
+            </motion.div>
+          )}
+
+          {/* STEP 19: CHANGE LANGUAGE SCREEN */}
+          {currentStep === 19 && (
+            <motion.div
+              key="step-19-change-language"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.06, ease: 'easeOut' }}
+              className="absolute inset-0 w-full h-full flex flex-col overflow-hidden select-none z-20"
+            >
+              <ChangeLanguageScreen
+                currentLang={appLang}
+                onSelectLang={(lang) => {
+                  setAppLang(lang);
+                  setCurrentStep(langReturnStep || 4);
+                }}
+                onBack={() => setCurrentStep(langReturnStep || 4)}
+              />
             </motion.div>
           )}
         </AnimatePresence>
