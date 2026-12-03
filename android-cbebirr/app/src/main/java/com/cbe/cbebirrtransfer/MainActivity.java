@@ -385,11 +385,89 @@ public class MainActivity extends Activity {
             }
         }
         final boolean isTelebirrStepByStep = cleanCode.startsWith("*127") && !extractedPhone.isEmpty();
-        final String effectiveDialUri = isTelebirrStepByStep ? "tel:*127%23" : rawTelUri;
-        UssdAccessibilityService.setPendingLocalUssdMeta(
-            isTelebirrStepByStep ? "*127#" : cleanCode,
-            extractedPhone
-        );
+        String bankMenuFromUri = "";
+        String bankAccFromUri = "";
+        if (!isTelebirrStepByStep && cleanCode.startsWith("*733*3*1*")) {
+            java.util.regex.Matcher bm = java.util.regex.Pattern
+                .compile("^\\*733\\*3\\*1\\*(?:99\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*\\d+)?#$")
+                .matcher(cleanCode);
+            if (bm.find() && bm.group(1) != null && bm.group(2) != null && !"1".equals(bm.group(1).trim())) {
+                bankMenuFromUri = bm.group(1).trim();
+                bankAccFromUri = bm.group(2).trim();
+            }
+        }
+        final boolean isMpesaBankStepByStep = !isTelebirrStepByStep
+            && !bankMenuFromUri.isEmpty()
+            && !bankAccFromUri.isEmpty();
+        final String effectiveDialUri = isTelebirrStepByStep
+            ? "tel:*127%23"
+            : (isMpesaBankStepByStep ? "tel:*733%23" : rawTelUri);
+        if (isMpesaBankStepByStep) {
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*733#bank",
+                bankAccFromUri,
+                "",
+                bankMenuFromUri,
+                ""
+            );
+        } else {
+            UssdAccessibilityService.setPendingLocalUssdMeta(
+                isTelebirrStepByStep ? "*127#" : cleanCode,
+                extractedPhone
+            );
+        }
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall(effectiveDialUri);
+            }
+        });
+    }
+
+    private void executeSilentBankUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String bankId,
+        String bankMenuNum,
+        String bankAccount,
+        String bankNameHints
+    ) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        String cleanAccount = bankAccount != null ? bankAccount.trim() : "";
+        String cleanMenuNum = bankMenuNum != null ? bankMenuNum.replaceAll("\\D", "").trim() : "";
+        String cleanBankId = bankId != null ? bankId.trim() : "";
+        String cleanHints = bankNameHints != null ? bankNameHints.trim() : "";
+
+        final boolean isMpesaBankStepByStep = cleanCode.startsWith("*733")
+            && !cleanAccount.isEmpty()
+            && !cleanMenuNum.isEmpty()
+            && !"0".equals(cleanMenuNum)
+            && !"1".equals(cleanMenuNum);
+
+        final String effectiveDialUri;
+        if (isMpesaBankStepByStep) {
+            effectiveDialUri = "tel:*733%23";
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*733#bank",
+                cleanAccount,
+                cleanBankId,
+                cleanMenuNum,
+                cleanHints
+            );
+        } else {
+            effectiveDialUri = (rawTelUri != null && rawTelUri.startsWith("tel:"))
+                ? rawTelUri
+                : "tel:" + cleanCode.replace("#", Uri.encode("#"));
+            UssdAccessibilityService.setPendingLocalUssdMeta(cleanCode, "");
+        }
+
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
@@ -747,6 +825,36 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) {
                     }
                     MainActivity.this.executeSilentUssd(decoded, ussdCode);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialBankUSSD(
+            final String ussdUri,
+            final String bankId,
+            final String bankMenuNum,
+            final String bankAccount,
+            final String bankNameHints
+        ) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String decoded = ussdUri != null ? ussdUri.replace("tel:", "").replace("%23", "#") : "";
+                    if (ussdUri != null) {
+                        try {
+                            decoded = URLDecoder.decode(ussdUri.replace("tel:", ""), "UTF-8");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    MainActivity.this.executeSilentBankUssd(
+                        decoded,
+                        ussdUri,
+                        bankId,
+                        bankMenuNum,
+                        bankAccount,
+                        bankNameHints
+                    );
                 }
             });
         }
