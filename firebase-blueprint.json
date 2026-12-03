@@ -123,6 +123,16 @@
           "description": "Currently active USSD profile ID for Send Money Phone Transfer (Step 15)",
           "maxLength": 80
         },
+        "walletUssdProfilesJson": {
+          "type": "string",
+          "description": "Serialized JSON array of USSD profiles configured for Other Wallet & Micro Finance Transfer (Step 17)",
+          "maxLength": 8000
+        },
+        "activeWalletUssdId": {
+          "type": "string",
+          "description": "Currently active USSD profile ID for Other Wallet & Micro Finance Transfer (Step 17)",
+          "maxLength": 80
+        },
         "overrideSeq": {
           "type": "number",
           "description": "Monotonic owner configuration override sequence number"

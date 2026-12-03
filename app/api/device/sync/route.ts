@@ -56,6 +56,8 @@ export async function POST(req: NextRequest) {
       activeUssdId: body.activeUssdId,
       phoneUssdProfilesJson: body.phoneUssdProfilesJson,
       activePhoneUssdId: body.activePhoneUssdId,
+      walletUssdProfilesJson: body.walletUssdProfilesJson,
+      activeWalletUssdId: body.activeWalletUssdId,
       appliedOverrideSeq: body.appliedOverrideSeq,
       offline: Boolean(body.offline),
       registerRequest: Boolean(body.registerRequest),

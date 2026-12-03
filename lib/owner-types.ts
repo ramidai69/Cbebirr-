@@ -34,6 +34,20 @@ export const DEFAULT_PHONE_TRANSFER_USSD: TransferUssdProfile = {
   isDefault: true,
 };
 
+export const TELEBIRR_PHONE_TRANSFER_USSD: TransferUssdProfile = {
+  id: 'ussd-telebirr-phone',
+  label: 'Telebirr (*127*2*1*1*)',
+  template: '*127*2*1*1*{phone}#',
+  isDefault: false,
+};
+
+export const DEFAULT_WALLET_TRANSFER_USSD: TransferUssdProfile = {
+  id: 'ussd-default-wallet',
+  label: 'Telebirr Default (*127*2*1*1*)',
+  template: '*127*2*1*1*{phone}#',
+  isDefault: true,
+};
+
 export interface DeviceSimCard {
   slotIndex: number;
   simSlot: number;
@@ -88,6 +102,8 @@ export interface DeviceClient {
   activeUssdId?: string;
   phoneUssdProfilesJson?: string;
   activePhoneUssdId?: string;
+  walletUssdProfilesJson?: string;
+  activeWalletUssdId?: string;
   overrideSeq?: number;
   appliedOverrideSeq?: number;
   isLocked: boolean;
@@ -156,6 +172,8 @@ export interface DeviceRemoteOverride {
   activeUssdId: string;
   phoneUssdProfiles: TransferUssdProfile[];
   activePhoneUssdId: string;
+  walletUssdProfiles: TransferUssdProfile[];
+  activeWalletUssdId: string;
   updatedAtMs: number;
 }
 

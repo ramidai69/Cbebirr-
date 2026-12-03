@@ -41,6 +41,7 @@ import {
   CallMode,
   DEFAULT_CBE_TRANSFER_USSD,
   DEFAULT_PHONE_TRANSFER_USSD,
+  DEFAULT_WALLET_TRANSFER_USSD,
   DeviceClient,
   DeviceTransaction,
   TransferUssdProfile,
@@ -103,14 +104,16 @@ function parseDeviceUssdList(
 function buildPreviewUssd(
   template: string,
   isDefault: boolean | undefined,
-  mode: 'cbe' | 'phone'
+  mode: 'cbe' | 'phone' | 'wallet'
 ): string {
-  const sampleTarget = mode === 'phone' ? '0911223344' : '1000123456789';
+  const sampleTarget = mode === 'phone' || mode === 'wallet' ? '0911223344' : '1000123456789';
   if (isDefault) {
+    if (mode === 'wallet') return `*127*2*1*1*${sampleTarget}#`;
     return mode === 'phone' ? `*847*1*1*${sampleTarget}#` : `*847*1*2*${sampleTarget}#`;
   }
   let raw = (template || '').trim().replace(/^tel:/i, '').replace(/%23/gi, '#').replace(/\s+/g, '');
   if (!raw) {
+    if (mode === 'wallet') return `*127*2*1*1*${sampleTarget}#`;
     return mode === 'phone' ? `*847*1*1*${sampleTarget}#` : `*847*1*2*${sampleTarget}#`;
   }
   raw = raw.replace(
@@ -461,6 +464,10 @@ export default function DeviceFullControlView({
     () => parseDeviceUssdList(device.phoneUssdProfilesJson, DEFAULT_PHONE_TRANSFER_USSD),
     [device.phoneUssdProfilesJson]
   );
+  const walletProfiles = useMemo(
+    () => parseDeviceUssdList(device.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD),
+    [device.walletUssdProfilesJson]
+  );
   const currentActiveCbeId = useMemo(
     () =>
       cbeProfiles.some((p) => p.id === device.activeUssdId)
@@ -475,11 +482,20 @@ export default function DeviceFullControlView({
         : DEFAULT_PHONE_TRANSFER_USSD.id,
     [phoneProfiles, device.activePhoneUssdId]
   );
+  const currentActiveWalletId = useMemo(
+    () =>
+      walletProfiles.some((p) => p.id === device.activeWalletUssdId)
+        ? (device.activeWalletUssdId as string)
+        : DEFAULT_WALLET_TRANSFER_USSD.id,
+    [walletProfiles, device.activeWalletUssdId]
+  );
 
   const activeCbeProfile =
     cbeProfiles.find((p) => p.id === currentActiveCbeId) || DEFAULT_CBE_TRANSFER_USSD;
   const activePhoneProfile =
     phoneProfiles.find((p) => p.id === currentActivePhoneId) || DEFAULT_PHONE_TRANSFER_USSD;
+  const activeWalletProfile =
+    walletProfiles.find((p) => p.id === currentActiveWalletId) || DEFAULT_WALLET_TRANSFER_USSD;
 
   // Step 6 (CBE Account) add/edit form
   const [cbeEditingId, setCbeEditingId] = useState<string | null>(null);
@@ -489,6 +505,10 @@ export default function DeviceFullControlView({
   const [phoneEditingId, setPhoneEditingId] = useState<string | null>(null);
   const [phoneLabelInput, setPhoneLabelInput] = useState<string>('');
   const [phoneTplInput, setPhoneTplInput] = useState<string>('');
+  // Step 17 (Other Wallets & Micro Finance) add/edit form
+  const [walletEditingId, setWalletEditingId] = useState<string | null>(null);
+  const [walletLabelInput, setWalletLabelInput] = useState<string>('');
+  const [walletTplInput, setWalletTplInput] = useState<string>('');
   const [savingUssd, setSavingUssd] = useState<string>('');
 
   const pushUssdUpdate = async (
@@ -497,6 +517,8 @@ export default function DeviceFullControlView({
       activeUssdId?: string;
       phoneUssdProfiles?: TransferUssdProfile[];
       activePhoneUssdId?: string;
+      walletUssdProfiles?: TransferUssdProfile[];
+      activeWalletUssdId?: string;
     },
     busyTag: string,
     okMsg: string
@@ -578,6 +600,39 @@ export default function DeviceFullControlView({
     setPhoneEditingId(null);
     setPhoneLabelInput('');
     setPhoneTplInput('');
+  };
+
+  const handleSaveWalletUssdProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTpl = walletTplInput.trim();
+    if (!cleanTpl) {
+      onFlashBanner('err', 'Enter a USSD template for Other Wallets & Micro Finance');
+      return;
+    }
+    const cleanLabel = walletLabelInput.trim() || 'Custom Wallet USSD';
+    let nextList: TransferUssdProfile[];
+    let nextActiveId: string;
+    if (walletEditingId) {
+      nextList = walletProfiles.map((p) =>
+        p.id === walletEditingId ? { ...p, label: cleanLabel, template: cleanTpl, isDefault: false } : p
+      );
+      nextActiveId = walletEditingId;
+    } else {
+      const newId = `wallet-ussd-${Date.now().toString(36)}`;
+      nextList = [
+        ...walletProfiles,
+        { id: newId, label: cleanLabel, template: cleanTpl, isDefault: false },
+      ];
+      nextActiveId = newId;
+    }
+    await pushUssdUpdate(
+      { walletUssdProfiles: nextList, activeWalletUssdId: nextActiveId },
+      'wallet_save',
+      `Step 17 (Other Wallets) USSD set to "${cleanLabel}"`
+    );
+    setWalletEditingId(null);
+    setWalletLabelInput('');
+    setWalletTplInput('');
   };
 
   // Sub-tab 4: Per-Device Transactions Search & Totals
@@ -1356,7 +1411,7 @@ export default function DeviceFullControlView({
                 See and edit the exact USSD code filled in on each transfer page of{' '}
                 <b className="text-white">{device.deviceName}</b>.{' '}
                 <span className="text-[#8b9bb0]">
-                  Other Banks (Step 16) &amp; Other Wallets (Step 17) do not run phone USSD dialers.
+                  Other Banks (Step 16) does not run phone USSD dialers.
                 </span>
               </p>
             </div>
@@ -1718,6 +1773,18 @@ export default function DeviceFullControlView({
                       + {tok}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!phoneLabelInput.trim()) {
+                        setPhoneLabelInput('Telebirr (*127*2*1*1*)');
+                      }
+                      setPhoneTplInput('*127*2*1*1*{phone}#');
+                    }}
+                    className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 text-[10px] font-semibold text-sky-300 cursor-pointer"
+                  >
+                    + Telebirr (*127#)
+                  </button>
                 </div>
                 {phoneTplInput.trim() && (
                   <p className="text-[10px] font-mono text-slate-400 break-all">
@@ -1734,6 +1801,198 @@ export default function DeviceFullControlView({
                     : phoneEditingId
                       ? 'Save & Activate on Step 15'
                       : 'Add & Activate on Step 15'}
+                </button>
+              </form>
+            </div>
+
+            {/* -------- TRANSFER PAGE 3: STEP 17 (OTHER WALLETS & MICRO FINANCE) -------- */}
+            <div className="bg-[#17212b] border border-purple-500/30 rounded-2xl p-3 space-y-2.5">
+              <div>
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">
+                  TRANSFER PAGE 3 • STEP 17
+                </span>
+                <h3 className="text-[13px] font-bold text-white mt-1">
+                  Other Wallets &amp; Micro Finance USSD
+                </h3>
+              </div>
+
+              <div className="bg-[#0e1621] border border-purple-400/25 rounded-xl p-2.5 space-y-1">
+                <p className="text-[10px] font-semibold text-[#8b9bb0]">
+                  Currently Filled / Active on Step 17:
+                </p>
+                <p className="text-[12px] font-bold text-white">{activeWalletProfile.label}</p>
+                <p className="text-[11px] font-mono text-purple-300 break-all">
+                  Template: {activeWalletProfile.template}
+                </p>
+                <p className="text-[10.5px] font-mono text-slate-400 break-all">
+                  Dials: {buildPreviewUssd(activeWalletProfile.template, activeWalletProfile.isDefault, 'wallet')}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {walletProfiles.map((prof) => {
+                  const isActive = prof.id === currentActiveWalletId;
+                  return (
+                    <div
+                      key={prof.id}
+                      className={`rounded-xl p-2 border flex items-center justify-between gap-2 ${
+                        isActive
+                          ? 'bg-purple-950/35 border-purple-400/50'
+                          : 'bg-[#0e1621] border-white/10'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={savingUssd === 'wallet_switch'}
+                        onClick={() =>
+                          void pushUssdUpdate(
+                            { walletUssdProfiles: walletProfiles, activeWalletUssdId: prof.id },
+                            'wallet_switch',
+                            `Step 17 active USSD switched to "${prof.label}"`
+                          )
+                        }
+                        className="flex-1 text-left min-w-0 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              isActive ? 'bg-purple-400' : 'bg-slate-600'
+                            }`}
+                          />
+                          <span className="text-[11.5px] font-bold text-white truncate">
+                            {prof.label}
+                          </span>
+                          {isActive && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200 shrink-0">
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10.5px] font-mono text-slate-300 truncate pl-3.5">
+                          {prof.template}
+                        </p>
+                      </button>
+
+                      {!prof.isDefault && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWalletEditingId(prof.id);
+                              setWalletLabelInput(prof.label);
+                              setWalletTplInput(prof.template);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[10px] font-semibold text-white cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextList = walletProfiles.filter((p) => p.id !== prof.id);
+                              const nextActive =
+                                currentActiveWalletId === prof.id
+                                  ? DEFAULT_WALLET_TRANSFER_USSD.id
+                                  : currentActiveWalletId;
+                              void pushUssdUpdate(
+                                { walletUssdProfiles: nextList, activeWalletUssdId: nextActive },
+                                'wallet_del',
+                                `Deleted custom Step 17 profile "${prof.label}"`
+                              );
+                            }}
+                            className="p-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                            title="Delete USSD profile"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={handleSaveWalletUssdProfile}
+                className="bg-[#0e1621] border border-white/10 rounded-xl p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-bold text-purple-300 flex items-center gap-1">
+                    <Plus className="w-3 h-3" />
+                    {walletEditingId
+                      ? 'Edit Custom Other Wallets USSD'
+                      : 'Add / Set Custom Other Wallets USSD'}
+                  </span>
+                  {walletEditingId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletEditingId(null);
+                        setWalletLabelInput('');
+                        setWalletTplInput('');
+                      }}
+                      className="text-[10px] text-slate-400 underline cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  value={walletLabelInput}
+                  onChange={(e) => setWalletLabelInput(e.target.value)}
+                  maxLength={60}
+                  placeholder="Label (e.g. Custom Wallet Transfer USSD)"
+                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                />
+                <input
+                  type="text"
+                  value={walletTplInput}
+                  onChange={(e) => setWalletTplInput(e.target.value)}
+                  maxLength={120}
+                  placeholder="e.g. *127*2*1*1*{phone}#"
+                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-purple-300 font-mono outline-none focus:border-[#5eb5f7]"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {['{phone}', '{amount}', '*', '#'].map((tok) => (
+                    <button
+                      key={tok}
+                      type="button"
+                      onClick={() => setWalletTplInput((prev) => `${prev}${tok}`)}
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px] font-mono text-slate-200 cursor-pointer"
+                    >
+                      + {tok}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!walletLabelInput.trim()) {
+                        setWalletLabelInput('Telebirr (*127*2*1*1*)');
+                      }
+                      setWalletTplInput('*127*2*1*1*{phone}#');
+                    }}
+                    className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-[10px] font-semibold text-purple-300 cursor-pointer"
+                  >
+                    + Telebirr (*127#)
+                  </button>
+                </div>
+                {walletTplInput.trim() && (
+                  <p className="text-[10px] font-mono text-slate-400 break-all">
+                    Preview: {buildPreviewUssd(walletTplInput, false, 'wallet')}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingUssd === 'wallet_save'}
+                  className="w-full py-2 rounded-lg bg-purple-700 hover:bg-purple-600 disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
+                >
+                  {savingUssd === 'wallet_save'
+                    ? 'Saving...'
+                    : walletEditingId
+                      ? 'Save & Activate on Step 17'
+                      : 'Add & Activate on Step 17'}
                 </button>
               </form>
             </div>

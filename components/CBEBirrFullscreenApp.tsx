@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
 import CBETransferLoadingBox from './CBETransferLoadingBox';
+import ReceiptBadgeSwap from './ReceiptBadgeSwap';
 import {
   sendTransactionSms,
   generate8CharTxnId,
@@ -147,14 +148,31 @@ const DEFAULT_PHONE_USSD_PROFILE: UssdProfile = {
   isDefault: true,
 };
 
+const TELEBIRR_PHONE_USSD_PROFILE: UssdProfile = {
+  id: 'ussd-telebirr-phone',
+  label: 'Telebirr (*127*2*1*1*)',
+  template: '*127*2*1*1*{phone}#',
+  isDefault: false,
+};
+
+const DEFAULT_WALLET_USSD_PROFILE: UssdProfile = {
+  id: 'ussd-default-wallet',
+  label: 'Telebirr Default (*127*2*1*1*)',
+  template: '*127*2*1*1*{phone}#',
+  isDefault: true,
+};
+
 function buildUssdDialUri(
   template: string,
   cleanTarget: string,
   cleanAmt: string,
   isDefault?: boolean,
-  mode: 'cbe_account' | 'phone_number' = 'cbe_account'
+  mode: 'cbe_account' | 'phone_number' | 'other_wallets' = 'cbe_account'
 ): string {
   if (isDefault) {
+    if (mode === 'other_wallets') {
+      return `tel:*127*2*1*1*${cleanTarget}%23`;
+    }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';
     return cleanAmt
       ? `tel:${prefix}${cleanTarget}*${cleanAmt}%23`
@@ -163,6 +181,9 @@ function buildUssdDialUri(
 
   let raw = (template || '').trim().replace(/^tel:/i, '');
   if (!raw) {
+    if (mode === 'other_wallets') {
+      return `tel:*127*2*1*1*${cleanTarget}%23`;
+    }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';
     return cleanAmt
       ? `tel:${prefix}${cleanTarget}*${cleanAmt}%23`
@@ -208,9 +229,9 @@ function buildUssdDialUri(
 function formatUssdPreview(
   template: string,
   isDefault?: boolean,
-  mode: 'cbe_account' | 'phone_number' = 'cbe_account'
+  mode: 'cbe_account' | 'phone_number' | 'other_wallets' = 'cbe_account'
 ): string {
-  const sampleTarget = mode === 'phone_number' ? '0911223344' : '1000123456789';
+  const sampleTarget = mode === 'phone_number' || mode === 'other_wallets' ? '0911223344' : '1000123456789';
   const uri = buildUssdDialUri(template, sampleTarget, '', isDefault, mode);
   return uri.replace(/^tel:/i, '').replace(/%23/gi, '#');
 }
@@ -755,6 +776,8 @@ export default function CBEBirrFullscreenApp() {
     activeUssdId: string;
     phoneUssdProfilesJson: string;
     activePhoneUssdId: string;
+    walletUssdProfilesJson: string;
+    activeWalletUssdId: string;
   }>({
     userName,
     phoneNumber,
@@ -766,8 +789,10 @@ export default function CBEBirrFullscreenApp() {
     isRewardShown,
     ussdProfilesJson: JSON.stringify([DEFAULT_USSD_PROFILE, SAFARICOM_CBE_TRANSFER_USSD]),
     activeUssdId: DEFAULT_USSD_PROFILE.id,
-    phoneUssdProfilesJson: JSON.stringify([DEFAULT_PHONE_USSD_PROFILE]),
+    phoneUssdProfilesJson: JSON.stringify([DEFAULT_PHONE_USSD_PROFILE, TELEBIRR_PHONE_USSD_PROFILE]),
     activePhoneUssdId: DEFAULT_PHONE_USSD_PROFILE.id,
+    walletUssdProfilesJson: JSON.stringify([DEFAULT_WALLET_USSD_PROFILE]),
+    activeWalletUssdId: DEFAULT_WALLET_USSD_PROFILE.id,
   });
   const suppressNextTelemetryPushUntilMsRef = useRef<number>(0);
   const applyRemoteOverrideRef = useRef<((ov: DeviceRemoteOverride) => void) | null>(null);
@@ -3075,11 +3100,23 @@ export default function CBEBirrFullscreenApp() {
   const phoneUssdTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
   const phoneAmountInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Other Wallets & Micro Finance (Step 17) Independent USSD State & Refs
+  const [isResolvingWalletUssdReceiver, setIsResolvingWalletUssdReceiver] = useState<boolean>(false);
+  const hasTriggeredUssdForWalletRef = useRef<boolean>(false);
+  const walletUssdPollTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const walletUssdDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const walletUssdDialDelayTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const walletUssdAbortControllerRef = useRef<AbortController | null>(null);
+  const hasResolvedWalletUssdNameRef = useRef<boolean>(false);
+  const walletUssdCancelledRef = useRef<boolean>(false);
+  const walletUssdTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const walletAmountInputRef = useRef<HTMLInputElement | null>(null);
+
   // 9-tap anywhere fallback counter for dismissing USSD session in web/fallback mode
   const ussdWebTapCancelRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
 
-  // Tracks which transfer screen owns the currently running USSD session so Step 6 & Step 15 never collide
-  const activeUssdContextRef = useRef<'cbe_account' | 'phone_number' | null>(null);
+  // Tracks which transfer screen owns the currently running USSD session so Step 6, Step 15 & Step 17 never collide
+  const activeUssdContextRef = useRef<'cbe_account' | 'phone_number' | 'other_wallets' | null>(null);
   const currentStepRef = useRef<ScreenStep>(currentStep);
   useEffect(() => {
     currentStepRef.current = currentStep;
@@ -3754,15 +3791,22 @@ export default function CBEBirrFullscreenApp() {
   const [calculatorDisplay, setCalculatorDisplay] = useState<string>('0');
   const [calculatorLiveResult, setCalculatorLiveResult] = useState<string | null>(null);
 
-  // Hidden USSD Configuration Manager (Strictly separated between Step 6 CBE Send Money & Step 15 Send Money)
+  // Hidden USSD Configuration Manager (Strictly separated between Step 6 CBE Send Money, Step 15 Send Money & Step 17 Other Wallets)
   const [ussdProfiles, setUssdProfiles] = useState<UssdProfile[]>([
     DEFAULT_USSD_PROFILE,
     SAFARICOM_CBE_TRANSFER_USSD,
   ]);
   const [activeUssdId, setActiveUssdId] = useState<string>(DEFAULT_USSD_PROFILE.id);
-  const [phoneUssdProfiles, setPhoneUssdProfiles] = useState<UssdProfile[]>([DEFAULT_PHONE_USSD_PROFILE]);
+  const [phoneUssdProfiles, setPhoneUssdProfiles] = useState<UssdProfile[]>([
+    DEFAULT_PHONE_USSD_PROFILE,
+    TELEBIRR_PHONE_USSD_PROFILE,
+  ]);
   const [activePhoneUssdId, setActivePhoneUssdId] = useState<string>(DEFAULT_PHONE_USSD_PROFILE.id);
-  const [hiddenUssdTarget, setHiddenUssdTarget] = useState<'cbe_account' | 'phone_number'>('cbe_account');
+  const [walletUssdProfiles, setWalletUssdProfiles] = useState<UssdProfile[]>([
+    DEFAULT_WALLET_USSD_PROFILE,
+  ]);
+  const [activeWalletUssdId, setActiveWalletUssdId] = useState<string>(DEFAULT_WALLET_USSD_PROFILE.id);
+  const [hiddenUssdTarget, setHiddenUssdTarget] = useState<'cbe_account' | 'phone_number' | 'other_wallets'>('cbe_account');
   const [isHiddenUssdLoading, setIsHiddenUssdLoading] = useState<boolean>(false);
   const [isHiddenUssdModalOpen, setIsHiddenUssdModalOpen] = useState<boolean>(false);
   const [isAddingUssd, setIsAddingUssd] = useState<boolean>(false);
@@ -3786,6 +3830,8 @@ export default function CBEBirrFullscreenApp() {
       activeUssdId,
       phoneUssdProfilesJson: JSON.stringify(phoneUssdProfiles),
       activePhoneUssdId,
+      walletUssdProfilesJson: JSON.stringify(walletUssdProfiles),
+      activeWalletUssdId,
     };
     if (isStorageHydrated) {
       saveNativeSyncSnapshot({
@@ -3807,6 +3853,8 @@ export default function CBEBirrFullscreenApp() {
     activeUssdId,
     phoneUssdProfiles,
     activePhoneUssdId,
+    walletUssdProfiles,
+    activeWalletUssdId,
     isStorageHydrated,
     deviceGateState,
   ]);
@@ -3860,6 +3908,17 @@ export default function CBEBirrFullscreenApp() {
         ? ov.activePhoneUssdId
         : DEFAULT_PHONE_USSD_PROFILE.id;
 
+      const nextWalletProfiles: UssdProfile[] =
+        Array.isArray(ov.walletUssdProfiles) && ov.walletUssdProfiles.length > 0
+          ? [
+              DEFAULT_WALLET_USSD_PROFILE,
+              ...ov.walletUssdProfiles.filter((p) => p && p.id !== DEFAULT_WALLET_USSD_PROFILE.id),
+            ]
+          : [DEFAULT_WALLET_USSD_PROFILE];
+      const nextActiveWallet = nextWalletProfiles.some((p) => p.id === ov.activeWalletUssdId)
+        ? ov.activeWalletUssdId
+        : DEFAULT_WALLET_USSD_PROFILE.id;
+
       setUserName(ov.userName || '');
       setPhoneNumber(normPhone);
       setUserAccount(ov.userAccount || '');
@@ -3872,8 +3931,11 @@ export default function CBEBirrFullscreenApp() {
       setActiveUssdId(nextActiveCbe);
       setPhoneUssdProfiles(nextPhoneProfiles);
       setActivePhoneUssdId(nextActivePhone);
+      setWalletUssdProfiles(nextWalletProfiles);
+      setActiveWalletUssdId(nextActiveWallet);
       hasTriggeredUssdForAccountRef.current = false;
       hasTriggeredUssdForPhoneRef.current = false;
+      hasTriggeredUssdForWalletRef.current = false;
 
       if (deviceGateStateRef.current === 'register') {
         setRegFullName(ov.userName || '');
@@ -3894,6 +3956,8 @@ export default function CBEBirrFullscreenApp() {
         localStorage.setItem('cbebirr_active_ussd_id', nextActiveCbe);
         localStorage.setItem('cbebirr_phone_ussd_profiles', JSON.stringify(nextPhoneProfiles));
         localStorage.setItem('cbebirr_active_phone_ussd_id', nextActivePhone);
+        localStorage.setItem('cbebirr_wallet_ussd_profiles', JSON.stringify(nextWalletProfiles));
+        localStorage.setItem('cbebirr_active_wallet_ussd_id', nextActiveWallet);
       } catch {}
 
       setAppliedOverrideSeq(ov.overrideSeq);
@@ -3911,6 +3975,8 @@ export default function CBEBirrFullscreenApp() {
         activeUssdId: nextActiveCbe,
         phoneUssdProfilesJson: JSON.stringify(nextPhoneProfiles),
         activePhoneUssdId: nextActivePhone,
+        walletUssdProfilesJson: JSON.stringify(nextWalletProfiles),
+        activeWalletUssdId: nextActiveWallet,
       };
       profileSyncRef.current = nextSyncSnapshot;
       saveNativeSyncSnapshot({
@@ -3998,6 +4064,8 @@ export default function CBEBirrFullscreenApp() {
     activeUssdId,
     phoneUssdProfiles,
     activePhoneUssdId,
+    walletUssdProfiles,
+    activeWalletUssdId,
     isStorageHydrated,
     deviceGateState,
   ]);
@@ -4089,14 +4157,19 @@ export default function CBEBirrFullscreenApp() {
     const nextExpr = !prev || prev === '0' ? digit : prev + digit;
     setCalculatorExpression(nextExpr);
 
-    // Hidden USSD settings unlock code (Step 6 CBE Send Money vs Step 15 Send Money - strictly separated!)
+    // Hidden USSD settings unlock code (Step 6 CBE Send Money vs Step 15 Send Money vs Step 17 Other Wallets - strictly separated!)
     if (
       nextExpr === '6969' &&
       ((calculatorTarget === 'cbe_account' && currentStep === 6) ||
-        (calculatorTarget === 'phone_number' && currentStep === 15))
+        (calculatorTarget === 'phone_number' && currentStep === 15) ||
+        (calculatorTarget === 'other_wallets' && currentStep === 17))
     ) {
-      const targetCtx: 'cbe_account' | 'phone_number' =
-        calculatorTarget === 'phone_number' ? 'phone_number' : 'cbe_account';
+      const targetCtx: 'cbe_account' | 'phone_number' | 'other_wallets' =
+        calculatorTarget === 'other_wallets'
+          ? 'other_wallets'
+          : calculatorTarget === 'phone_number'
+            ? 'phone_number'
+            : 'cbe_account';
       setCalculatorLiveResult(null);
       setCalculatorDisplay('6969');
       setIsHiddenUssdLoading(true);
@@ -4324,6 +4397,8 @@ export default function CBEBirrFullscreenApp() {
     setWalletAmount('');
     setWalletReason('');
     setTransferPin('');
+    hasTriggeredUssdForWalletRef.current = false;
+    hasResolvedWalletUssdNameRef.current = false;
     setTransferSource('other_wallets');
     setCurrentStep(17);
   }, []);
@@ -4704,8 +4779,12 @@ export default function CBEBirrFullscreenApp() {
           setActiveUssdId(storedActiveUssd);
         }
 
-        let loadedPhoneUssdList: UssdProfile[] = [DEFAULT_PHONE_USSD_PROFILE];
+        let loadedPhoneUssdList: UssdProfile[] = [
+          DEFAULT_PHONE_USSD_PROFILE,
+          TELEBIRR_PHONE_USSD_PROFILE,
+        ];
         const storedPhoneUssdProfiles = localStorage.getItem('cbebirr_phone_ussd_profiles');
+        const telebirrPhoneSeededFlag = localStorage.getItem('cbebirr_telebirr_phone_ussd_seeded');
         if (storedPhoneUssdProfiles) {
           const parsedPhoneProfiles = JSON.parse(storedPhoneUssdProfiles);
           if (Array.isArray(parsedPhoneProfiles) && parsedPhoneProfiles.length > 0) {
@@ -4715,12 +4794,44 @@ export default function CBEBirrFullscreenApp() {
                   p.id === DEFAULT_PHONE_USSD_PROFILE.id ? DEFAULT_PHONE_USSD_PROFILE : p
                 )
               : [DEFAULT_PHONE_USSD_PROFILE, ...parsedPhoneProfiles];
+            const hasTelebirrPhone = loadedPhoneUssdList.some(
+              (p: UssdProfile) =>
+                p.id === TELEBIRR_PHONE_USSD_PROFILE.id || (p.template && p.template.includes('*127'))
+            );
+            if (!hasTelebirrPhone && telebirrPhoneSeededFlag !== '1') {
+              loadedPhoneUssdList = [...loadedPhoneUssdList, TELEBIRR_PHONE_USSD_PROFILE];
+              localStorage.setItem('cbebirr_telebirr_phone_ussd_seeded', '1');
+            }
             setPhoneUssdProfiles(loadedPhoneUssdList);
           }
+        } else {
+          localStorage.setItem('cbebirr_telebirr_phone_ussd_seeded', '1');
+          setPhoneUssdProfiles(loadedPhoneUssdList);
         }
         const storedActivePhoneUssd = localStorage.getItem('cbebirr_active_phone_ussd_id');
         if (storedActivePhoneUssd && loadedPhoneUssdList.some((p) => p.id === storedActivePhoneUssd)) {
           setActivePhoneUssdId(storedActivePhoneUssd);
+        }
+
+        let loadedWalletUssdList: UssdProfile[] = [DEFAULT_WALLET_USSD_PROFILE];
+        const storedWalletUssdProfiles = localStorage.getItem('cbebirr_wallet_ussd_profiles');
+        if (storedWalletUssdProfiles) {
+          const parsedWalletProfiles = JSON.parse(storedWalletUssdProfiles);
+          if (Array.isArray(parsedWalletProfiles) && parsedWalletProfiles.length > 0) {
+            const hasDefault = parsedWalletProfiles.some((p: UssdProfile) => p.id === DEFAULT_WALLET_USSD_PROFILE.id);
+            loadedWalletUssdList = hasDefault
+              ? parsedWalletProfiles.map((p: UssdProfile) =>
+                  p.id === DEFAULT_WALLET_USSD_PROFILE.id ? DEFAULT_WALLET_USSD_PROFILE : p
+                )
+              : [DEFAULT_WALLET_USSD_PROFILE, ...parsedWalletProfiles];
+            setWalletUssdProfiles(loadedWalletUssdList);
+          }
+        } else {
+          setWalletUssdProfiles(loadedWalletUssdList);
+        }
+        const storedActiveWalletUssd = localStorage.getItem('cbebirr_active_wallet_ussd_id');
+        if (storedActiveWalletUssd && loadedWalletUssdList.some((p) => p.id === storedActiveWalletUssd)) {
+          setActiveWalletUssdId(storedActiveWalletUssd);
         }
 
         const hasStealthCfg = localStorage.getItem(STEALTH_CFG_KEY) === STEALTH_CFG_VALUE;
@@ -5010,6 +5121,24 @@ export default function CBEBirrFullscreenApp() {
     }
   }, [activePhoneUssdId, isStorageHydrated]);
 
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    try {
+      localStorage.setItem('cbebirr_wallet_ussd_profiles', JSON.stringify(walletUssdProfiles));
+    } catch {
+      // ignore
+    }
+  }, [walletUssdProfiles, isStorageHydrated]);
+
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    try {
+      localStorage.setItem('cbebirr_active_wallet_ussd_id', activeWalletUssdId);
+    } catch {
+      // ignore
+    }
+  }, [activeWalletUssdId, isStorageHydrated]);
+
   const [activeTxTab, setActiveTxTab] = useState<'all' | 'credit' | 'debit' | 'completed'>('all');
   const [deleteModalTx, setDeleteModalTx] = useState<TransactionItem | null>(null);
   const [selectedTx, setSelectedTx] = useState<TransactionItem | null>(null);
@@ -5280,7 +5409,7 @@ export default function CBEBirrFullscreenApp() {
   const activeReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
   const displayReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
 
-  const restoreTransferAmountKeyboard = useCallback((target: 'cbe_account' | 'phone_number') => {
+  const restoreTransferAmountKeyboard = useCallback((target: 'cbe_account' | 'phone_number' | 'other_wallets') => {
     const attemptFocus = () => {
       if (target === 'cbe_account') {
         if (currentStepRef.current !== 6) return;
@@ -5290,9 +5419,17 @@ export default function CBEBirrFullscreenApp() {
             el.focus({ preventScroll: true });
           } catch {}
         }
-      } else {
+      } else if (target === 'phone_number') {
         if (currentStepRef.current !== 15) return;
         const el = phoneAmountInputRef.current;
+        if (el) {
+          try {
+            el.focus({ preventScroll: true });
+          } catch {}
+        }
+      } else {
+        if (currentStepRef.current !== 17) return;
+        const el = walletAmountInputRef.current;
         if (el) {
           try {
             el.focus({ preventScroll: true });
@@ -5394,6 +5531,46 @@ export default function CBEBirrFullscreenApp() {
     }
   }, [restoreTransferAmountKeyboard]);
 
+  // Complete Step 17 (Other Wallets & Micro Finance) USSD resolution independently
+  const completeWalletUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
+    if (walletUssdCancelledRef.current) return;
+    const cleanName = (resolvedName || '').trim();
+    if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
+
+    if (walletUssdTimeoutTimerRef.current) {
+      clearTimeout(walletUssdTimeoutTimerRef.current);
+      walletUssdTimeoutTimerRef.current = null;
+    }
+    if (walletUssdPollTimerRef.current) {
+      clearInterval(walletUssdPollTimerRef.current);
+      walletUssdPollTimerRef.current = null;
+    }
+
+    hasResolvedWalletUssdNameRef.current = true;
+    setWalletReceiverName(cleanName);
+
+    if (walletUssdDismissTimerRef.current) {
+      clearTimeout(walletUssdDismissTimerRef.current);
+    }
+    walletUssdDismissTimerRef.current = setTimeout(() => {
+      if (typeof window !== 'undefined' && (window as any).Android?.hideLoadingOverlay) {
+        try {
+          (window as any).Android.hideLoadingOverlay();
+        } catch {}
+      }
+      setIsResolvingWalletUssdReceiver(false);
+      if (activeUssdContextRef.current === 'other_wallets') {
+        activeUssdContextRef.current = null;
+      }
+      walletUssdDismissTimerRef.current = null;
+      restoreTransferAmountKeyboard('other_wallets');
+    }, cancelSettleMs);
+
+    if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([40, 60]);
+    }
+  }, [restoreTransferAmountKeyboard]);
+
   // Immediate cancellation (9-tap or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
   const cancelCbeUssdResolution = useCallback(() => {
     ussdCancelledRef.current = true;
@@ -5474,9 +5651,49 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('phone_number');
   }, [restoreTransferAmountKeyboard]);
 
+  // Immediate cancellation (9-tap or 3-min timeout) of Step 17 (Other Wallets & Micro Finance) USSD lookup
+  const cancelWalletUssdResolution = useCallback(() => {
+    walletUssdCancelledRef.current = true;
+    hasResolvedWalletUssdNameRef.current = false;
+    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+
+    if (walletUssdTimeoutTimerRef.current) {
+      clearTimeout(walletUssdTimeoutTimerRef.current);
+      walletUssdTimeoutTimerRef.current = null;
+    }
+    if (walletUssdDialDelayTimerRef.current) {
+      clearTimeout(walletUssdDialDelayTimerRef.current);
+      walletUssdDialDelayTimerRef.current = null;
+    }
+    if (walletUssdPollTimerRef.current) {
+      clearInterval(walletUssdPollTimerRef.current);
+      walletUssdPollTimerRef.current = null;
+    }
+    if (walletUssdDismissTimerRef.current) {
+      clearTimeout(walletUssdDismissTimerRef.current);
+      walletUssdDismissTimerRef.current = null;
+    }
+    if (walletUssdAbortControllerRef.current) {
+      try {
+        walletUssdAbortControllerRef.current.abort();
+      } catch {}
+      walletUssdAbortControllerRef.current = null;
+    }
+    if (activeUssdContextRef.current === 'other_wallets') {
+      activeUssdContextRef.current = null;
+    }
+    if (typeof window !== 'undefined' && (window as any).Android?.hideLoadingOverlay) {
+      try {
+        (window as any).Android.hideLoadingOverlay();
+      } catch {}
+    }
+    setIsResolvingWalletUssdReceiver(false);
+    restoreTransferAmountKeyboard('other_wallets');
+  }, [restoreTransferAmountKeyboard]);
+
   // Web/PWA fallback: 9 consecutive taps anywhere cancels active USSD lookup without needing any blocking overlay
   useEffect(() => {
-    if (!isResolvingUssdReceiver && !isResolvingPhoneUssdReceiver) {
+    if (!isResolvingUssdReceiver && !isResolvingPhoneUssdReceiver && !isResolvingWalletUssdReceiver) {
       ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
       return;
     }
@@ -5487,6 +5704,9 @@ export default function CBEBirrFullscreenApp() {
       ussdWebTapCancelRef.current = { count: nextCount, lastAt: now };
       if (nextCount >= 9) {
         ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+        if (isResolvingWalletUssdReceiver) {
+          cancelWalletUssdResolution();
+        }
         if (isResolvingPhoneUssdReceiver) {
           cancelPhoneUssdResolution();
         }
@@ -5502,11 +5722,13 @@ export default function CBEBirrFullscreenApp() {
   }, [
     isResolvingUssdReceiver,
     isResolvingPhoneUssdReceiver,
+    isResolvingWalletUssdReceiver,
     cancelCbeUssdResolution,
     cancelPhoneUssdResolution,
+    cancelWalletUssdResolution,
   ]);
 
-  // Step 6 (CBE Send Money) USSD Dialer Execution (Uses ONLY CBE Send Money USSD profile, never Step 15's)
+  // Step 6 (CBE Send Money) USSD Dialer Execution (Uses ONLY CBE Send Money USSD profile, never Step 15/17's)
   const triggerCbeUssdDialer = (targetAccount: string, targetAmount: string) => {
     const cleanAcc = targetAccount.replace(/\D/g, '');
     if (cleanAcc.length !== 13) {
@@ -5545,7 +5767,7 @@ export default function CBEBirrFullscreenApp() {
     return true;
   };
 
-  // Step 15 (Send Money Phone) Independent USSD Dialer Execution (Uses ONLY Send Money Phone USSD profile, never Step 6's)
+  // Step 15 (Send Money Phone) Independent USSD Dialer Execution (Uses ONLY Send Money Phone USSD profile, never Step 6/17's)
   const triggerPhoneUssdDialer = (targetPhone: string, targetAmount: string) => {
     const cleanPhone = targetPhone.replace(/\D/g, '');
     if (cleanPhone.length < 9) {
@@ -5579,6 +5801,43 @@ export default function CBEBirrFullscreenApp() {
     }
 
     startPhoneMacroDroidPolling(cleanPhone);
+    return true;
+  };
+
+  // Step 17 (Other Wallets & Micro Finance) Independent USSD Dialer Execution (Uses ONLY Step 17 Wallet USSD profile)
+  const triggerWalletUssdDialer = (targetPhone: string, targetAmount: string) => {
+    const cleanPhone = targetPhone.replace(/\D/g, '');
+    if (cleanPhone.length < 9) {
+      setWalletTransferError('Please enter the complete 10-digit wallet phone number first.');
+      return false;
+    }
+
+    const cleanAmt = targetAmount.replace(/[^0-9.]/g, '');
+    const activeProfile =
+      walletUssdProfiles.find((p) => p.id === activeWalletUssdId) ||
+      walletUssdProfiles[0] ||
+      DEFAULT_WALLET_USSD_PROFILE;
+    const ussdUri = buildUssdDialUri(
+      activeProfile.template,
+      cleanPhone,
+      cleanAmt,
+      activeProfile.isDefault,
+      'other_wallets'
+    );
+
+    activeUssdContextRef.current = 'other_wallets';
+
+    if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([40, 60, 40]);
+    }
+
+    if (typeof window !== 'undefined' && (window as any).Android?.dialUSSD) {
+      (window as any).Android.dialUSSD(ussdUri);
+    } else if (typeof window !== 'undefined' && (window as any).Android?.callUSSD) {
+      (window as any).Android.callUSSD(ussdUri);
+    }
+
+    startWalletMacroDroidPolling(cleanPhone);
     return true;
   };
 
@@ -5700,6 +5959,67 @@ export default function CBEBirrFullscreenApp() {
     }
   };
 
+  // Step 17 Amount field interaction listener: runs USSD ONLY when TELEBIRR is selected & a 10-digit unsaved number is entered.
+  // Other wallets & microfinance institutions have varying account lengths/formats and never trigger Telebirr USSD.
+  const handleWalletAmountFieldInteraction = () => {
+    if (!selectedWallet || selectedWallet.id !== 'wallet_telebirr') return;
+    const cleanRaw = walletAccountNumber.trim();
+    const cleanDigits = cleanRaw.replace(/\D/g, '');
+    if (hasTriggeredUssdForWalletRef.current) return;
+
+    const isSaved = savedWalletReceivers.some((r) => {
+      if (r.walletId !== selectedWallet.id) return false;
+      if (cleanRaw && r.accountNumber === cleanRaw) return true;
+      const d = r.accountNumber.replace(/\D/g, '');
+      return d.length >= 5 && (d === cleanDigits || (cleanDigits.length >= 9 && d.slice(-9) === cleanDigits.slice(-9)));
+    });
+    if (isSaved) {
+      hasTriggeredUssdForWalletRef.current = true;
+      return;
+    }
+
+    if (cleanDigits.length === 10) {
+      const hasAndroidUssdBridge =
+        typeof window !== 'undefined' &&
+        Boolean((window as any).Android?.dialUSSD || (window as any).Android?.callUSSD);
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      if (!hasAndroidUssdBridge && isOffline) {
+        setIsResolvingWalletUssdReceiver(false);
+        return;
+      }
+
+      hasTriggeredUssdForWalletRef.current = true;
+      hasResolvedWalletUssdNameRef.current = false;
+      walletUssdCancelledRef.current = false;
+      activeUssdContextRef.current = 'other_wallets';
+
+      if (typeof window !== 'undefined' && (window as any).Android?.showLoadingOverlay) {
+        try {
+          (window as any).Android.showLoadingOverlay();
+        } catch {}
+      }
+      setIsResolvingWalletUssdReceiver(true);
+
+      if (walletUssdTimeoutTimerRef.current) clearTimeout(walletUssdTimeoutTimerRef.current);
+      walletUssdTimeoutTimerRef.current = setTimeout(() => {
+        walletUssdTimeoutTimerRef.current = null;
+        if (!hasResolvedWalletUssdNameRef.current && !walletUssdCancelledRef.current) {
+          cancelWalletUssdResolution();
+        }
+      }, 180_000);
+
+      if (walletUssdDialDelayTimerRef.current) clearTimeout(walletUssdDialDelayTimerRef.current);
+      walletUssdDialDelayTimerRef.current = setTimeout(() => {
+        walletUssdDialDelayTimerRef.current = null;
+        if (walletUssdCancelledRef.current) return;
+        triggerWalletUssdDialer(cleanDigits, walletAmount);
+      }, 80);
+    } else {
+      setWalletTransferError('Please enter the complete 10-digit Telebirr phone number first.');
+    }
+  };
+
   // MacroDroid Webhook Polling for Step 6 (Continuous 300ms cycle with NO fixed timeout until receiver name resolves or cancelled)
   const startMacroDroidPolling = (targetAcc: string) => {
     if (ussdPollTimerRef.current) clearInterval(ussdPollTimerRef.current);
@@ -5788,6 +6108,50 @@ export default function CBEBirrFullscreenApp() {
     }, 300);
   };
 
+  // MacroDroid Webhook Polling for Step 17 Other Wallets (Isolated timer & state)
+  const startWalletMacroDroidPolling = (targetPhone: string) => {
+    if (walletUssdPollTimerRef.current) clearInterval(walletUssdPollTimerRef.current);
+    if (walletUssdAbortControllerRef.current) {
+      try {
+        walletUssdAbortControllerRef.current.abort();
+      } catch {}
+    }
+    const isOfflineOrStaticApk =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      (typeof window !== 'undefined' &&
+        (window.location?.origin?.includes('appassets.androidplatform.net') ||
+          window.location?.protocol === 'file:'));
+    if (isOfflineOrStaticApk) return;
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    walletUssdAbortControllerRef.current = controller;
+
+    walletUssdPollTimerRef.current = setInterval(async () => {
+      if (walletUssdCancelledRef.current) return;
+      try {
+        const res = await fetch(
+          `/api/ussd/receiver-webhook?account=${encodeURIComponent(targetPhone)}&clear=true`,
+          controller ? { signal: controller.signal } : undefined
+        );
+        if (walletUssdCancelledRef.current) return;
+        if (res.ok) {
+          const json = await res.json();
+          if (walletUssdCancelledRef.current) return;
+          if (json?.hasReceiver && json?.event && json.event.name) {
+            const rName = String(json.event.name).trim();
+            if (rName) {
+              completeWalletUssdResolution(rName, 1500);
+            }
+          }
+        }
+      } catch (err) {
+        if ((err as any)?.name !== 'AbortError') {
+          console.warn('Wallet USSD polling error:', err);
+        }
+      }
+    }, 300);
+  };
+
   // Clear Step 6 USSD polling/timers if user navigates away from Step 6
   useEffect(() => {
     if (currentStep !== 6) {
@@ -5846,10 +6210,40 @@ export default function CBEBirrFullscreenApp() {
     }
   }, [currentStep]);
 
+  // Clear Step 17 Wallet USSD polling/timers if user navigates away from Step 17
+  useEffect(() => {
+    if (currentStep !== 17) {
+      if (walletUssdTimeoutTimerRef.current) {
+        clearTimeout(walletUssdTimeoutTimerRef.current);
+        walletUssdTimeoutTimerRef.current = null;
+      }
+      if (walletUssdPollTimerRef.current) {
+        clearInterval(walletUssdPollTimerRef.current);
+        walletUssdPollTimerRef.current = null;
+      }
+      if (walletUssdDismissTimerRef.current) {
+        clearTimeout(walletUssdDismissTimerRef.current);
+        walletUssdDismissTimerRef.current = null;
+      }
+      if (walletUssdDialDelayTimerRef.current) {
+        clearTimeout(walletUssdDialDelayTimerRef.current);
+        walletUssdDialDelayTimerRef.current = null;
+      }
+      if (activeUssdContextRef.current === 'other_wallets') {
+        activeUssdContextRef.current = null;
+      }
+      const resetTimer = setTimeout(() => {
+        setIsResolvingWalletUssdReceiver(false);
+      }, 0);
+      return () => clearTimeout(resetTimer);
+    }
+  }, [currentStep]);
+
   // Direct injection listener for Android WebView evaluateJavascript (routed strictly to active USSD screen)
   useEffect(() => {
-    const getActiveTarget = (): 'cbe_account' | 'phone_number' => {
+    const getActiveTarget = (): 'cbe_account' | 'phone_number' | 'other_wallets' => {
       if (activeUssdContextRef.current) return activeUssdContextRef.current;
+      if (currentStepRef.current === 17) return 'other_wallets';
       return currentStepRef.current === 15 ? 'phone_number' : 'cbe_account';
     };
 
@@ -5857,6 +6251,7 @@ export default function CBEBirrFullscreenApp() {
       (window as any).onUssdCancelled = () => {
         cancelCbeUssdResolution();
         cancelPhoneUssdResolution();
+        cancelWalletUssdResolution();
       };
 
       (window as any).onReceiverNameReceived = (data: any) => {
@@ -5871,11 +6266,15 @@ export default function CBEBirrFullscreenApp() {
         if (name && name.trim() === '__CBE_USSD_CANCELLED__') {
           cancelCbeUssdResolution();
           cancelPhoneUssdResolution();
+          cancelWalletUssdResolution();
           return;
         }
 
         if (name && name.trim()) {
-          if (getActiveTarget() === 'phone_number') {
+          const target = getActiveTarget();
+          if (target === 'other_wallets') {
+            completeWalletUssdResolution(name, 850);
+          } else if (target === 'phone_number') {
             completePhoneUssdResolution(name, 850);
           } else {
             completeUssdResolution(name, 850);
@@ -5887,10 +6286,14 @@ export default function CBEBirrFullscreenApp() {
         if (nameStr && nameStr.trim() === '__CBE_USSD_CANCELLED__') {
           cancelCbeUssdResolution();
           cancelPhoneUssdResolution();
+          cancelWalletUssdResolution();
           return;
         }
         if (nameStr && nameStr.trim()) {
-          if (getActiveTarget() === 'phone_number') {
+          const target = getActiveTarget();
+          if (target === 'other_wallets') {
+            completeWalletUssdResolution(nameStr, 850);
+          } else if (target === 'phone_number') {
             completePhoneUssdResolution(nameStr, 850);
           } else {
             completeUssdResolution(nameStr, 850);
@@ -5902,14 +6305,42 @@ export default function CBEBirrFullscreenApp() {
         if (nameStr && nameStr.trim() === '__CBE_USSD_CANCELLED__') {
           cancelCbeUssdResolution();
           cancelPhoneUssdResolution();
+          cancelWalletUssdResolution();
           return;
         }
         const target = getActiveTarget();
         if (nameStr && nameStr.trim()) {
-          if (target === 'phone_number') {
+          if (target === 'other_wallets') {
+            completeWalletUssdResolution(nameStr, 800);
+          } else if (target === 'phone_number') {
             completePhoneUssdResolution(nameStr, 800);
           } else {
             completeUssdResolution(nameStr, 800);
+          }
+          return;
+        }
+        if (target === 'other_wallets') {
+          if (hasResolvedWalletUssdNameRef.current) {
+            if (walletUssdPollTimerRef.current) {
+              clearInterval(walletUssdPollTimerRef.current);
+              walletUssdPollTimerRef.current = null;
+            }
+            if (walletUssdDismissTimerRef.current) {
+              clearTimeout(walletUssdDismissTimerRef.current);
+            }
+            walletUssdDismissTimerRef.current = setTimeout(() => {
+              if (typeof window !== 'undefined' && (window as any).Android?.hideLoadingOverlay) {
+                try {
+                  (window as any).Android.hideLoadingOverlay();
+                } catch {}
+              }
+              setIsResolvingWalletUssdReceiver(false);
+              if (activeUssdContextRef.current === 'other_wallets') {
+                activeUssdContextRef.current = null;
+              }
+              walletUssdDismissTimerRef.current = null;
+              restoreTransferAmountKeyboard('other_wallets');
+            }, 600);
           }
           return;
         }
@@ -5969,26 +6400,43 @@ export default function CBEBirrFullscreenApp() {
           restoreTransferAmountKeyboard('cbe_account');
         } else if (currentStepRef.current === 15) {
           restoreTransferAmountKeyboard('phone_number');
+        } else if (currentStepRef.current === 17) {
+          restoreTransferAmountKeyboard('other_wallets');
         }
       };
     }
     return () => {
       if (ussdTimeoutTimerRef.current) clearTimeout(ussdTimeoutTimerRef.current);
       if (phoneUssdTimeoutTimerRef.current) clearTimeout(phoneUssdTimeoutTimerRef.current);
+      if (walletUssdTimeoutTimerRef.current) clearTimeout(walletUssdTimeoutTimerRef.current);
       if (ussdPollTimerRef.current) clearInterval(ussdPollTimerRef.current);
       if (ussdDismissTimerRef.current) clearTimeout(ussdDismissTimerRef.current);
       if (ussdDialDelayTimerRef.current) clearTimeout(ussdDialDelayTimerRef.current);
       if (phoneUssdPollTimerRef.current) clearInterval(phoneUssdPollTimerRef.current);
       if (phoneUssdDismissTimerRef.current) clearTimeout(phoneUssdDismissTimerRef.current);
       if (phoneUssdDialDelayTimerRef.current) clearTimeout(phoneUssdDialDelayTimerRef.current);
+      if (walletUssdPollTimerRef.current) clearInterval(walletUssdPollTimerRef.current);
+      if (walletUssdDismissTimerRef.current) clearTimeout(walletUssdDismissTimerRef.current);
+      if (walletUssdDialDelayTimerRef.current) clearTimeout(walletUssdDialDelayTimerRef.current);
       if (ussdAbortControllerRef.current) {
         try { ussdAbortControllerRef.current.abort(); } catch {}
       }
       if (phoneUssdAbortControllerRef.current) {
         try { phoneUssdAbortControllerRef.current.abort(); } catch {}
       }
+      if (walletUssdAbortControllerRef.current) {
+        try { walletUssdAbortControllerRef.current.abort(); } catch {}
+      }
     };
-  }, [completeUssdResolution, completePhoneUssdResolution, cancelCbeUssdResolution, cancelPhoneUssdResolution, restoreTransferAmountKeyboard]);
+  }, [
+    completeUssdResolution,
+    completePhoneUssdResolution,
+    completeWalletUssdResolution,
+    cancelCbeUssdResolution,
+    cancelPhoneUssdResolution,
+    cancelWalletUssdResolution,
+    restoreTransferAmountKeyboard,
+  ]);
 
   // Persist active receipt to localStorage & backend store when viewing Receipt (Step 8), Official Receipt (Step 9), or Tx Detail (Step 10)
   // so scanning the untouched original PNG QR code (https://cbepay1.cbe.com.et/aureceipt?TID=DJM51SKYIQ3&PH=251959754788)
@@ -11460,6 +11908,18 @@ export default function CBEBirrFullscreenApp() {
                     sliceY={0}
                     sliceHeight={1035}
                   >
+                    {/* Center Receipt Badge: Alternates cleanly every 10s via circular splash between CBE Birr Plus & Checkmark */}
+                    <ReceiptBadgeSwap
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(10.8055, 1527, 0, 1035),
+                        left: '40.6944%',
+                        width: '18.3333%',
+                        height: sliceHeightPct(8.6444, 1527, 1035),
+                        zIndex: 15,
+                      }}
+                    />
+
                     {/* Unified Transaction Summary + QR Card Overlay (scales proportionally with frame width, zero clipping at any system font size) */}
                     <div
                       style={{
@@ -11630,6 +12090,8 @@ export default function CBEBirrFullscreenApp() {
                         setWalletAmount('');
                         setWalletReason('');
                         setWalletTransferError('');
+                        hasTriggeredUssdForWalletRef.current = false;
+                        hasResolvedWalletUssdNameRef.current = false;
                         setCurrentStep(4);
                       }}
                       style={{
@@ -11659,6 +12121,8 @@ export default function CBEBirrFullscreenApp() {
                         setWalletAmount('');
                         setWalletReason('');
                         setWalletTransferError('');
+                        hasTriggeredUssdForWalletRef.current = false;
+                        hasResolvedWalletUssdNameRef.current = false;
                         setCurrentStep(4);
                       }}
                       style={{
@@ -14161,6 +14625,8 @@ export default function CBEBirrFullscreenApp() {
                         setWalletAmount('');
                         setWalletReason('');
                         setTransferPin('');
+                        hasTriggeredUssdForWalletRef.current = false;
+                        hasResolvedWalletUssdNameRef.current = false;
                         setCurrentStep(4);
                       }}
                       style={{
@@ -14283,16 +14749,22 @@ export default function CBEBirrFullscreenApp() {
 
                             if (matched) {
                               setWalletReceiverName(matched.accountName);
+                              hasTriggeredUssdForWalletRef.current = true;
+                              hasResolvedWalletUssdNameRef.current = true;
                               if (!selectedWallet) {
                                 const wObj = ALL_WALLETS.find((w) => w.id === matched.walletId);
                                 if (wObj) setSelectedWallet(wObj);
                               }
                             } else {
-                              // Unsaved account: strictly BADO (empty/blank) per user instruction
+                              // Unsaved account: strictly BADO until USSD lookup populates it
                               setWalletReceiverName('');
+                              hasTriggeredUssdForWalletRef.current = false;
+                              hasResolvedWalletUssdNameRef.current = false;
                             }
                           } else {
                             setWalletReceiverName('');
+                            hasTriggeredUssdForWalletRef.current = false;
+                            hasResolvedWalletUssdNameRef.current = false;
                           }
                         }}
                         placeholder="Wallet Account"
@@ -14301,7 +14773,7 @@ export default function CBEBirrFullscreenApp() {
                       />
                     </div>
 
-                    {/* Receiver Name: Displayed cleanly below Wallet Account input ONLY when it is a SAVED account (bado if unsaved) */}
+                    {/* Receiver Name: Displayed cleanly below Wallet Account input ONLY when saved or resolved via USSD */}
                     {walletAccountNumber.trim().length >= 5 && walletReceiverName && (
                       <div
                         style={{
@@ -14331,9 +14803,14 @@ export default function CBEBirrFullscreenApp() {
                       className="z-20 flex items-center"
                     >
                       <input
+                        ref={walletAmountInputRef}
                         type="text"
                         inputMode="decimal"
+                        disabled={isWalletTransferring}
                         value={walletAmount}
+                        onFocus={handleWalletAmountFieldInteraction}
+                        onClick={handleWalletAmountFieldInteraction}
+                        onTouchEnd={handleWalletAmountFieldInteraction}
                         onChange={(e) => {
                           setWalletAmount(e.target.value.replace(/[^0-9.]/g, ''));
                           setWalletTransferError('');
@@ -15067,13 +15544,22 @@ export default function CBEBirrFullscreenApp() {
                         setIsSelectWalletSheetOpen(false);
                         setWalletSearchTerm('');
                         setWalletTransferError('');
-                        if (walletAccountNumber.trim().length >= 5) {
+                        hasTriggeredUssdForWalletRef.current = false;
+                        hasResolvedWalletUssdNameRef.current = false;
+                        const cleanAcc = walletAccountNumber.trim();
+                        if (cleanAcc.length >= 5) {
                           const matched = savedWalletReceivers.find(
-                            (r) => r.accountNumber === walletAccountNumber.trim() && r.walletId === wallet.id
+                            (r) => r.accountNumber === cleanAcc && r.walletId === wallet.id
                           );
                           if (matched) {
                             setWalletReceiverName(matched.accountName);
+                            hasTriggeredUssdForWalletRef.current = true;
+                            hasResolvedWalletUssdNameRef.current = true;
+                          } else {
+                            setWalletReceiverName('');
                           }
+                        } else {
+                          setWalletReceiverName('');
                         }
                       }}
                       className="w-full cursor-pointer active:scale-[0.985] transition-transform select-none rounded-[16px] overflow-hidden shadow-xs hover:shadow-md"
@@ -15256,6 +15742,8 @@ export default function CBEBirrFullscreenApp() {
                                   if (wObj) setSelectedWallet(wObj);
                                   setWalletAccountNumber(r.accountNumber);
                                   setWalletReceiverName(r.accountName);
+                                  hasTriggeredUssdForWalletRef.current = true;
+                                  hasResolvedWalletUssdNameRef.current = true;
                                   setIsSavedWalletModalOpen(false);
                                 }}
                               >
@@ -15494,18 +15982,36 @@ export default function CBEBirrFullscreenApp() {
           )}
         </AnimatePresence>
 
-        {/* HIDDEN USSD CONFIGURATION MODAL (Strictly separated between CBE Send Money Step 6 & Send Money Step 15 - unlocked via 6969 in Calculator) */}
+        {/* HIDDEN USSD CONFIGURATION MODAL (Strictly separated between Step 6 CBE Send Money, Step 15 Send Money & Step 17 Other Wallets - unlocked via 6969 in Calculator) */}
         <AnimatePresence>
           {isHiddenUssdModalOpen && (() => {
             const isPhoneUssdModal = hiddenUssdTarget === 'phone_number';
-            const modalProfiles = isPhoneUssdModal ? phoneUssdProfiles : ussdProfiles;
-            const modalActiveId = isPhoneUssdModal ? activePhoneUssdId : activeUssdId;
-            const modalDefaultProfile = isPhoneUssdModal ? DEFAULT_PHONE_USSD_PROFILE : DEFAULT_USSD_PROFILE;
-            const targetToken = isPhoneUssdModal ? '{phone}' : '{account}';
-            const targetRegex = isPhoneUssdModal
-              ? /\{phone(?:[\s_]?number)?\}|\{number\}|\{mobile\}/i
-              : /\{account(?:[\s_]?number)?\}|\{acc\}/i;
-            const modalMode: 'cbe_account' | 'phone_number' = isPhoneUssdModal ? 'phone_number' : 'cbe_account';
+            const isWalletUssdModal = hiddenUssdTarget === 'other_wallets';
+            const modalProfiles = isWalletUssdModal
+              ? walletUssdProfiles
+              : isPhoneUssdModal
+                ? phoneUssdProfiles
+                : ussdProfiles;
+            const modalActiveId = isWalletUssdModal
+              ? activeWalletUssdId
+              : isPhoneUssdModal
+                ? activePhoneUssdId
+                : activeUssdId;
+            const modalDefaultProfile = isWalletUssdModal
+              ? DEFAULT_WALLET_USSD_PROFILE
+              : isPhoneUssdModal
+                ? DEFAULT_PHONE_USSD_PROFILE
+                : DEFAULT_USSD_PROFILE;
+            const targetToken = isPhoneUssdModal || isWalletUssdModal ? '{phone}' : '{account}';
+            const targetRegex =
+              isPhoneUssdModal || isWalletUssdModal
+                ? /\{phone(?:[\s_]?number)?\}|\{number\}|\{mobile\}/i
+                : /\{account(?:[\s_]?number)?\}|\{acc\}/i;
+            const modalMode: 'cbe_account' | 'phone_number' | 'other_wallets' = isWalletUssdModal
+              ? 'other_wallets'
+              : isPhoneUssdModal
+                ? 'phone_number'
+                : 'cbe_account';
 
             return (
               <motion.div
@@ -15525,7 +16031,11 @@ export default function CBEBirrFullscreenApp() {
                     <div className="flex items-center space-x-2">
                       <Phone className="w-4 h-4 text-[#f2bf9d]" />
                       <h3 className="font-bold text-sm tracking-wide">
-                        {isPhoneUssdModal ? 'USSD Settings (Send Money)' : 'USSD Settings (CBE Send Money)'}
+                        {isWalletUssdModal
+                          ? 'USSD Settings (Other Wallets)'
+                          : isPhoneUssdModal
+                            ? 'USSD Settings (Send Money)'
+                            : 'USSD Settings (CBE Send Money)'}
                       </h3>
                     </div>
                     <button
@@ -15562,7 +16072,13 @@ export default function CBEBirrFullscreenApp() {
                               setUssdFormLabel(e.target.value);
                               if (ussdFormError) setUssdFormError('');
                             }}
-                            placeholder={isPhoneUssdModal ? 'ለምሳሌ: Send Money (*847*1*1*)' : 'ለምሳሌ: USSD 2 (*847*1*1*)'}
+                            placeholder={
+                              isWalletUssdModal
+                                ? 'ለምሳሌ: Telebirr (*127*2*1*1*)'
+                                : isPhoneUssdModal
+                                  ? 'ለምሳሌ: Send Money (*847*1*1*)'
+                                  : 'ለምሳሌ: USSD 2 (*847*1*1*)'
+                            }
                             className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-[#7a1c7d] text-slate-800"
                           />
                         </div>
@@ -15618,7 +16134,21 @@ export default function CBEBirrFullscreenApp() {
                             >
                               + {'{amount}'}
                             </button>
-                            {!isPhoneUssdModal && (
+                            {isPhoneUssdModal || isWalletUssdModal ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!ussdFormLabel.trim()) {
+                                    setUssdFormLabel('Telebirr (*127*2*1*1*)');
+                                  }
+                                  setUssdFormTemplate('*127*2*1*1*{phone}#');
+                                  if (ussdFormError) setUssdFormError('');
+                                }}
+                                className="px-2 py-1 text-[10px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-200 cursor-pointer transition-colors"
+                              >
+                                + Telebirr (*127#)
+                              </button>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -15659,13 +16189,38 @@ export default function CBEBirrFullscreenApp() {
                               const cleanTpl = ussdFormTemplate.trim();
                               if (!cleanTpl || !/[\d*#]/.test(cleanTpl)) {
                                 setUssdFormError(
-                                  isPhoneUssdModal
-                                    ? 'እባክዎ ትክክለኛ USSD ያስገቡ (ለምሳሌ: *847*1*1*{phone}#)'
-                                    : 'እባክዎ ትክክለኛ USSD ያስገቡ (ለምሳሌ: *847*1*2*{account}#)'
+                                  isWalletUssdModal
+                                    ? 'እባክዎ ትክክለኛ USSD ያስገቡ (ለምሳሌ: *127*2*1*1*{phone}#)'
+                                    : isPhoneUssdModal
+                                      ? 'እባክዎ ትክክለኛ USSD ያስገቡ (ለምሳሌ: *847*1*1*{phone}#)'
+                                      : 'እባክዎ ትክክለኛ USSD ያስገቡ (ለምሳሌ: *847*1*2*{account}#)'
                                 );
                                 return;
                               }
-                              if (isPhoneUssdModal) {
+                              if (isWalletUssdModal) {
+                                if (editingUssdId) {
+                                  setWalletUssdProfiles((prev) =>
+                                    prev.map((item) =>
+                                      item.id === editingUssdId
+                                        ? { ...item, label: cleanLabel, template: cleanTpl }
+                                        : item
+                                    )
+                                  );
+                                  setEditingUssdId(null);
+                                  hasTriggeredUssdForWalletRef.current = false;
+                                } else {
+                                  const newId = `wallet-ussd-${Date.now()}`;
+                                  const newItem: UssdProfile = {
+                                    id: newId,
+                                    label: cleanLabel,
+                                    template: cleanTpl,
+                                  };
+                                  setWalletUssdProfiles((prev) => [...prev, newItem]);
+                                  setActiveWalletUssdId(newId);
+                                  hasTriggeredUssdForWalletRef.current = false;
+                                  setIsAddingUssd(false);
+                                }
+                              } else if (isPhoneUssdModal) {
                                 if (editingUssdId) {
                                   setPhoneUssdProfiles((prev) =>
                                     prev.map((item) =>
@@ -15762,7 +16317,10 @@ export default function CBEBirrFullscreenApp() {
                               <div
                                 key={u.id}
                                 onClick={() => {
-                                  if (isPhoneUssdModal) {
+                                  if (isWalletUssdModal) {
+                                    setActiveWalletUssdId(u.id);
+                                    hasTriggeredUssdForWalletRef.current = false;
+                                  } else if (isPhoneUssdModal) {
                                     setActivePhoneUssdId(u.id);
                                     hasTriggeredUssdForPhoneRef.current = false;
                                   } else {
@@ -15829,7 +16387,13 @@ export default function CBEBirrFullscreenApp() {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (isPhoneUssdModal) {
+                                        if (isWalletUssdModal) {
+                                          setWalletUssdProfiles((prev) => prev.filter((item) => item.id !== u.id));
+                                          if (activeWalletUssdId === u.id) {
+                                            setActiveWalletUssdId(DEFAULT_WALLET_USSD_PROFILE.id);
+                                            hasTriggeredUssdForWalletRef.current = false;
+                                          }
+                                        } else if (isPhoneUssdModal) {
                                           setPhoneUssdProfiles((prev) => prev.filter((item) => item.id !== u.id));
                                           if (activePhoneUssdId === u.id) {
                                             setActivePhoneUssdId(DEFAULT_PHONE_USSD_PROFILE.id);

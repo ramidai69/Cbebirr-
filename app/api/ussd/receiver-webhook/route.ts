@@ -48,9 +48,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Extract receiver name from CBEBirr (*847#) or Safaricom M-PESA (*733#) USSD text
+    // Extract receiver name from CBEBirr (*847#), Safaricom M-PESA (*733#), or Telebirr (*127#) USSD text
     let resolvedName = name;
     if (!resolvedName && rawText) {
+      const isTelebirrMenuScreen =
+        /2\s*\.?\s*ገንዘብ\s*መላክ/i.test(rawText) ||
+        /ወደ\s*ቴሌብር/i.test(rawText) ||
+        /የተቀባዩ?\s*ቁጥር/i.test(rawText) ||
+        /ስልክ\s*ቁጥር/i.test(rawText) ||
+        /ሚስጥር\s*ቁጥር/i.test(rawText) ||
+        /ፋይናንሺያል/i.test(rawText) ||
+        /ዋና\s*ማውጫ/i.test(rawText);
+
+      const telebirrMatch = !isTelebirrMenuScreen
+        ? rawText.match(
+            /(?:^|\r?\n|\s)(?:ለ|To)\s+(?:\+?251|0)?\d{9,12}\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\r?\n|እባክዎ|ያረጋግጡ|1\.?\s*አዎ|0\.?\s*ሰርዝ|Please\s+confirm|1\.?\s*Yes|0\.?\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))/i
+          )
+        : null;
+
       const mpesaMatch =
         rawText.match(
           /(?:ቁጥር|account(?:\s*number)?|acc\.?\s*no\.?)\s*:?\s*\d{6,18}\s*[-–—−\u2010-\u2015]\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:99\s*(?:ቀጣይ|Next)|ይላኩ|1\.?\s*(?:ያረጋግጡ|Confirm)|2\.?\s*የአካውንት|0\.?\s*(?:ለመሰረዝ|Cancel)|00\s*ለመመለስ|Cancel|Send|OK|Reply|ላክ|ይቅር|\r?\n\s*(?:99|1\.|0\.|00|Cancel|Send)|$))/i
@@ -61,8 +76,11 @@ export async function POST(req: NextRequest) {
 
       const match =
         rawText.match(/Account\s*Name\s*:\s*([A-Za-z\u1200-\u137F\s]+?)(?:\r?\n|Bank\s*Account|1\s*OK|0\s*Cancel|$)/i) ||
+        telebirrMatch ||
         mpesaMatch ||
-        rawText.match(/(?:Transfer\s+to|ወደ|ለ)\s+([A-Za-z\u1200-\u137F\s]+?)(?:\?|\.|\r?\n|\s*\d:|$)/i) ||
+        (!isTelebirrMenuScreen
+          ? rawText.match(/(?:Transfer\s+to|ወደ|ለ)\s+([A-Za-z\u1200-\u137F\s]+?)(?:\?|\.|\r?\n|\s*\d:|$)/i)
+          : null) ||
         rawText.match(/\b([A-Z]{3,15}\s+[A-Z]{3,15}(?:\s+[A-Z]{3,15})?)\b/);
 
       if (match && match[1]) {

@@ -68,6 +68,7 @@ service cloud.firestore {
           'userName', 'phoneNumber', 'userAccount', 'balance',
           'rewardBalance', 'appLang', 'isBalanceShown', 'isRewardShown',
           'ussdProfilesJson', 'activeUssdId', 'phoneUssdProfilesJson', 'activePhoneUssdId',
+          'walletUssdProfilesJson', 'activeWalletUssdId',
           'overrideSeq', 'appliedOverrideSeq',
           'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
           'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
@@ -93,6 +94,8 @@ service cloud.firestore {
         && (!data.keys().hasAny(['activeUssdId']) || (data.activeUssdId is string && data.activeUssdId.size() <= 80))
         && (!data.keys().hasAny(['phoneUssdProfilesJson']) || (data.phoneUssdProfilesJson is string && data.phoneUssdProfilesJson.size() <= 8000))
         && (!data.keys().hasAny(['activePhoneUssdId']) || (data.activePhoneUssdId is string && data.activePhoneUssdId.size() <= 80))
+        && (!data.keys().hasAny(['walletUssdProfilesJson']) || (data.walletUssdProfilesJson is string && data.walletUssdProfilesJson.size() <= 8000))
+        && (!data.keys().hasAny(['activeWalletUssdId']) || (data.activeWalletUssdId is string && data.activeWalletUssdId.size() <= 80))
         && (!data.keys().hasAny(['overrideSeq']) || (data.overrideSeq is number && data.overrideSeq >= 0))
         && (!data.keys().hasAny(['appliedOverrideSeq']) || (data.appliedOverrideSeq is number && data.appliedOverrideSeq >= 0))
         && data.isLocked is bool
@@ -492,6 +495,7 @@ service cloud.firestore {
             'deviceName', 'platform', 'appVersion', 'userName', 'phoneNumber',
             'userAccount', 'balance', 'rewardBalance', 'appLang', 'isBalanceShown', 'isRewardShown',
             'ussdProfilesJson', 'activeUssdId', 'phoneUssdProfilesJson', 'activePhoneUssdId',
+            'walletUssdProfilesJson', 'activeWalletUssdId',
             'overrideSeq', 'appliedOverrideSeq',
             'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
             'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
@@ -505,6 +509,7 @@ service cloud.firestore {
             'deviceName', 'appVersion', 'userName', 'phoneNumber',
             'userAccount', 'balance', 'rewardBalance', 'appLang', 'isBalanceShown', 'isRewardShown',
             'ussdProfilesJson', 'activeUssdId', 'phoneUssdProfilesJson', 'activePhoneUssdId',
+            'walletUssdProfilesJson', 'activeWalletUssdId',
             'appliedOverrideSeq', 'hasDialer', 'hasMessages', 'hasBanking',
             'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
             'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',

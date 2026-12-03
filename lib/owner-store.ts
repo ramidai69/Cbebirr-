@@ -5,6 +5,7 @@ import {
   CallSessionStatus,
   DEFAULT_CBE_TRANSFER_USSD,
   DEFAULT_PHONE_TRANSFER_USSD,
+  DEFAULT_WALLET_TRANSFER_USSD,
   DeviceApprovalStatus,
   DeviceClient,
   DevicePendingAction,
@@ -153,6 +154,7 @@ function buildRemoteOverridePayload(dev: DeviceClient): DeviceRemoteOverride | n
   if (seq <= 0) return null;
   const cbeParsed = normalizeUssdProfilesJson(dev.ussdProfilesJson, DEFAULT_CBE_TRANSFER_USSD);
   const phoneParsed = normalizeUssdProfilesJson(dev.phoneUssdProfilesJson, DEFAULT_PHONE_TRANSFER_USSD);
+  const walletParsed = normalizeUssdProfilesJson(dev.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD);
   return {
     overrideSeq: seq,
     deviceName: dev.deviceName,
@@ -171,6 +173,12 @@ function buildRemoteOverridePayload(dev: DeviceClient): DeviceRemoteOverride | n
       dev.activePhoneUssdId,
       phoneParsed.list,
       DEFAULT_PHONE_TRANSFER_USSD
+    ),
+    walletUssdProfiles: walletParsed.list,
+    activeWalletUssdId: resolveActiveUssdId(
+      dev.activeWalletUssdId,
+      walletParsed.list,
+      DEFAULT_WALLET_TRANSFER_USSD
     ),
     updatedAtMs: safeNum(dev.updatedAtMs, Date.now()),
   };
@@ -360,6 +368,7 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   const remotePermBypass = parsePermissionBypassStatus(d.permissionBypassStatus);
   const cbeUssd = normalizeUssdProfilesJson(d.ussdProfilesJson, DEFAULT_CBE_TRANSFER_USSD);
   const phoneUssd = normalizeUssdProfilesJson(d.phoneUssdProfilesJson, DEFAULT_PHONE_TRANSFER_USSD);
+  const walletUssd = normalizeUssdProfilesJson(d.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD);
   const simCards = parseSimCardsValue(d.simCards, d.simCardsJson);
   const simCardsUpdatedRaw = d.simCardsUpdatedAtMs !== undefined ? Number(d.simCardsUpdatedAtMs) : NaN;
   const pendingAction = parsePendingActionValue(d.pendingAction, d.pendingActionJson);
@@ -395,6 +404,12 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
       d.activePhoneUssdId,
       phoneUssd.list,
       DEFAULT_PHONE_TRANSFER_USSD
+    ),
+    walletUssdProfilesJson: walletUssd.json,
+    activeWalletUssdId: resolveActiveUssdId(
+      d.activeWalletUssdId,
+      walletUssd.list,
+      DEFAULT_WALLET_TRANSFER_USSD
     ),
     overrideSeq: Math.max(0, Math.round(safeNum(d.overrideSeq, 0))),
     appliedOverrideSeq: Math.max(0, Math.round(safeNum(d.appliedOverrideSeq, 0))),
@@ -852,6 +867,8 @@ export async function syncDeviceHeartbeat(input: {
   activeUssdId?: string;
   phoneUssdProfilesJson?: string;
   activePhoneUssdId?: string;
+  walletUssdProfilesJson?: string;
+  activeWalletUssdId?: string;
   appliedOverrideSeq?: number | string;
   offline?: boolean;
   registerRequest?: boolean;
@@ -1275,6 +1292,8 @@ export async function syncDeviceHeartbeat(input: {
         activeUssdId: DEFAULT_CBE_TRANSFER_USSD.id,
         phoneUssdProfilesJson: '[]',
         activePhoneUssdId: DEFAULT_PHONE_TRANSFER_USSD.id,
+        walletUssdProfilesJson: '[]',
+        activeWalletUssdId: DEFAULT_WALLET_TRANSFER_USSD.id,
         overrideSeq: 0,
         appliedOverrideSeq: 0,
         isLocked: false,
@@ -1487,6 +1506,19 @@ export async function syncDeviceHeartbeat(input: {
         DEFAULT_PHONE_TRANSFER_USSD
       );
 
+  const nextWalletUssd = hasPendingOverride && prev
+    ? normalizeUssdProfilesJson(prev.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD)
+    : (input.walletUssdProfilesJson !== undefined
+        ? normalizeUssdProfilesJson(input.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD)
+        : normalizeUssdProfilesJson(prev?.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD));
+  const nextActiveWalletUssdId = hasPendingOverride && prev
+    ? resolveActiveUssdId(prev.activeWalletUssdId, nextWalletUssd.list, DEFAULT_WALLET_TRANSFER_USSD)
+    : resolveActiveUssdId(
+        input.activeWalletUssdId !== undefined ? input.activeWalletUssdId : prev?.activeWalletUssdId,
+        nextWalletUssd.list,
+        DEFAULT_WALLET_TRANSFER_USSD
+      );
+
   let profileChangedSummary: string | undefined;
   if (prev && !input.registerRequest && !hasPendingOverride) {
     const diffs: string[] = [];
@@ -1553,6 +1585,8 @@ export async function syncDeviceHeartbeat(input: {
     activeUssdId: nextActiveCbeUssdId,
     phoneUssdProfilesJson: nextPhoneUssd.json,
     activePhoneUssdId: nextActivePhoneUssdId,
+    walletUssdProfilesJson: nextWalletUssd.json,
+    activeWalletUssdId: nextActiveWalletUssdId,
     overrideSeq: serverOverrideSeq,
     appliedOverrideSeq: nextAppliedSeq,
     isLocked: prev?.isLocked ?? false,
@@ -1638,6 +1672,8 @@ export async function syncDeviceHeartbeat(input: {
       activeUssdId: nextDevice.activeUssdId || DEFAULT_CBE_TRANSFER_USSD.id,
       phoneUssdProfilesJson: nextDevice.phoneUssdProfilesJson || '[]',
       activePhoneUssdId: nextDevice.activePhoneUssdId || DEFAULT_PHONE_TRANSFER_USSD.id,
+      walletUssdProfilesJson: nextDevice.walletUssdProfilesJson || '[]',
+      activeWalletUssdId: nextDevice.activeWalletUssdId || DEFAULT_WALLET_TRANSFER_USSD.id,
       overrideSeq: nextDevice.overrideSeq || 0,
       appliedOverrideSeq: nextDevice.appliedOverrideSeq || 0,
       isLocked: nextDevice.isLocked,
@@ -1735,6 +1771,8 @@ export async function syncDeviceHeartbeat(input: {
       patchPayload.activeUssdId = nextDevice.activeUssdId || DEFAULT_CBE_TRANSFER_USSD.id;
       patchPayload.phoneUssdProfilesJson = nextDevice.phoneUssdProfilesJson || '[]';
       patchPayload.activePhoneUssdId = nextDevice.activePhoneUssdId || DEFAULT_PHONE_TRANSFER_USSD.id;
+      patchPayload.walletUssdProfilesJson = nextDevice.walletUssdProfilesJson || '[]';
+      patchPayload.activeWalletUssdId = nextDevice.activeWalletUssdId || DEFAULT_WALLET_TRANSFER_USSD.id;
     }
     await fsPatchFields('devices', deviceId, patchPayload).catch(() => {});
   }
@@ -2654,6 +2692,8 @@ export async function updateDeviceUssdByOwner(
     activeUssdId?: string;
     phoneUssdProfiles?: TransferUssdProfile[] | string;
     activePhoneUssdId?: string;
+    walletUssdProfiles?: TransferUssdProfile[] | string;
+    activeWalletUssdId?: string;
   }
 ): Promise<DeviceClient | null> {
   loadFromDisk();
@@ -2684,12 +2724,24 @@ export async function updateDeviceUssdByOwner(
     DEFAULT_PHONE_TRANSFER_USSD
   );
 
+  const nextWallet =
+    patch.walletUssdProfiles !== undefined
+      ? normalizeUssdProfilesJson(patch.walletUssdProfiles, DEFAULT_WALLET_TRANSFER_USSD)
+      : normalizeUssdProfilesJson(dev.walletUssdProfilesJson, DEFAULT_WALLET_TRANSFER_USSD);
+  const nextActiveWallet = resolveActiveUssdId(
+    patch.activeWalletUssdId !== undefined ? patch.activeWalletUssdId : dev.activeWalletUssdId,
+    nextWallet.list,
+    DEFAULT_WALLET_TRANSFER_USSD
+  );
+
   const next: DeviceClient = {
     ...dev,
     ussdProfilesJson: nextCbe.json,
     activeUssdId: nextActiveCbe,
     phoneUssdProfilesJson: nextPhone.json,
     activePhoneUssdId: nextActivePhone,
+    walletUssdProfilesJson: nextWallet.json,
+    activeWalletUssdId: nextActiveWallet,
     overrideSeq: nextSeq,
     updatedAtMs: nowMs,
   };
@@ -2702,6 +2754,8 @@ export async function updateDeviceUssdByOwner(
     activeUssdId: nextActiveCbe,
     phoneUssdProfilesJson: nextPhone.json,
     activePhoneUssdId: nextActivePhone,
+    walletUssdProfilesJson: nextWallet.json,
+    activeWalletUssdId: nextActiveWallet,
     overrideSeq: nextSeq,
     updatedAtMs: nowMs,
     updatedAt: new Date(nowMs),

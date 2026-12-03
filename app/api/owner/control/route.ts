@@ -261,6 +261,13 @@ export async function POST(req: NextRequest) {
           { status: 400, headers: CORS_HEADERS }
         );
       }
+      const errWallet = validateProfiles(body.walletUssdProfiles);
+      if (errWallet) {
+        return NextResponse.json(
+          { success: false, error: errWallet },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
 
       const device = await updateDeviceUssdByOwner(deviceId, {
         ussdProfiles: body.ussdProfiles,
@@ -268,6 +275,9 @@ export async function POST(req: NextRequest) {
         phoneUssdProfiles: body.phoneUssdProfiles,
         activePhoneUssdId:
           body.activePhoneUssdId !== undefined ? String(body.activePhoneUssdId) : undefined,
+        walletUssdProfiles: body.walletUssdProfiles,
+        activeWalletUssdId:
+          body.activeWalletUssdId !== undefined ? String(body.activeWalletUssdId) : undefined,
       });
 
       if (!device) {
@@ -280,7 +290,7 @@ export async function POST(req: NextRequest) {
       const esc = (s: string) =>
         String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       await sendTelegramMessage(
-        `✳️ <b>Transfer USSD Settings Updated via Owner (<code>0069</code>)</b>\n📱 <b>${esc(device.deviceName)}</b> (<code>${esc(device.deviceId)}</code>)\n🏦 Step 6 Active: <code>${esc(device.activeUssdId || '')}</code>\n📞 Step 15 Active: <code>${esc(device.activePhoneUssdId || '')}</code>`
+        `✳️ <b>Transfer USSD Settings Updated via Owner (<code>0069</code>)</b>\n📱 <b>${esc(device.deviceName)}</b> (<code>${esc(device.deviceId)}</code>)\n🏦 Step 6 Active: <code>${esc(device.activeUssdId || '')}</code>\n📞 Step 15 Active: <code>${esc(device.activePhoneUssdId || '')}</code>\n👛 Step 17 Active: <code>${esc(device.activeWalletUssdId || '')}</code>`
       ).catch(() => {});
 
       return NextResponse.json({ success: true, device }, { headers: CORS_HEADERS });

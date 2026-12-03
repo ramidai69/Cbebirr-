@@ -374,6 +374,16 @@ public class MainActivity extends Activity {
             String unusedNormalized = "*847*1*2*" + stripped + "#";
             if (unusedNormalized.isEmpty()) return;
         }
+        String extractedPhone = "";
+        if (ussdCode != null) {
+            java.util.regex.Matcher pm = java.util.regex.Pattern
+                .compile("(?:\\+?251|0)(9\\d{8}|7\\d{8})")
+                .matcher(ussdCode);
+            if (pm.find() && pm.group(1) != null) {
+                extractedPhone = "0" + pm.group(1);
+            }
+        }
+        UssdAccessibilityService.setPendingLocalUssdMeta(ussdCode, extractedPhone);
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
@@ -382,7 +392,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void fallbackActionCall(String rawTelUri) {
+    public void fallbackActionCall(String rawTelUri) {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
         try {
@@ -790,6 +800,7 @@ public class MainActivity extends Activity {
                 svc.resetLocalUssdPaginationState();
                 svc.hideLoadingOverlay();
             }
+            UssdAccessibilityService.clearPendingLocalUssdMeta();
             UssdAccessibilityService.clearTransferSnapshot();
         }
 

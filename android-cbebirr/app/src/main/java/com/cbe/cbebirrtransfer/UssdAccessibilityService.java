@@ -49,6 +49,11 @@ public class UssdAccessibilityService extends AccessibilityService {
     private String pendingMpesaPartialName = "";
     private boolean hasSentMpesaNextPage = false;
     private long mpesaNextSentAtMs = 0L;
+    private int lastTelebirrAutoStage = 0;
+    private long lastTelebirrReplyAtMs = 0L;
+    private boolean hasTriedTelebirrMenuFallback = false;
+    private static volatile String pendingLocalDialCode = "";
+    private static volatile String pendingLocalTargetPhone = "";
     private static final long LOCAL_USSD_TIMEOUT_MS = 180_000L;
     private static final int CANCEL_TAP_THRESHOLD = 9;
     private static final long CANCEL_TAP_WINDOW_MS = 1800L;
@@ -157,10 +162,23 @@ public class UssdAccessibilityService extends AccessibilityService {
             || "android".equals(pkg);
     }
 
+    public static void setPendingLocalUssdMeta(String dialCode, String targetPhone) {
+        pendingLocalDialCode = dialCode != null ? dialCode.trim() : "";
+        pendingLocalTargetPhone = targetPhone != null ? targetPhone.trim() : "";
+    }
+
+    public static void clearPendingLocalUssdMeta() {
+        pendingLocalDialCode = "";
+        pendingLocalTargetPhone = "";
+    }
+
     public void resetLocalUssdPaginationState() {
         pendingMpesaPartialName = "";
         hasSentMpesaNextPage = false;
         mpesaNextSentAtMs = 0L;
+        lastTelebirrAutoStage = 0;
+        lastTelebirrReplyAtMs = 0L;
+        hasTriedTelebirrMenuFallback = false;
         mainHandler.removeCallbacks(mpesaPage2FallbackRunnable);
     }
 
@@ -367,6 +385,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         MainActivity.isExpectingUssdResponse = false;
         mainHandler.removeCallbacks(localUssdTimeoutRunnable);
         resetLocalUssdPaginationState();
+        clearPendingLocalUssdMeta();
         final String ownPkg = getPackageName() != null ? getPackageName().toLowerCase(Locale.US) : "";
         try {
             AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -722,6 +741,69 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         final String accountName = parseAccountName(fullText);
         if (accountName == null || accountName.isEmpty()) {
+            // Handle interactive Telebirr (*127#) menus or *127*2*1*1*...# fallback if carrier stops on a menu
+            if (pendingLocalDialCode.startsWith("*127") && !pendingLocalTargetPhone.isEmpty()) {
+                long now = System.currentTimeMillis();
+                if (hasEditableNode(rootNode)) {
+                    int stage = 0;
+                    String reply = "";
+                    if ((fullText.contains("ስልክ ቁጥር") || fullText.contains("ስልክ"))
+                        && (fullText.contains("ያስገቡ") || fullText.contains("የተቀባዩ") || fullText.contains("የተቀባይ"))) {
+                        stage = 4;
+                        reply = pendingLocalTargetPhone;
+                    } else if (fullText.contains("የተቀባዩ ቁጥር")
+                        || fullText.contains("የተቀባይ ቁጥር")
+                        || fullText.contains("በመዝገቡት ቁጥር")) {
+                        stage = 3;
+                        reply = "1";
+                    } else if (fullText.contains("ወደ ቴሌብር")
+                        && (fullText.contains("ወደ ባንክ") || fullText.contains("ገንዘብ ለመላክ"))) {
+                        stage = 2;
+                        reply = "1";
+                    } else if (fullText.contains("ገንዘብ መላክ")
+                        && (fullText.contains("ሚስጥር ቁጥር") || fullText.contains("ፋይናንሺያል") || fullText.contains("ቴሌብር"))
+                        && !fullText.contains("ወደ ቴሌብር")) {
+                        stage = 1;
+                        reply = "2";
+                    }
+                    if (stage > 0 && !reply.isEmpty() && (stage != lastTelebirrAutoStage || (now - lastTelebirrReplyAtMs) >= 2400L)) {
+                        lastTelebirrAutoStage = stage;
+                        lastTelebirrReplyAtMs = now;
+                        lastCapturedTime = now;
+                        replyActiveUssdDialog(reply);
+                        return;
+                    }
+                } else if (pendingLocalDialCode.startsWith("*127*") && !hasTriedTelebirrMenuFallback) {
+                    String lower = fullText.toLowerCase(Locale.US);
+                    if (lower.contains("invalid")
+                        || lower.contains("connection problem")
+                        || lower.contains("unknown application")
+                        || lower.contains("unable to process")
+                        || fullText.contains("ይቅርታ")
+                        || fullText.contains("ስህተት")
+                        || fullText.contains("ያልተሳካ")
+                        || fullText.contains("አልተሳካም")) {
+                        hasTriedTelebirrMenuFallback = true;
+                        lastTelebirrAutoStage = 0;
+                        lastCapturedTime = now;
+                        boolean closed = clickButtonByLabels(
+                            rootNode,
+                            new String[]{"OK", "Cancel", "CANCEL", "Dismiss", "Close", "እሺ", "ይቅር", "ዝጋ"}
+                        );
+                        if (!closed) {
+                            performGlobalAction(GLOBAL_ACTION_BACK);
+                        }
+                        mainHandler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (MainActivity.isExpectingUssdResponse && MainActivity.currentInstance != null) {
+                                    MainActivity.currentInstance.fallbackActionCall("tel:*127%23");
+                                }
+                            }
+                        }, 380L);
+                    }
+                }
+            }
             return;
         }
 
@@ -740,6 +822,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         resetLocalUssdPaginationState();
+        clearPendingLocalUssdMeta();
         finishLocalReceiverExtraction(rootNode, accountName);
     }
 
@@ -747,6 +830,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (accountName == null || accountName.trim().isEmpty()) {
             return;
         }
+        clearPendingLocalUssdMeta();
         final String cleanAccountName = accountName.trim().replaceAll("\\s+", " ");
         MainActivity.isExpectingUssdResponse = false;
         mainHandler.removeCallbacks(localUssdTimeoutRunnable);
@@ -876,6 +960,25 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
         }
 
+        boolean isTelebirrMenu = Pattern.compile(
+            "(?i)(?:2\\s*\\.?\\s*ገንዘብ\\s*መላክ|ወደ\\s*ቴሌብር|የተቀባዩ?\\s*ቁጥር|ስልክ\\s*ቁጥር|ሚስጥር\\s*ቁጥር|ፋይናንሺያል|ዋና\\s*ማውጫ)"
+        ).matcher(text).find();
+
+        if (!isTelebirrMenu) {
+            Matcher mTelebirr = Pattern.compile(
+                "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\r?\\n|እባክዎ|ያረጋግጡ|1\\.?\\s*አዎ|0\\.?\\s*ሰርዝ|Please\\s+confirm|1\\.?\\s*Yes|0\\.?\\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))"
+            ).matcher(text);
+            if (mTelebirr.find()) {
+                String g = mTelebirr.group(1);
+                if (g != null) {
+                    g = g.replaceAll("\\s+", " ").trim();
+                    if (g.length() >= 2) {
+                        return g;
+                    }
+                }
+            }
+        }
+
         Matcher mMpesa = Pattern.compile(
             "(?i)(?:ቁጥር|account(?:\\s*number)?|acc\\.?\\s*no\\.?)\\s*:?\\s*\\d{6,18}\\s*[-–—−\\u2010-\\u2015]\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:99\\s*(?:ቀጣይ|Next)|ይላኩ|1\\.?\\s*(?:ያረጋግጡ|Confirm)|2\\.?\\s*የአካውንት|0\\.?\\s*(?:ለመሰረዝ|Cancel)|00\\s*ለመመለስ|Cancel|Send|OK|Reply|ላክ|ይቅር|\\r?\\n\\s*(?:99|1\\.|0\\.|00|Cancel|Send)|$))"
         ).matcher(text);
@@ -902,7 +1005,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
         }
 
-        if (text.contains("ሒሳብ ቁጥር") || text.contains("M-PESA") || text.contains("99 ቀጣይ")) {
+        if (isTelebirrMenu || text.contains("ሒሳብ ቁጥር") || text.contains("M-PESA") || text.contains("99 ቀጣይ")) {
             return "";
         }
 

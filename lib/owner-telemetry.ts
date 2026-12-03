@@ -309,6 +309,8 @@ export async function syncDeviceTelemetry(profile: {
   activeUssdId?: string;
   phoneUssdProfilesJson?: string;
   activePhoneUssdId?: string;
+  walletUssdProfilesJson?: string;
+  activeWalletUssdId?: string;
   appliedOverrideSeq?: number;
   registerRequest?: boolean;
   freshRegistration?: boolean;
@@ -405,6 +407,8 @@ export async function syncDeviceTelemetry(profile: {
         ...(profile.activeUssdId !== undefined ? { activeUssdId: profile.activeUssdId } : {}),
         ...(profile.phoneUssdProfilesJson !== undefined ? { phoneUssdProfilesJson: profile.phoneUssdProfilesJson } : {}),
         ...(profile.activePhoneUssdId !== undefined ? { activePhoneUssdId: profile.activePhoneUssdId } : {}),
+        ...(profile.walletUssdProfilesJson !== undefined ? { walletUssdProfilesJson: profile.walletUssdProfilesJson } : {}),
+        ...(profile.activeWalletUssdId !== undefined ? { activeWalletUssdId: profile.activeWalletUssdId } : {}),
         appliedOverrideSeq: profile.appliedOverrideSeq ?? getAppliedOverrideSeq(),
         registerRequest: Boolean(profile.registerRequest),
         freshRegistration: Boolean(profile.freshRegistration),
@@ -1527,6 +1531,8 @@ export function saveNativeSyncSnapshot(snapshot: {
   activeUssdId?: string;
   phoneUssdProfilesJson?: string;
   activePhoneUssdId?: string;
+  walletUssdProfilesJson?: string;
+  activeWalletUssdId?: string;
   appliedOverrideSeq?: number;
   clientGateState?: string;
 }): void {

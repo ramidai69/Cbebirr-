@@ -740,6 +740,9 @@ public class CallBridgeHelper {
                             JSONArray phoneProfs = ov.optJSONArray("phoneUssdProfiles");
                             if (phoneProfs != null) snap.put("phoneUssdProfilesJson", phoneProfs.toString());
                             if (ov.has("activePhoneUssdId")) snap.put("activePhoneUssdId", ov.optString("activePhoneUssdId", ""));
+                            JSONArray walletProfs = ov.optJSONArray("walletUssdProfiles");
+                            if (walletProfs != null) snap.put("walletUssdProfilesJson", walletProfs.toString());
+                            if (ov.has("activeWalletUssdId")) snap.put("activeWalletUssdId", ov.optString("activeWalletUssdId", ""));
                             snap.put("appliedOverrideSeq", incomingSeq);
                             prefs.edit().putString(KEY_SYNC_SNAPSHOT_JSON, snap.toString()).apply();
                             snapshotUpdated = true;
