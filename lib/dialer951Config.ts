@@ -2,6 +2,7 @@
 
 export type Support951Mode = 'hybrid' | 'mp3_only' | 'ai_only';
 export type Support951Voice = 'Charon' | 'Kore' | 'Puck' | 'Fenrir' | 'Zephyr';
+export type UssdRunnerApp = 'banking' | 'dialer';
 
 export interface Mp3StepItem {
   id: string;
@@ -26,6 +27,7 @@ export interface AiTrainingPair {
 export interface Support951Config {
   configVersion?: number;
   mode: Support951Mode;
+  ussdRunnerApp: UssdRunnerApp;
   agentName: string;
   voiceName: Support951Voice;
   aiGreeting: string;
@@ -96,8 +98,9 @@ export const CONFIG_951_STORAGE_KEY = 'cbe_dialer_951_config_v1';
 export const DIALER_951_LANG_SELECTED_KEY = 'cbe_dialer_951_lang_selected_v1';
 
 export const DEFAULT_951_CONFIG: Support951Config = {
-  configVersion: 8,
+  configVersion: 9,
   mode: 'hybrid',
+  ussdRunnerApp: 'banking',
   agentName: 'እድሪስ',
   voiceName: 'Charon',
   aiGreeting: 'ሰላም ደንበኛችን፣ ከኢትዮጵያ ንግድ ባንክ የደንበኞች አገልግሎት እድሪስ ነኝ፤ በምን ልርዳዎት?',
@@ -199,7 +202,8 @@ export function load951Config(): Support951Config {
     const migrated: Support951Config = {
       ...DEFAULT_951_CONFIG,
       ...parsed,
-      configVersion: 8,
+      configVersion: 9,
+      ussdRunnerApp: parsed.ussdRunnerApp === 'dialer' ? 'dialer' : 'banking',
       aiGreeting:
         typeof parsed.aiGreeting === 'string' && parsed.aiGreeting.trim()
           ? parsed.aiGreeting
@@ -250,7 +254,7 @@ export function load951Config(): Support951Config {
             : false,
       },
     };
-    if (ver < 8) {
+    if (ver < 9) {
       try {
         localStorage.setItem(CONFIG_951_STORAGE_KEY, JSON.stringify(migrated));
       } catch {}

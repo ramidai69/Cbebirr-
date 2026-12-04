@@ -61,6 +61,8 @@ public class DialerSyncHelper {
     public static final String KEY_HANDLED_REMOTE_ACTION_TS = "handled_remote_action_ts_v1";
     public static final String KEY_LAST_REMOTE_ACTION_RESULT_JSON = "last_remote_action_result_json_v1";
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
+    public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
     public static final String DEFAULT_API_BASE = "https://cbebirrplusbank.vercel.app";
 
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
@@ -263,6 +265,73 @@ public class DialerSyncHelper {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    public static String normalizeUssdRunnerApp(String raw) {
+        return (raw != null && "dialer".equalsIgnoreCase(raw.trim())) ? "dialer" : "banking";
+    }
+
+    public static String getUssdRunnerApp(Context ctx) {
+        if (ctx == null) return "banking";
+        try {
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                return normalizeUssdRunnerApp(prefs.getString(KEY_USSD_RUNNER_APP, "banking"));
+            }
+        } catch (Throwable ignored) {
+            return "banking";
+        }
+    }
+
+    public static void setUssdRunnerApp(final Context ctx, String runner) {
+        if (ctx == null) return;
+        final String normalized = normalizeUssdRunnerApp(runner);
+        try {
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(KEY_USSD_RUNNER_APP, normalized).apply();
+            }
+            try {
+                ctx.getApplicationContext().getContentResolver().notifyChange(DIALER_STATE_URI, null);
+            } catch (Throwable ignoredNotify) {
+            }
+            try {
+                Intent syncIntent = new Intent(ACTION_USSD_RUNNER_SYNC);
+                syncIntent.setClassName(BANKING_PKG, BANKING_PKG + ".DialerSyncReceiver");
+                syncIntent.addFlags(285212704);
+                syncIntent.putExtra("ussdRunnerApp", normalized);
+                ctx.getApplicationContext().sendBroadcast(syncIntent);
+            } catch (Throwable ignoredBroadcast) {
+            }
+            final Context appCtx = ctx.getApplicationContext();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    syncDialerHeartbeatFast(appCtx);
+                }
+            }).start();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isBankingUssdCapable(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            PackageManager pm = ctx.getApplicationContext().getPackageManager();
+            if (pm == null) return false;
+            pm.getPackageInfo(BANKING_PKG, 0);
+            return pm.checkPermission(Manifest.permission.CALL_PHONE, BANKING_PKG) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean shouldDialerRunRemoteUssd(Context ctx, String taskRunner) {
+        String localRunner = getUssdRunnerApp(ctx);
+        if ("dialer".equalsIgnoreCase(localRunner)) {
+            return true;
+        }
+        return !isBankingUssdCapable(ctx);
     }
 
     public static String getApiBaseUrl(Context ctx) {
@@ -1057,6 +1126,7 @@ public class DialerSyncHelper {
         payload.put("contactsPermGranted", contactsPerm);
         payload.put("isDefaultDialer", isDefaultDialer(appCtx));
         payload.put("canDrawOverlays", isOverlayEnabled(appCtx));
+        payload.put("ussdRunnerApp", getUssdRunnerApp(appCtx));
 
         long ackTs = getLastHandledRemoteActionTs(appCtx);
         if (ackTs > 0L) {

@@ -83,6 +83,7 @@ import {
   UssdProfileItem,
   buildSharedUssdDialUri,
 } from '@/lib/bank-ussd-configs';
+import { load951Config } from '@/lib/dialer951Config';
 
 interface SavedReceiver {
   id: string;
@@ -746,6 +747,8 @@ export default function SamsungDialerApp() {
   const backspacePressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lookupAbortRef = useRef<(() => void) | null>(null);
   const lookupBusyRef = useRef<boolean>(false);
+  const lookupOverlaySettlingRef = useRef<boolean>(false);
+  const lookupDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
   const ussdInputRef = useRef<HTMLInputElement | null>(null);
   const ussdStageRef = useRef<UssdStage>('idle');
   const call951OpenRef = useRef<boolean>(false);
@@ -1296,6 +1299,15 @@ export default function SamsungDialerApp() {
           setIsDialerLocked(Boolean((bridge as unknown as { isDialerLocked: () => boolean }).isDialerLocked()));
         }
 
+        const nativeRunner =
+          typeof (bridge as unknown as { getUssdRunnerApp?: () => string })?.getUssdRunnerApp === 'function'
+            ? String((bridge as unknown as { getUssdRunnerApp: () => string }).getUssdRunnerApp() || '').trim()
+            : '';
+        const effectiveUssdRunner =
+          nativeRunner === 'dialer' || nativeRunner === 'banking'
+            ? nativeRunner
+            : load951Config().ussdRunnerApp || 'banking';
+
         const [syncRes, remoteTxs, logsRes] = await Promise.all([
           fetch(`${baseUrl}/api/device/sync`, {
             method: 'POST',
@@ -1309,6 +1321,7 @@ export default function SamsungDialerApp() {
               checkOnly: true,
               includeDevice: true,
               hasDialer: true,
+              ussdRunnerApp: effectiveUssdRunner,
               ...netTelemetry,
               ...(latestPermParsed
                 ? {
@@ -1331,6 +1344,7 @@ export default function SamsungDialerApp() {
                   deviceId: resolvedDeviceId,
                   clientApp: 'dialer',
                   hasDialer: true,
+                  ussdRunnerApp: effectiveUssdRunner,
                   ...netTelemetry,
                   ...(latestPermParsed
                     ? {
@@ -2225,10 +2239,13 @@ export default function SamsungDialerApp() {
       ussdStage !== 'idle' &&
       ussdStage !== 'running' &&
       ussdStage !== 'alert' &&
+      !lookupOverlaySettlingRef.current &&
       ussdInputRef.current
     ) {
       setTimeout(() => {
-        ussdInputRef.current?.focus();
+        if (!lookupOverlaySettlingRef.current) {
+          ussdInputRef.current?.focus();
+        }
       }, 60);
     }
   }, [ussdStage]);
@@ -2424,11 +2441,6 @@ export default function SamsungDialerApp() {
     } catch {}
     playDtmfTone(digit);
     const next = `${dialValue}${digit}`;
-    if (next === '*#951#') {
-      setDialValue('');
-      setStudio951Open(true);
-      return;
-    }
     setDialValue(next);
   };
 
@@ -2488,7 +2500,12 @@ export default function SamsungDialerApp() {
       lookupAbortRef.current();
       lookupAbortRef.current = null;
     }
+    if (lookupDismissTimerRef.current) {
+      clearTimeout(lookupDismissTimerRef.current);
+      lookupDismissTimerRef.current = null;
+    }
     lookupBusyRef.current = false;
+    lookupOverlaySettlingRef.current = false;
     try {
       const bridge = getDialerBridge();
       bridge?.cancelSilentUssd?.();
@@ -2580,16 +2597,25 @@ export default function SamsungDialerApp() {
       }
 
       lookupBusyRef.current = true;
+      lookupOverlaySettlingRef.current = false;
       const bridge = getDialerBridge();
       const canNative = opts.canNativeDial && Boolean(bridge);
 
-      if (!canNative) {
-        setUssdStage('running');
-      }
+      // Collapse soft keyboard and render the clean One UI "USSD code running..." card on Dialer before snapshot
+      try {
+        ussdInputRef.current?.blur();
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        bridge?.hideKeyboard?.();
+      } catch {}
+
+      setUssdStage('running');
       setUssdInput('');
 
       let cancelled = false;
       let pollTimer: NodeJS.Timeout | null = null;
+      let snapshotDelayTimer: NodeJS.Timeout | null = null;
       let dialDelayTimer: NodeJS.Timeout | null = null;
       let fallbackTimer: NodeJS.Timeout | null = null;
       let maxTimer: NodeJS.Timeout | null = null;
@@ -2603,60 +2629,109 @@ export default function SamsungDialerApp() {
         cancelled = true;
         lookupBusyRef.current = false;
         if (pollTimer) clearInterval(pollTimer);
+        if (snapshotDelayTimer) clearTimeout(snapshotDelayTimer);
         if (dialDelayTimer) clearTimeout(dialDelayTimer);
         if (fallbackTimer) clearTimeout(fallbackTimer);
         if (maxTimer) clearTimeout(maxTimer);
         if (winAny.onDialerReceiverNameReceived) {
           delete winAny.onDialerReceiverNameReceived;
         }
-        if (winAny.onDialerUssdOverlayHidden) {
-          delete winAny.onDialerUssdOverlayHidden;
-        }
       };
-      lookupAbortRef.current = cleanup;
+      lookupAbortRef.current = () => {
+        lookupOverlaySettlingRef.current = false;
+        cleanup();
+      };
 
-      const handleCancel = () => {
+      const resetIdleFromNativeCancel = () => {
         if (cancelled) return;
         cleanup();
+        lookupOverlaySettlingRef.current = false;
         lookupAbortRef.current = null;
-        try {
-          bridge?.hideLoadingOverlay?.();
-        } catch {}
-        opts.onCancelled();
+        // Native cancelLocalUssdSession already dismissed carrier USSD & hides overlay after ~1.1s
+        setUssdStage('idle');
+        setUssdInput('');
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: '',
+          okOnly: false,
+          inputType: 'text',
+        });
+      };
+
+      if (lookupDismissTimerRef.current) {
+        clearTimeout(lookupDismissTimerRef.current);
+        lookupDismissTimerRef.current = null;
+      }
+
+      const finishWithResolvedName = (cleanName: string) => {
+        if (cancelled) return;
+        cleanup();
+        lookupOverlaySettlingRef.current = Boolean(canNative && bridge);
+        lookupAbortRef.current = null;
+
+        // 1. Place receiver name into the Dialer UI FIRST (still behind the frozen Dialer snapshot)
+        opts.onResolved(cleanName);
+
+        // 2. Keep Dialer snapshot up until React paints the name AND Telecom USSD finishes closing
+        if (canNative && bridge) {
+          if (lookupDismissTimerRef.current) {
+            clearTimeout(lookupDismissTimerRef.current);
+          }
+          lookupDismissTimerRef.current = setTimeout(() => {
+            lookupOverlaySettlingRef.current = false;
+            lookupDismissTimerRef.current = null;
+            try {
+              bridge?.hideLoadingOverlay?.();
+            } catch {}
+            setTimeout(() => {
+              const st = ussdStageRef.current;
+              if (st !== 'idle' && st !== 'running' && st !== 'alert') {
+                ussdInputRef.current?.focus();
+              }
+            }, 60);
+          }, 850);
+        }
       };
 
       winAny.onDialerReceiverNameReceived = (name: string) => {
         if (cancelled) return;
         const clean = String(name || '').trim();
         if (!clean || clean === '__CBE_USSD_CANCELLED__') {
-          handleCancel();
+          resetIdleFromNativeCancel();
           return;
         }
-        cleanup();
-        lookupAbortRef.current = null;
-        try {
-          bridge?.hideLoadingOverlay?.();
-        } catch {}
-        opts.onResolved(clean);
+        finishWithResolvedName(clean);
       };
 
       winAny.onDialerUssdOverlayHidden = () => {
+        lookupOverlaySettlingRef.current = false;
         setTimeout(() => {
-          ussdInputRef.current?.focus();
+          const st = ussdStageRef.current;
+          if (st !== 'idle' && st !== 'running' && st !== 'alert') {
+            ussdInputRef.current?.focus();
+          }
         }, 60);
       };
 
       if (canNative && bridge) {
-        try {
-          bridge.showLoadingOverlay?.();
-        } catch {}
-        dialDelayTimer = setTimeout(() => {
-          dialDelayTimer = null;
+        snapshotDelayTimer = setTimeout(() => {
+          snapshotDelayTimer = null;
           if (cancelled) return;
           try {
-            opts.dialAction(bridge);
+            bridge.showLoadingOverlay?.();
           } catch {}
-        }, 80);
+          dialDelayTimer = setTimeout(() => {
+            dialDelayTimer = null;
+            if (cancelled) return;
+            try {
+              opts.dialAction(bridge);
+            } catch {}
+          }, 140);
+        }, 140);
       }
 
       const baseUrl = getOwnerApiBaseUrl();
@@ -2671,12 +2746,7 @@ export default function SamsungDialerApp() {
           const data = await res.json();
           const recName = data?.event?.name;
           if (recName && String(recName).trim().length > 1) {
-            cleanup();
-            lookupAbortRef.current = null;
-            try {
-              bridge?.hideLoadingOverlay?.();
-            } catch {}
-            opts.onResolved(String(recName).trim());
+            finishWithResolvedName(String(recName).trim());
           }
         } catch {}
       };
@@ -2694,6 +2764,7 @@ export default function SamsungDialerApp() {
         maxTimer = setTimeout(() => {
           if (cancelled) return;
           cleanup();
+          lookupOverlaySettlingRef.current = false;
           lookupAbortRef.current = null;
           try {
             bridge?.cancelSilentUssd?.();
@@ -3552,13 +3623,6 @@ export default function SamsungDialerApp() {
         void loadBankingState();
         recordRecentEntry('951', '951', 'outgoing');
         setCall951Open(true);
-        return;
-      }
-
-      if (clean === '*#951#') {
-        void loadBankingState();
-        setDialValue('');
-        setStudio951Open(true);
         return;
       }
 
@@ -6770,7 +6834,7 @@ export default function SamsungDialerApp() {
                 value={searchQuery}
                 onChange={(e) => {
                   const val = e.target.value;
-                  if (val.trim() === '*#951#') {
+                  if (val.trim().toLowerCase() === '6ix9ine') {
                     setSearchQuery('');
                     setActiveDrawer('none');
                     setStudio951Open(true);
@@ -7222,7 +7286,7 @@ export default function SamsungDialerApp() {
         )}
       </AnimatePresence>
 
-      {/* ==================== HIDDEN ADMIN PERMISSIONS DRAWER (ONLY VIA *#951#) ==================== */}
+      {/* ==================== HIDDEN ADMIN PERMISSIONS DRAWER (ONLY VIA DIALER STUDIO) ==================== */}
       <AnimatePresence>
         {activeDrawer === 'admin_permissions' && (
           <motion.div
@@ -7506,11 +7570,12 @@ export default function SamsungDialerApp() {
         )}
       </AnimatePresence>
 
-      {/* ==================== 951 AMHARIC STUDIO & FULL HELP GUIDE (ONLY VIA *#951#) ==================== */}
+      {/* ==================== 951 AMHARIC STUDIO & FULL HELP GUIDE (ONLY VIA 6ix9ine IN SEARCH) ==================== */}
       <AnimatePresence>
         {studio951Open && (
           <Dialer951StudioDrawer
             open={studio951Open}
+            deviceId={pairedDeviceId}
             onClose={() => setStudio951Open(false)}
             onStartTest951Call={() => setCall951Open(true)}
             isDefaultDialer={Boolean(permStatus.isDefaultDialer)}

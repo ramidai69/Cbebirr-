@@ -106,6 +106,7 @@
                 <action android:name="com.cbe.cbebirrdialer.TX_SYNC" />
                 <action android:name="com.cbe.cbebirrdialer.REQUEST_BANKING_STATE" />
                 <action android:name="com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC" />
+                <action android:name="com.cbe.cbebirrdialer.USSD_RUNNER_SYNC" />
             </intent-filter>
         </receiver>
 

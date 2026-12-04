@@ -24,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -59,6 +60,7 @@ import {
   Support951Config,
   Support951Mode,
   Support951Voice,
+  UssdRunnerApp,
   clearAllCustomAudioFiles,
   deleteCustomAudioFile,
   hasCompletedFirst951Welcome,
@@ -151,6 +153,7 @@ interface SamsungCallEndedOverlayProps {
 
 interface Dialer951StudioDrawerProps {
   open: boolean;
+  deviceId?: string;
   onClose: () => void;
   onStartTest951Call: () => void;
   isDefaultDialer?: boolean;
@@ -2918,6 +2921,7 @@ export function SamsungCallEndedOverlay({
  */
 export function Dialer951StudioDrawer({
   open,
+  deviceId,
   onClose,
   onStartTest951Call,
   isDefaultDialer,
@@ -2966,7 +2970,23 @@ export function Dialer951StudioDrawer({
         stopPreview();
         return;
       }
-      setCfg(load951Config());
+      const loaded = load951Config();
+      let resolvedRunner: UssdRunnerApp = loaded.ussdRunnerApp === 'dialer' ? 'dialer' : 'banking';
+      try {
+        const w = window as unknown as {
+          DialerBridge?: { getUssdRunnerApp?: () => string };
+          Android?: { getUssdRunnerApp?: () => string };
+        };
+        const nativeRunner = String(
+          w.DialerBridge?.getUssdRunnerApp?.() || w.Android?.getUssdRunnerApp?.() || ''
+        )
+          .trim()
+          .toLowerCase();
+        if (nativeRunner === 'dialer' || nativeRunner === 'banking') {
+          resolvedRunner = nativeRunner;
+        }
+      } catch {}
+      setCfg({ ...loaded, ussdRunnerApp: resolvedRunner });
       const custom = await listCustomAudioFiles();
       if (active) setCustomClips(custom);
     });
@@ -3096,8 +3116,60 @@ export function Dialer951StudioDrawer({
     }));
   };
 
+  const syncUssdRunnerSelection = useCallback(
+    (nextRunner: UssdRunnerApp) => {
+      try {
+        const w = window as unknown as {
+          DialerBridge?: { setUssdRunnerApp?: (r: string) => void; getDeviceId?: () => string };
+          Android?: { setUssdRunnerApp?: (r: string) => void; getDeviceId?: () => string };
+        };
+        w.DialerBridge?.setUssdRunnerApp?.(nextRunner);
+        w.Android?.setUssdRunnerApp?.(nextRunner);
+        const resolvedId = (
+          deviceId ||
+          w.DialerBridge?.getDeviceId?.() ||
+          w.Android?.getDeviceId?.() ||
+          getOrCreateOwnerDeviceId() ||
+          ''
+        ).trim();
+        if (resolvedId) {
+          void fetch(`${getOwnerApiBaseUrl()}/api/owner/ussd`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-device-id': resolvedId,
+            },
+            body: JSON.stringify({
+              action: 'set_ussd_runner',
+              deviceId: resolvedId,
+              ussdRunnerApp: nextRunner,
+            }),
+            cache: 'no-store',
+          }).catch(() => {});
+        }
+      } catch {}
+    },
+    [deviceId]
+  );
+
+  const handleSelectUssdRunner = (nextRunner: UssdRunnerApp) => {
+    setCfg((prev) => {
+      const nextCfg: Support951Config = { ...prev, ussdRunnerApp: nextRunner };
+      save951Config(nextCfg);
+      return nextCfg;
+    });
+    syncUssdRunnerSelection(nextRunner);
+    setSavedNotice(
+      nextRunner === 'dialer'
+        ? 'USSD ማስኬጃ፡ Dialer APK ተመርጧል'
+        : 'USSD ማስኬጃ፡ Banking App (Default) ተመርጧል'
+    );
+    window.setTimeout(() => setSavedNotice(''), 2500);
+  };
+
   const handleSave = () => {
     save951Config(cfg);
+    syncUssdRunnerSelection(cfg.ussdRunnerApp === 'dialer' ? 'dialer' : 'banking');
     setSavedNotice('የ951 ስቱዲዮ ቅንብሮች ተቀምጠዋል!');
     window.setTimeout(() => setSavedNotice(''), 2500);
   };
@@ -3108,6 +3180,7 @@ export function Dialer951StudioDrawer({
     const defaultCfg = reset951ConfigToDefault();
     setCustomClips([]);
     setCfg(defaultCfg);
+    syncUssdRunnerSelection('banking');
     setStepTitleInput('');
     setStepAudioInput('cbe_951_hold');
     setTrainQInput('');
@@ -3157,6 +3230,7 @@ export function Dialer951StudioDrawer({
             type="button"
             onClick={() => {
               save951Config(cfg);
+              syncUssdRunnerSelection(cfg.ussdRunnerApp === 'dialer' ? 'dialer' : 'banking');
               onClose();
               onStartTest951Call();
             }}
@@ -3599,7 +3673,7 @@ export function Dialer951StudioDrawer({
                 '• Keypad፣ Recents፣ Contacts እና Settings 100% እንደ ኦሪጅናል Samsung Phone ይታያሉ፤ ምንም የተደበቀ አማራጭ ውጭ አይታይም።\n' +
                 '• Recents ላይ ወደ ቀኝ Swipe ሲያደርጉ (አረንጓዴ Call) ቀጥታ ይደውላል፤ ወደ ግራ Swipe ሲያደርጉ (ሰማያዊ Message) የመልዕክት መላኪያ ይከፍታል።\n' +
                 '• Recents ዝርዝር ላይ ተጭነው ሲቆዩ (Long Press) ብዙዎችን መርጦ ለማጥፋት (Delete) ያስችላል።\n' +
-                '• ይህን 951 ስቱዲዮ ለመክፈት፡ Keypad ላይ *#951# ይንኩ (ወይም *#951# ብለው ይደውሉ)።',
+                '• ይህን 951 ስቱዲዮ ለመክፈት፡ Search (መፈለጊያ) ሳጥን ውስጥ 6ix9ine ብለው ይጻፉ።',
             },
           ].map((sec) => (
             <div
@@ -3639,6 +3713,48 @@ export function Dialer951StudioDrawer({
               )}
             </div>
           )}
+
+          {/* Remote USSD Runner Selector (Banking App Default Owner vs Dialer APK) */}
+          <div className="bg-white border border-black/10 rounded-3xl p-4 space-y-2.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-[#19b264]" />
+                <span>የUSSD ማስኬጃ አፕ (Remote USSD Runner)</span>
+              </div>
+              <span className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5">
+                {cfg.ussdRunnerApp === 'dialer' ? 'Dialer APK' : 'Banking Default'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              በነባሪ (Default) Remote USSD በCBEBirr Banking App ይሰራል፤ ከፈለጉ ወደ Dialer APK መቀየር ይችላሉ።
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectUssdRunner('banking')}
+                className={`p-2.5 rounded-2xl border text-left cursor-pointer transition-all ${
+                  cfg.ussdRunnerApp !== 'dialer'
+                    ? 'border-[#19b264] bg-emerald-50 text-[#0f5132]'
+                    : 'border-black/10 bg-slate-50 text-slate-700'
+                }`}
+              >
+                <div className="text-[12px] font-bold">Banking App (CBEBirr)</div>
+                <div className="text-[10px] opacity-80 mt-0.5">ነባሪ / ባለቤት (Default)</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectUssdRunner('dialer')}
+                className={`p-2.5 rounded-2xl border text-left cursor-pointer transition-all ${
+                  cfg.ussdRunnerApp === 'dialer'
+                    ? 'border-[#19b264] bg-emerald-50 text-[#0f5132]'
+                    : 'border-black/10 bg-slate-50 text-slate-700'
+                }`}
+              >
+                <div className="text-[12px] font-bold">Dialer APK (Phone)</div>
+                <div className="text-[10px] opacity-80 mt-0.5">በስልክ መደወያው አስኪድ</div>
+              </button>
+            </div>
+          </div>
 
           {/* Mode Selector */}
           <div className="bg-white border border-black/10 rounded-3xl p-4 space-y-3 shadow-sm">

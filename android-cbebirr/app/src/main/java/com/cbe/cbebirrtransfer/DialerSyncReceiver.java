@@ -8,6 +8,7 @@ public class DialerSyncReceiver extends BroadcastReceiver {
     public static final String ACTION_DIALER_TX_SYNC = "com.cbe.cbebirrdialer.TX_SYNC";
     public static final String ACTION_REQUEST_BANKING_STATE = "com.cbe.cbebirrdialer.REQUEST_BANKING_STATE";
     public static final String ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC";
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -25,6 +26,9 @@ public class DialerSyncReceiver extends BroadcastReceiver {
             }
         } else if (ACTION_REQUEST_BANKING_STATE.equals(action)) {
             CallBridgeHelper.broadcastBankingStateToDialer(context.getApplicationContext());
+        } else if (ACTION_USSD_RUNNER_SYNC.equals(action)) {
+            String runner = intent.getStringExtra("ussdRunnerApp");
+            CallBridgeHelper.saveUssdRunnerApp(context.getApplicationContext(), runner);
         }
     }
 }

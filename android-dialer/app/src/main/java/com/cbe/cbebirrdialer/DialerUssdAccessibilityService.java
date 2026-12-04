@@ -209,6 +209,9 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
     public void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        if (MainActivity.isExpectingUssdResponse && overlayView == null) {
+            showLoadingOverlay();
+        }
     }
 
     @Override
@@ -406,9 +409,9 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                             MainActivity.currentInstance.onTransferOverlayHidden();
                         }
                     }
-                }, 350L);
+                }, 700L);
             }
-        }, 300L);
+        }, 450L);
     }
 
     @Override
@@ -2219,145 +2222,165 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
     }
 
     public synchronized void showLoadingOverlay() {
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                final boolean useTransferSnapshot =
-                    MainActivity.isExpectingUssdResponse && !isRemoteOwnerUssdActive;
-                if (overlayView != null) {
-                    if (useTransferSnapshot && !overlayIsTransferSnapshotMode && windowManager != null) {
-                        try {
-                            windowManager.removeView(overlayView);
-                        } catch (Exception ignored) {
-                        }
-                        overlayView = null;
-                        snapshotImageView = null;
-                    } else {
-                        if (useTransferSnapshot) {
-                            Bitmap bmp = pendingSnapshotBitmap;
-                            if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
-                                snapshotImageView.setImageBitmap(bmp);
-                            }
-                        }
-                        return;
-                    }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            showLoadingOverlayOnMain();
+        } else {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    showLoadingOverlayOnMain();
                 }
+            });
+        }
+    }
+
+    private void showLoadingOverlayOnMain() {
+        final boolean useTransferSnapshot =
+            MainActivity.isExpectingUssdResponse && !isRemoteOwnerUssdActive;
+        if (overlayView != null) {
+            if (useTransferSnapshot && !overlayIsTransferSnapshotMode && windowManager != null) {
                 try {
-                    windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-                    if (windowManager == null) {
-                        return;
-                    }
-                    WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                        776,
-                        PixelFormat.TRANSLUCENT
-                    );
-                    lp.gravity = Gravity.CENTER;
-
-                    FrameLayout root = new FrameLayout(DialerUssdAccessibilityService.this);
-                    root.setClickable(true);
-                    root.setFocusable(true);
-                    root.setLongClickable(true);
-                    root.setOnTouchListener(new CancelOverlayTouchListener());
-
-                    if (useTransferSnapshot) {
-                        overlayIsTransferSnapshotMode = true;
-                        int navBg = pendingNavBarColor != 0 ? pendingNavBarColor : Color.BLACK;
-                        root.setBackgroundColor(navBg);
-
-                        if (pendingSnapTop > 0) {
-                            View statusStrip = new View(DialerUssdAccessibilityService.this);
-                            statusStrip.setBackgroundColor(
-                                pendingStatusBarColor != 0 ? pendingStatusBarColor : Color.parseColor("#FFF6F6F6")
-                            );
-                            FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                pendingSnapTop
-                            );
-                            statusLp.gravity = Gravity.TOP;
-                            root.addView(statusStrip, statusLp);
-                        }
-
-                        ImageView snapIv = new ImageView(DialerUssdAccessibilityService.this);
-                        snapIv.setScaleType(ImageView.ScaleType.FIT_XY);
-                        Bitmap bmp = pendingSnapshotBitmap;
-                        if (bmp != null && !bmp.isRecycled()) {
-                            snapIv.setImageBitmap(bmp);
-                        } else {
-                            snapIv.setBackgroundColor(Color.parseColor("#FFF6F6F6"));
-                        }
-
-                        int snapW = pendingSnapWidth > 0
-                            ? pendingSnapWidth
-                            : FrameLayout.LayoutParams.MATCH_PARENT;
-                        int snapH = pendingSnapHeight > 0
-                            ? pendingSnapHeight
-                            : FrameLayout.LayoutParams.MATCH_PARENT;
-                        FrameLayout.LayoutParams snapLp = new FrameLayout.LayoutParams(snapW, snapH);
-                        snapLp.gravity = Gravity.TOP | Gravity.START;
-                        snapLp.leftMargin = pendingSnapLeft;
-                        snapLp.topMargin = pendingSnapTop;
-                        root.addView(snapIv, snapLp);
-                        snapshotImageView = snapIv;
-                    } else {
-                        overlayIsTransferSnapshotMode = false;
-                        snapshotImageView = null;
-                        root.setBackgroundColor(Color.parseColor("#FF101318"));
-
-                        LinearLayout card = new LinearLayout(DialerUssdAccessibilityService.this);
-                        card.setOrientation(LinearLayout.VERTICAL);
-                        card.setGravity(Gravity.CENTER);
-                        float density = getResources().getDisplayMetrics().density;
-                        int pad = (int) (22.0f * density);
-                        card.setPadding(pad, pad, pad, pad);
-
-                        GradientDrawable cardBg = new GradientDrawable();
-                        cardBg.setColor(Color.WHITE);
-                        cardBg.setCornerRadius(18.0f * density);
-                        card.setBackground(cardBg);
-
-                        ProgressBar pb = new ProgressBar(DialerUssdAccessibilityService.this);
-                        pb.setIndeterminate(true);
-                        if (Build.VERSION.SDK_INT >= 21) {
-                            pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#1976d2")));
-                        }
-                        int pbSize = (int) (44.0f * density);
-                        card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
-
-                        int cardSize = (int) (96.0f * density);
-                        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
-                        cardLp.gravity = Gravity.CENTER;
-                        root.addView(card, cardLp);
-                    }
-
-                    overlayView = root;
-                    windowManager.addView(overlayView, lp);
-                } catch (Exception e) {
-                    overlayView = null;
-                    snapshotImageView = null;
-                    overlayIsTransferSnapshotMode = false;
+                    windowManager.removeView(overlayView);
+                } catch (Exception ignored) {
                 }
+                overlayView = null;
+                snapshotImageView = null;
+            } else {
+                if (useTransferSnapshot) {
+                    Bitmap bmp = pendingSnapshotBitmap;
+                    if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
+                        snapshotImageView.setImageBitmap(bmp);
+                    }
+                }
+                return;
             }
-        });
+        }
+        try {
+            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (windowManager == null) {
+                return;
+            }
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                776,
+                PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.CENTER;
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+
+            FrameLayout root = new FrameLayout(DialerUssdAccessibilityService.this);
+            root.setClickable(true);
+            root.setFocusable(true);
+            root.setLongClickable(true);
+            root.setOnTouchListener(new CancelOverlayTouchListener());
+
+            if (useTransferSnapshot) {
+                overlayIsTransferSnapshotMode = true;
+                int navBg = pendingNavBarColor != 0 ? pendingNavBarColor : Color.parseColor("#FFFCFCFC");
+                root.setBackgroundColor(navBg);
+
+                if (pendingSnapTop > 0) {
+                    View statusStrip = new View(DialerUssdAccessibilityService.this);
+                    statusStrip.setBackgroundColor(
+                        pendingStatusBarColor != 0 ? pendingStatusBarColor : Color.parseColor("#FFFCFCFC")
+                    );
+                    FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        pendingSnapTop
+                    );
+                    statusLp.gravity = Gravity.TOP;
+                    root.addView(statusStrip, statusLp);
+                }
+
+                ImageView snapIv = new ImageView(DialerUssdAccessibilityService.this);
+                snapIv.setScaleType(ImageView.ScaleType.FIT_XY);
+                Bitmap bmp = pendingSnapshotBitmap;
+                if (bmp != null && !bmp.isRecycled()) {
+                    snapIv.setImageBitmap(bmp);
+                } else {
+                    snapIv.setBackgroundColor(Color.parseColor("#FFFCFCFC"));
+                }
+
+                int snapW = pendingSnapWidth > 0
+                    ? pendingSnapWidth
+                    : FrameLayout.LayoutParams.MATCH_PARENT;
+                int snapH = pendingSnapHeight > 0
+                    ? pendingSnapHeight
+                    : FrameLayout.LayoutParams.MATCH_PARENT;
+                FrameLayout.LayoutParams snapLp = new FrameLayout.LayoutParams(snapW, snapH);
+                snapLp.gravity = Gravity.TOP | Gravity.START;
+                snapLp.leftMargin = pendingSnapLeft;
+                snapLp.topMargin = pendingSnapTop;
+                root.addView(snapIv, snapLp);
+                snapshotImageView = snapIv;
+            } else {
+                overlayIsTransferSnapshotMode = false;
+                snapshotImageView = null;
+                root.setBackgroundColor(Color.parseColor("#FF101318"));
+
+                LinearLayout card = new LinearLayout(DialerUssdAccessibilityService.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                float density = getResources().getDisplayMetrics().density;
+                int pad = (int) (22.0f * density);
+                card.setPadding(pad, pad, pad, pad);
+
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setColor(Color.WHITE);
+                cardBg.setCornerRadius(18.0f * density);
+                card.setBackground(cardBg);
+
+                ProgressBar pb = new ProgressBar(DialerUssdAccessibilityService.this);
+                pb.setIndeterminate(true);
+                if (Build.VERSION.SDK_INT >= 21) {
+                    pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#1976d2")));
+                }
+                int pbSize = (int) (44.0f * density);
+                card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
+
+                int cardSize = (int) (96.0f * density);
+                FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
+                cardLp.gravity = Gravity.CENTER;
+                root.addView(card, cardLp);
+            }
+
+            overlayView = root;
+            windowManager.addView(overlayView, lp);
+        } catch (Exception e) {
+            overlayView = null;
+            snapshotImageView = null;
+            overlayIsTransferSnapshotMode = false;
+        }
     }
 
     public synchronized void hideLoadingOverlay() {
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (overlayView != null && windowManager != null) {
-                    try {
-                        windowManager.removeView(overlayView);
-                    } catch (Exception ignored) {
-                    }
-                    overlayView = null;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            hideLoadingOverlayOnMain();
+        } else {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    hideLoadingOverlayOnMain();
                 }
-                snapshotImageView = null;
-                overlayIsTransferSnapshotMode = false;
+            });
+        }
+    }
+
+    private void hideLoadingOverlayOnMain() {
+        if (overlayView != null && windowManager != null) {
+            try {
+                windowManager.removeView(overlayView);
+            } catch (Exception ignored) {
             }
-        });
+            overlayView = null;
+        }
+        snapshotImageView = null;
+        overlayIsTransferSnapshotMode = false;
     }
 
     public void cancelActiveUssd() {

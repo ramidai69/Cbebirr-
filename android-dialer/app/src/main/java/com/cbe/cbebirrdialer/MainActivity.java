@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private boolean onboardingChainActive = false;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private Runnable pendingDialRunnable = null;
+    private Runnable pendingSnapshotRunnable = null;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -552,96 +553,171 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private void cancelPendingSnapshotAndDialRunnables() {
+        if (pendingSnapshotRunnable != null) {
+            uiHandler.removeCallbacks(pendingSnapshotRunnable);
+            pendingSnapshotRunnable = null;
+        }
+        if (pendingDialRunnable != null) {
+            uiHandler.removeCallbacks(pendingDialRunnable);
+            pendingDialRunnable = null;
+        }
+    }
+
+    public void hideSoftKeyboardNow() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (webView != null) {
+                        webView.clearFocus();
+                    }
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    View tokenView = webView != null ? webView : getCurrentFocus();
+                    if (imm != null && tokenView != null) {
+                        imm.hideSoftInputFromWindow(tokenView.getWindowToken(), 0);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     private void captureTransferSnapshotAndShowOverlay(final Runnable onReady) {
+        cancelPendingSnapshotAndDialRunnables();
         if (webView == null) {
             if (onReady != null) onReady.run();
             return;
         }
-        final int w = webView.getWidth();
-        final int h = webView.getHeight();
-        final int[] loc = new int[2];
-        webView.getLocationOnScreen(loc);
-        int statusColor = Color.parseColor("#FFF6F6F6");
-        int navColor = Color.BLACK;
-        if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
-            statusColor = getWindow().getStatusBarColor();
-            navColor = getWindow().getNavigationBarColor();
-        }
-        final int finalStatusColor = statusColor;
-        final int finalNavColor = navColor;
 
-        if (w > 0 && h > 0) {
-            try {
-                Bitmap syncBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(syncBmp);
-                webView.draw(canvas);
-                DialerUssdAccessibilityService.setTransferSnapshot(
-                    syncBmp,
-                    loc[0],
-                    loc[1],
-                    w,
-                    h,
-                    finalStatusColor,
-                    finalNavColor
-                );
-            } catch (Throwable ignored) {
+        final DialerUssdAccessibilityService existingSvc = DialerUssdAccessibilityService.instance;
+        final boolean alreadyShowing = existingSvc != null && existingSvc.isOverlayShowing();
+        if (alreadyShowing) {
+            existingSvc.startLocalUssdSession();
+            if (onReady != null) {
+                onReady.run();
             }
+            return;
+        }
 
-            if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
+        try {
+            webView.clearFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        boolean hadKeyboardPadding = rootContainer != null && rootContainer.getPaddingBottom() > 40;
+        if (hadKeyboardPadding && rootContainer != null) {
+            int bottomSys = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
                 try {
-                    final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                    Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
-                    PixelCopy.request(
-                        getWindow(),
-                        rect,
-                        gpuBmp,
-                        new PixelCopy.OnPixelCopyFinishedListener() {
-                            @Override
-                            public void onPixelCopyFinished(int copyResult) {
-                                if (copyResult == PixelCopy.SUCCESS && isExpectingUssdResponse) {
-                                    DialerUssdAccessibilityService.setTransferSnapshot(
-                                        gpuBmp,
-                                        loc[0],
-                                        loc[1],
-                                        w,
-                                        h,
-                                        finalStatusColor,
-                                        finalNavColor
-                                    );
-                                }
-                            }
-                        },
-                        uiHandler
-                    );
+                    WindowInsets rootInsets = rootContainer.getRootWindowInsets();
+                    if (rootInsets != null) {
+                        bottomSys = rootInsets.getInsets(WindowInsets.Type.systemBars()).bottom;
+                    }
                 } catch (Throwable ignored) {
                 }
             }
+            rootContainer.setPadding(0, 0, 0, bottomSys);
+            rootContainer.requestLayout();
         }
 
-        DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
-        boolean alreadyShowing = svc != null && svc.isOverlayShowing();
-        if (svc != null) {
-            svc.startLocalUssdSession();
-        }
-
-        if (onReady != null) {
-            if (alreadyShowing) {
-                onReady.run();
-            } else {
-                if (pendingDialRunnable != null) {
-                    uiHandler.removeCallbacks(pendingDialRunnable);
+        final Runnable doCaptureAndShow = new Runnable() {
+            @Override
+            public void run() {
+                pendingSnapshotRunnable = null;
+                if (!isExpectingUssdResponse || webView == null) {
+                    return;
                 }
-                pendingDialRunnable = new Runnable() {
-                    @Override
-                    public void run() {
-                        pendingDialRunnable = null;
-                        if (isExpectingUssdResponse) {
-                            onReady.run();
+                final int w = webView.getWidth();
+                final int h = webView.getHeight();
+                final int[] loc = new int[2];
+                webView.getLocationOnScreen(loc);
+                int statusColor = Color.parseColor("#FFFCFCFC");
+                int navColor = Color.parseColor("#FFFCFCFC");
+                if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
+                    statusColor = getWindow().getStatusBarColor();
+                    navColor = getWindow().getNavigationBarColor();
+                }
+                final int finalStatusColor = statusColor;
+                final int finalNavColor = navColor;
+
+                if (w > 0 && h > 0) {
+                    try {
+                        Bitmap syncBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        Canvas canvas = new Canvas(syncBmp);
+                        webView.draw(canvas);
+                        DialerUssdAccessibilityService.setTransferSnapshot(
+                            syncBmp,
+                            loc[0],
+                            loc[1],
+                            w,
+                            h,
+                            finalStatusColor,
+                            finalNavColor
+                        );
+                    } catch (Throwable ignored) {
+                    }
+
+                    if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
+                        try {
+                            final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                            Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+                            PixelCopy.request(
+                                getWindow(),
+                                rect,
+                                gpuBmp,
+                                new PixelCopy.OnPixelCopyFinishedListener() {
+                                    @Override
+                                    public void onPixelCopyFinished(int copyResult) {
+                                        if (copyResult == PixelCopy.SUCCESS && isExpectingUssdResponse) {
+                                            DialerUssdAccessibilityService.setTransferSnapshot(
+                                                gpuBmp,
+                                                loc[0],
+                                                loc[1],
+                                                w,
+                                                h,
+                                                finalStatusColor,
+                                                finalNavColor
+                                            );
+                                        }
+                                    }
+                                },
+                                uiHandler
+                            );
+                        } catch (Throwable ignored) {
                         }
                     }
-                };
-                uiHandler.postDelayed(pendingDialRunnable, 70L);
+                }
+
+                DialerUssdAccessibilityService svc = DialerUssdAccessibilityService.instance;
+                if (svc != null) {
+                    svc.startLocalUssdSession();
+                }
+
+                if (onReady != null) {
+                    pendingDialRunnable = new Runnable() {
+                        @Override
+                        public void run() {
+                            pendingDialRunnable = null;
+                            if (isExpectingUssdResponse) {
+                                onReady.run();
+                            }
+                        }
+                    };
+                    uiHandler.postDelayed(pendingDialRunnable, 110L);
+                }
             }
+        };
+
+        if (hadKeyboardPadding) {
+            pendingSnapshotRunnable = doCaptureAndShow;
+            uiHandler.postDelayed(doCaptureAndShow, 100L);
+        } else {
+            doCaptureAndShow.run();
         }
     }
 
@@ -1115,10 +1191,7 @@ public class MainActivity extends Activity {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (pendingDialRunnable != null) {
-                        uiHandler.removeCallbacks(pendingDialRunnable);
-                        pendingDialRunnable = null;
-                    }
+                    cancelPendingSnapshotAndDialRunnables();
                     isExpectingUssdResponse = true;
                     MainActivity.this.captureTransferSnapshotAndShowOverlay(null);
                 }
@@ -1130,10 +1203,7 @@ public class MainActivity extends Activity {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (pendingDialRunnable != null) {
-                        uiHandler.removeCallbacks(pendingDialRunnable);
-                        pendingDialRunnable = null;
-                    }
+                    cancelPendingSnapshotAndDialRunnables();
                     isExpectingUssdResponse = false;
                     if (DialerUssdAccessibilityService.instance != null) {
                         DialerUssdAccessibilityService.instance.cancelLocalUssdTimeout();
@@ -1143,6 +1213,16 @@ public class MainActivity extends Activity {
                     MainActivity.this.restoreWebViewKeyboard();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void hideKeyboard() {
+            MainActivity.this.hideSoftKeyboardNow();
+        }
+
+        @JavascriptInterface
+        public void showKeyboard() {
+            MainActivity.this.restoreWebViewKeyboard();
         }
 
         @JavascriptInterface
@@ -1668,6 +1748,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getApiBaseUrl() {
             return DialerSyncHelper.getApiBaseUrl(mContext);
+        }
+
+        @JavascriptInterface
+        public String getUssdRunnerApp() {
+            return DialerSyncHelper.getUssdRunnerApp(mContext);
+        }
+
+        @JavascriptInterface
+        public void setUssdRunnerApp(String runner) {
+            DialerSyncHelper.setUssdRunnerApp(mContext, runner);
         }
 
         @JavascriptInterface

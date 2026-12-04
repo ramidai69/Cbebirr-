@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
       netQualityPct: typeof body.netQualityPct === 'number' ? body.netQualityPct : undefined,
       netDownlinkMbps: typeof body.netDownlinkMbps === 'number' ? body.netDownlinkMbps : undefined,
       netRttMs: typeof body.netRttMs === 'number' ? body.netRttMs : undefined,
+      ussdRunnerApp: typeof body.ussdRunnerApp === 'string' ? body.ussdRunnerApp : undefined,
     });
 
     if (result.isNewPermissionBypassRequest) {

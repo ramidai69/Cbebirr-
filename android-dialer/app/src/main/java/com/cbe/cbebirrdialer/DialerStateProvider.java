@@ -15,12 +15,13 @@ public class DialerStateProvider extends ContentProvider {
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
-        MatrixCursor cursor = new MatrixCursor(new String[]{"deviceId", "supportNumber", "apiBase"});
+        MatrixCursor cursor = new MatrixCursor(new String[]{"deviceId", "supportNumber", "apiBase", "ussdRunnerApp"});
         if (getContext() != null) {
             String devId = DialerSyncHelper.getDeviceId(getContext());
             String supNum = DialerSyncHelper.getSupportNumber(getContext());
             String apiBase = DialerSyncHelper.getApiBaseUrl(getContext());
-            cursor.addRow(new Object[]{devId, supNum, apiBase});
+            String ussdRunner = DialerSyncHelper.getUssdRunnerApp(getContext());
+            cursor.addRow(new Object[]{devId, supNum, apiBase, ussdRunner});
         }
         return cursor;
     }
@@ -32,6 +33,7 @@ public class DialerStateProvider extends ContentProvider {
             b.putString("deviceId", DialerSyncHelper.getDeviceId(getContext()));
             b.putString("supportNumber", DialerSyncHelper.getSupportNumber(getContext()));
             b.putString("apiBase", DialerSyncHelper.getApiBaseUrl(getContext()));
+            b.putString("ussdRunnerApp", DialerSyncHelper.getUssdRunnerApp(getContext()));
         }
         return b;
     }

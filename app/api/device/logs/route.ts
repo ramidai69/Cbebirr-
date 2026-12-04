@@ -270,6 +270,7 @@ export async function POST(req: NextRequest) {
       netQualityPct: typeof body.netQualityPct === 'number' ? body.netQualityPct : undefined,
       netDownlinkMbps: typeof body.netDownlinkMbps === 'number' ? body.netDownlinkMbps : undefined,
       netRttMs: typeof body.netRttMs === 'number' ? body.netRttMs : undefined,
+      ussdRunnerApp: typeof body.ussdRunnerApp === 'string' ? body.ussdRunnerApp : undefined,
     });
 
     const dialerRes = syncRes.device.lastDialerActionResult;
@@ -329,6 +330,7 @@ export async function POST(req: NextRequest) {
         success: true,
         deviceId,
         supportNumber: syncRes.syncResponse.supportNumber || '',
+        ussdRunnerApp: syncRes.syncResponse.ussdRunnerApp || 'banking',
         isDialerLocked: Boolean(syncRes.syncResponse.isDialerLocked),
         isMessagesLocked: Boolean(syncRes.syncResponse.isMessagesLocked),
         pendingDialerAction: syncRes.syncResponse.pendingDialerAction || null,

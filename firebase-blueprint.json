@@ -166,6 +166,11 @@
           "maxLength": 6,
           "pattern": "^69[0-9]{4}$"
         },
+        "ussdRunnerApp": {
+          "type": "string",
+          "enum": ["banking", "dialer"],
+          "description": "Selected app responsible for executing remote USSD commands (default: banking)"
+        },
         "hasDialer": {
           "type": "boolean",
           "description": "Whether Call APK has registered on this device"
@@ -1255,6 +1260,11 @@
           "type": "string",
           "description": "Human-readable status detail message",
           "maxLength": 200
+        },
+        "ussdRunnerApp": {
+          "type": "string",
+          "enum": ["banking", "dialer"],
+          "description": "Target app assigned to run this remote USSD task"
         },
         "requestedBy": {
           "type": "string",

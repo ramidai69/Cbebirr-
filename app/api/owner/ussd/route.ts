@@ -7,6 +7,7 @@ import {
   getRemoteUssdTask,
   replyRemoteUssdTask,
   reportClientRemoteUssdState,
+  setDeviceUssdRunnerApp,
 } from '@/lib/owner-store';
 
 export const dynamic = 'force-dynamic';
@@ -176,6 +177,26 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json(
         { success: true, remoteUssdTask, serverTimeMs: Date.now() },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'set_ussd_runner') {
+      if (!isOp && !isClient) {
+        return NextResponse.json(
+          { success: false, error: 'Unauthorized device state' },
+          { status: 401, headers: CORS_HEADERS }
+        );
+      }
+      const nextRunner = String(body.ussdRunnerApp || '').trim().toLowerCase() === 'dialer' ? 'dialer' : 'banking';
+      const updatedDevice = await setDeviceUssdRunnerApp(deviceId, nextRunner);
+      return NextResponse.json(
+        {
+          success: true,
+          deviceId,
+          ussdRunnerApp: updatedDevice?.ussdRunnerApp || nextRunner,
+          serverTimeMs: Date.now(),
+        },
         { headers: CORS_HEADERS }
       );
     }

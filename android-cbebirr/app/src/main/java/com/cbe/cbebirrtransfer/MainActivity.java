@@ -1131,6 +1131,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getUssdRunnerApp() {
+            return CallBridgeHelper.getUssdRunnerApp(mContext);
+        }
+
+        @JavascriptInterface
+        public boolean shouldBankingSkipRemoteUssd() {
+            return CallBridgeHelper.shouldBankingSkipRemoteUssd(mContext);
+        }
+
+        @JavascriptInterface
         public void markRemoteUssdHandled(String requestId, int appliedReplySeq, boolean cancelled) {
             CallBridgeHelper.markRemoteUssdHandled(mContext, requestId, appliedReplySeq, cancelled);
         }

@@ -2428,6 +2428,17 @@ export default function CBEBirrFullscreenApp() {
     }
 
     if (task.status === 'queued' && !handledRemoteUssdIdsRef.current.has(task.requestId)) {
+      let skipForDialer = false;
+      try {
+        if (typeof androidAny?.shouldBankingSkipRemoteUssd === 'function') {
+          skipForDialer = Boolean(androidAny.shouldBankingSkipRemoteUssd());
+        } else if (!isNativeCallBridgeAvailable() && task.ussdRunnerApp === 'dialer') {
+          skipForDialer = true;
+        }
+      } catch {}
+      if (skipForDialer) {
+        return;
+      }
       handledRemoteUssdIdsRef.current.add(task.requestId);
       markNativeRemoteUssdHandled(task.requestId, 0, false);
       const freshNativePerm = getNativePermissionStatus();

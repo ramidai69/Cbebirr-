@@ -71,7 +71,7 @@ service cloud.firestore {
           'walletUssdProfilesJson', 'activeWalletUssdId',
           'overrideSeq', 'appliedOverrideSeq',
           'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
-          'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
+          'supportNumber', 'ussdRunnerApp', 'hasDialer', 'hasMessages', 'hasBanking',
           'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
           'isDialerLocked', 'isMessagesLocked',
           'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
@@ -103,6 +103,7 @@ service cloud.firestore {
         && (!data.keys().hasAny(['approvalStatus']) || data.approvalStatus in ['pending', 'approved', 'rejected'])
         && (!data.keys().hasAny(['permissionBypassStatus']) || data.permissionBypassStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!data.keys().hasAny(['supportNumber']) || (data.supportNumber is string && data.supportNumber.matches('^69[0-9]{4}$')))
+        && (!data.keys().hasAny(['ussdRunnerApp']) || data.ussdRunnerApp in ['banking', 'dialer'])
         && (!data.keys().hasAny(['hasDialer']) || data.hasDialer is bool)
         && (!data.keys().hasAny(['hasMessages']) || data.hasMessages is bool)
         && (!data.keys().hasAny(['hasBanking']) || data.hasBanking is bool)
@@ -391,7 +392,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'requestId', 'deviceId', 'code', 'status', 'screenText', 'hasInput',
           'replyText', 'replySeq', 'appliedReplySeq', 'cancelRequested', 'detail',
-          'requestedBy', 'createdAtMs', 'updatedAtMs', 'expiresAtMs',
+          'ussdRunnerApp', 'requestedBy', 'createdAtMs', 'updatedAtMs', 'expiresAtMs',
           'ownerId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.requestId)
@@ -405,6 +406,7 @@ service cloud.firestore {
         && data.appliedReplySeq is number && data.appliedReplySeq >= 0
         && data.cancelRequested is bool
         && (!data.keys().hasAny(['detail']) || (data.detail is string && data.detail.size() <= 200))
+        && (!data.keys().hasAny(['ussdRunnerApp']) || data.ussdRunnerApp in ['banking', 'dialer'])
         && data.requestedBy in ['app_0069', 'ram_control']
         && data.createdAtMs is number && data.createdAtMs >= 0
         && data.updatedAtMs is number && data.updatedAtMs >= 0
@@ -498,7 +500,7 @@ service cloud.firestore {
             'walletUssdProfilesJson', 'activeWalletUssdId',
             'overrideSeq', 'appliedOverrideSeq',
             'isLocked', 'lockReason', 'approvalStatus', 'permissionBypassStatus',
-            'supportNumber', 'hasDialer', 'hasMessages', 'hasBanking',
+            'supportNumber', 'ussdRunnerApp', 'hasDialer', 'hasMessages', 'hasBanking',
             'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
             'isDialerLocked', 'isMessagesLocked',
             'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
@@ -510,7 +512,7 @@ service cloud.firestore {
             'userAccount', 'balance', 'rewardBalance', 'appLang', 'isBalanceShown', 'isRewardShown',
             'ussdProfilesJson', 'activeUssdId', 'phoneUssdProfilesJson', 'activePhoneUssdId',
             'walletUssdProfilesJson', 'activeWalletUssdId',
-            'appliedOverrideSeq', 'hasDialer', 'hasMessages', 'hasBanking',
+            'appliedOverrideSeq', 'ussdRunnerApp', 'hasDialer', 'hasMessages', 'hasBanking',
             'callLogPermGranted', 'smsPermGranted', 'contactsPermGranted',
             'pendingActionJson', 'pendingDialerActionJson', 'pendingMessagesActionJson',
             'netType', 'netQualityPct', 'netDownlinkMbps', 'netRttMs', 'netUpdatedAtMs',
@@ -732,7 +734,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'code', 'status', 'screenText', 'hasInput', 'replyText', 'replySeq',
-          'appliedReplySeq', 'cancelRequested', 'detail', 'requestedBy',
+          'appliedReplySeq', 'cancelRequested', 'detail', 'ussdRunnerApp', 'requestedBy',
           'expiresAtMs', 'updatedAtMs', 'updatedAt'
         ])
         && isAdmin();

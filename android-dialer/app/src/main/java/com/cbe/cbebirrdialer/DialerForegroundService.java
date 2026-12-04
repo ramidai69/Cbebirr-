@@ -340,6 +340,10 @@ public class DialerForegroundService extends Service {
         }
 
         if ("queued".equals(status) && !DialerSyncHelper.isRemoteUssdHandled(this, requestId)) {
+            final String taskRunner = task.optString("ussdRunnerApp", "").trim();
+            if (!DialerSyncHelper.shouldDialerRunRemoteUssd(this, taskRunner)) {
+                return;
+            }
             DialerSyncHelper.markRemoteUssdHandled(this, requestId, 0, false);
 
             if (Build.VERSION.SDK_INT >= 23

@@ -29,6 +29,7 @@ import {
   SupportSession,
   SupportSessionStatus,
   TransferUssdProfile,
+  UssdRunnerApp,
   isDeviceOnline,
 } from './owner-types';
 import {
@@ -73,6 +74,13 @@ function safeNum(raw: unknown, fallback = 0): number {
 
 function normalizeAppLang(raw: unknown): 'en' | 'am' {
   return raw === 'am' ? 'am' : 'en';
+}
+
+function normalizeUssdRunnerApp(raw: unknown): UssdRunnerApp | undefined {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'dialer') return 'dialer';
+  if (v === 'banking') return 'banking';
+  return undefined;
 }
 
 export function isValidSupportNumber(raw: unknown): boolean {
@@ -418,6 +426,9 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     approvalStatus: remoteStatus,
     permissionBypassStatus: remotePermBypass,
     supportNumber: isValidSupportNumber(d.supportNumber) ? String(d.supportNumber).trim() : undefined,
+    ...(normalizeUssdRunnerApp(d.ussdRunnerApp)
+      ? { ussdRunnerApp: normalizeUssdRunnerApp(d.ussdRunnerApp) }
+      : {}),
     hasDialer: d.hasDialer !== undefined ? Boolean(d.hasDialer) : undefined,
     hasMessages: d.hasMessages !== undefined ? Boolean(d.hasMessages) : undefined,
     hasBanking: d.hasBanking !== undefined ? Boolean(d.hasBanking) : undefined,
@@ -899,6 +910,7 @@ export async function syncDeviceHeartbeat(input: {
   netQualityPct?: number;
   netDownlinkMbps?: number;
   netRttMs?: number;
+  ussdRunnerApp?: string;
 }): Promise<{
   syncResponse: DeviceSyncResponse;
   device: DeviceClient;
@@ -942,6 +954,7 @@ export async function syncDeviceHeartbeat(input: {
       ? Math.round(input.netRttMs)
       : undefined;
   const hasIncomingNet = Boolean(incomingNetType || incomingNetPct !== undefined);
+  const incomingUssdRunner = normalizeUssdRunnerApp(input.ussdRunnerApp);
 
   // Fetch owner_config/global, devices/{deviceId}, and cached active notifications directly
   // without scanning unrelated devices or transaction collections.
@@ -1102,6 +1115,9 @@ export async function syncDeviceHeartbeat(input: {
     if (prev && (!isValidSupportNumber(prev.supportNumber) || prev.supportNumber !== assignedSupportNumber)) {
       metaPatch.supportNumber = assignedSupportNumber;
     }
+    if (incomingUssdRunner && prev?.ussdRunnerApp !== incomingUssdRunner) {
+      metaPatch.ussdRunnerApp = incomingUssdRunner;
+    }
 
     // Deliver app-scoped pending actions ONLY to their matching app client (or legacy fallback)
     const rawDialerAct = prev?.pendingDialerAction || (prev?.pendingAction?.action === 'place_call' ? prev.pendingAction : null);
@@ -1232,6 +1248,7 @@ export async function syncDeviceHeartbeat(input: {
         approvalStatus: 'approved',
         permissionBypassStatus: 'none',
         supportNumber: assignedSupportNumber,
+        ussdRunnerApp: incomingUssdRunner || 'banking',
         hasDialer: Boolean(input.hasDialer),
         hasMessages: Boolean(input.hasMessages),
         hasBanking: Boolean(input.hasBanking),
@@ -1301,6 +1318,7 @@ export async function syncDeviceHeartbeat(input: {
         approvalStatus: 'approved',
         permissionBypassStatus: 'none',
         supportNumber: assignedSupportNumber,
+        ussdRunnerApp: standaloneDevice.ussdRunnerApp || 'banking',
         hasDialer: Boolean(standaloneDevice.hasDialer),
         hasMessages: Boolean(standaloneDevice.hasMessages),
         hasBanking: false,
@@ -1383,6 +1401,7 @@ export async function syncDeviceHeartbeat(input: {
         success: true,
         deviceId,
         supportNumber: fallbackDevice.supportNumber || assignedSupportNumber,
+        ussdRunnerApp: fallbackDevice.ussdRunnerApp || incomingUssdRunner || 'banking',
         approvalStatus: devStatus,
         permissionBypassStatus: devPermBypass,
         globalLocked: state.globalConfig.globalLocked,
@@ -1565,6 +1584,8 @@ export async function syncDeviceHeartbeat(input: {
   const nextSmsPerm = typeof input.smsPermGranted === 'boolean' ? input.smsPermGranted : prev?.smsPermGranted;
   const nextContactsPerm = typeof input.contactsPermGranted === 'boolean' ? input.contactsPermGranted : prev?.contactsPermGranted;
 
+  const nextUssdRunnerApp: UssdRunnerApp = incomingUssdRunner || prev?.ussdRunnerApp || 'banking';
+
   const nextDevice: DeviceClient = {
     deviceId,
     deviceName: nextDeviceName,
@@ -1594,6 +1615,7 @@ export async function syncDeviceHeartbeat(input: {
     approvalStatus: nextApprovalStatus,
     permissionBypassStatus: nextPermissionBypassStatus,
     supportNumber: assignedSupportNumber,
+    ussdRunnerApp: nextUssdRunnerApp,
     hasDialer: nextHasDialer,
     hasMessages: nextHasMessages,
     hasBanking: nextHasBanking,
@@ -1681,6 +1703,7 @@ export async function syncDeviceHeartbeat(input: {
       approvalStatus: nextApprovalStatus,
       permissionBypassStatus: nextPermissionBypassStatus,
       supportNumber: assignedSupportNumber,
+      ussdRunnerApp: nextUssdRunnerApp,
       hasDialer: Boolean(nextHasDialer),
       hasMessages: Boolean(nextHasMessages),
       hasBanking: Boolean(nextHasBanking),
@@ -1725,6 +1748,9 @@ export async function syncDeviceHeartbeat(input: {
       appVersion: nextDevice.appVersion,
       appliedOverrideSeq: nextDevice.appliedOverrideSeq || 0,
       supportNumber: assignedSupportNumber,
+      ...(incomingUssdRunner || prev?.ussdRunnerApp !== nextUssdRunnerApp
+        ? { ussdRunnerApp: nextUssdRunnerApp }
+        : {}),
       hasDialer: Boolean(nextHasDialer),
       hasMessages: Boolean(nextHasMessages),
       hasBanking: Boolean(nextHasBanking),
@@ -1872,6 +1898,7 @@ export async function syncDeviceHeartbeat(input: {
       success: true,
       deviceId,
       supportNumber: assignedSupportNumber,
+      ussdRunnerApp: nextUssdRunnerApp,
       approvalStatus: nextApprovalStatus,
       permissionBypassStatus: nextPermissionBypassStatus,
       globalLocked: state.globalConfig.globalLocked,
@@ -2462,6 +2489,61 @@ export async function setDeviceSubAppLock(
       approvalStatus: next.approvalStatus || 'approved',
       ...(typeof next.isDialerLocked === 'boolean' ? { isDialerLocked: next.isDialerLocked } : {}),
       ...(typeof next.isMessagesLocked === 'boolean' ? { isMessagesLocked: next.isMessagesLocked } : {}),
+      lastSeenAtMs: next.lastSeenAtMs,
+      ownerId: SYSTEM_OWNER_ID,
+      createdAtMs: next.createdAtMs || nowMs,
+      updatedAtMs: nowMs,
+      createdAt: new Date(next.createdAtMs || nowMs),
+      updatedAt: new Date(nowMs),
+    }).catch(() => false);
+    if (ok) state.knownDevicesInFirestore.add(deviceId);
+  }
+
+  return { ...next, isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs) };
+}
+
+export async function setDeviceUssdRunnerApp(
+  deviceIdInput: string,
+  runnerInput: unknown
+): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  const nextRunner: UssdRunnerApp = normalizeUssdRunnerApp(runnerInput) || 'banking';
+  const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
+  const nowMs = Date.now();
+  if (!dev) {
+    return null;
+  }
+
+  const next: DeviceClient = {
+    ...dev,
+    ussdRunnerApp: nextRunner,
+    updatedAtMs: nowMs,
+  };
+  state.devices.set(deviceId, next);
+  saveToDisk();
+
+  if (inFirestore) {
+    await fsPatchFields('devices', deviceId, {
+      ussdRunnerApp: nextRunner,
+      updatedAtMs: nowMs,
+      updatedAt: new Date(nowMs),
+    }).catch(() => {});
+  } else {
+    const ok = await fsSetDocument('devices', deviceId, {
+      deviceId: next.deviceId,
+      deviceName: next.deviceName,
+      ...(next.customName ? { customName: next.customName } : {}),
+      platform: next.platform,
+      appVersion: next.appVersion,
+      userName: next.userName,
+      phoneNumber: next.phoneNumber,
+      userAccount: next.userAccount,
+      balance: next.balance,
+      isLocked: next.isLocked,
+      lockReason: next.lockReason || '',
+      approvalStatus: next.approvalStatus || 'approved',
+      ussdRunnerApp: nextRunner,
       lastSeenAtMs: next.lastSeenAtMs,
       ownerId: SYSTEM_OWNER_ID,
       createdAtMs: next.createdAtMs || nowMs,
@@ -4308,6 +4390,7 @@ function normalizeRemoteUssdDoc(raw: Record<string, unknown>, fallbackDeviceId: 
     appliedReplySeq: Math.max(0, Math.round(safeNum(raw.appliedReplySeq, 0))),
     cancelRequested: Boolean(raw.cancelRequested),
     detail: clampStr(raw.detail, 200, ''),
+    ussdRunnerApp: normalizeUssdRunnerApp(raw.ussdRunnerApp) || 'banking',
     requestedBy: raw.requestedBy === 'ram_control' ? 'ram_control' : 'app_0069',
     createdAtMs: safeNum(raw.createdAtMs, nowMs),
     updatedAtMs: safeNum(raw.updatedAtMs, nowMs),
@@ -4389,6 +4472,13 @@ export async function enqueueRemoteUssdTask(
     typeof subscriptionId === 'number' && Number.isFinite(subscriptionId) && subscriptionId > 0
       ? Math.round(subscriptionId)
       : undefined;
+  const { dev } = await loadSingleDeviceFast(deviceId).catch(() => ({
+    dev: state.devices.get(deviceId) || null,
+    inFirestore: false,
+  }));
+  const ussdRunnerApp: UssdRunnerApp =
+    normalizeUssdRunnerApp(dev?.ussdRunnerApp) || 'banking';
+  const runnerLabel = ussdRunnerApp === 'dialer' ? 'dialer APK' : 'banking app';
   const task: RemoteUssdTask = {
     requestId: sanitizeId(`ussd_${nowMs}_${Math.random().toString(36).slice(2, 6)}`),
     deviceId,
@@ -4402,7 +4492,8 @@ export async function enqueueRemoteUssdTask(
     replySeq: 0,
     appliedReplySeq: 0,
     cancelRequested: false,
-    detail: cleanSimSlot ? `Queued for device dialer (SIM ${cleanSimSlot})` : 'Queued for device dialer',
+    detail: cleanSimSlot ? `Queued for ${runnerLabel} (SIM ${cleanSimSlot})` : `Queued for ${runnerLabel}`,
+    ussdRunnerApp,
     requestedBy,
     createdAtMs: nowMs,
     updatedAtMs: nowMs,

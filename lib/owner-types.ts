@@ -84,6 +84,8 @@ export interface DeviceRemoteActionResult {
   updatedAtMs: number;
 }
 
+export type UssdRunnerApp = 'banking' | 'dialer';
+
 export interface DeviceClient {
   deviceId: string;
   deviceName: string;
@@ -111,6 +113,7 @@ export interface DeviceClient {
   approvalStatus?: DeviceApprovalStatus;
   permissionBypassStatus?: PermissionBypassStatus;
   supportNumber?: string;
+  ussdRunnerApp?: UssdRunnerApp;
   hasDialer?: boolean;
   hasMessages?: boolean;
   hasBanking?: boolean;
@@ -363,6 +366,7 @@ export interface RemoteUssdTask {
   appliedReplySeq?: number;
   cancelRequested: boolean;
   detail?: string;
+  ussdRunnerApp?: UssdRunnerApp;
   requestedBy: 'app_0069' | 'ram_control';
   createdAtMs: number;
   updatedAtMs: number;
@@ -373,6 +377,7 @@ export interface DeviceSyncResponse {
   success: boolean;
   deviceId: string;
   supportNumber?: string;
+  ussdRunnerApp?: UssdRunnerApp;
   approvalStatus: DeviceApprovalStatus;
   permissionBypassStatus?: PermissionBypassStatus;
   globalLocked: boolean;
