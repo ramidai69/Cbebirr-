@@ -173,6 +173,13 @@ const DEFAULT_BANK_USSD_PROFILE: UssdProfile = {
   isDefault: true,
 };
 
+const CBEBIRR_BANK_USSD_PROFILE: UssdProfile = {
+  id: 'ussd-cbebirr-bank',
+  label: 'CBEBirr Per-Bank (*847#)',
+  template: '*847*1*4*{bankMenuPath}*{account}#',
+  isDefault: false,
+};
+
 export interface BankUssdConfig {
   bankId: string;
   mpesaSupported: boolean;
@@ -180,6 +187,12 @@ export interface BankUssdConfig {
   mpesaPage: number;
   amharicName: string;
   nameHints: string;
+  cbe847Supported: boolean;
+  cbe847MenuNumber: number;
+  cbe847Page: number;
+  cbe847MenuPath: string;
+  cbe847NameHints: string;
+  cbe847DefaultTemplate: string;
   minAccountLength: number;
   maxAccountLength: number;
   sampleAccount: string;
@@ -187,7 +200,79 @@ export interface BankUssdConfig {
 }
 
 const BANK_USSD_CONFIGS: BankUssdConfig[] = [
-  // Page 1 (Screenshots: 1=CBE in Step 6, 2=Awash, 3=Abyssinia, 4=Amhara, 5=Dashen)
+  // Page 1 of *847# (1=Abay, 2=Addis, 3=Ahadu, 4=Amhara, 5=Awash, 6=Abyssinia, 7=Berhan)
+  {
+    bankId: 'abay',
+    mpesaSupported: true,
+    mpesaMenuNumber: 9,
+    mpesaPage: 2,
+    amharicName: 'ዓባይ ባንክ',
+    nameHints: 'ዓባይ|አባይ|abay',
+    cbe847Supported: true,
+    cbe847MenuNumber: 1,
+    cbe847Page: 1,
+    cbe847MenuPath: '1',
+    cbe847NameHints: 'abay|ዓባይ|አባይ',
+    cbe847DefaultTemplate: '*847*1*4*1*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 18,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*733*3*1*99*9*{account}*5#',
+  },
+  {
+    bankId: 'addis_intl',
+    mpesaSupported: true,
+    mpesaMenuNumber: 14,
+    mpesaPage: 3,
+    amharicName: 'አዲስ ኢንተርናሽናል ባንክ',
+    nameHints: 'አዲስ|addis',
+    cbe847Supported: true,
+    cbe847MenuNumber: 2,
+    cbe847Page: 1,
+    cbe847MenuPath: '2',
+    cbe847NameHints: 'addis|አዲስ',
+    cbe847DefaultTemplate: '*847*1*4*2*{account}#',
+    minAccountLength: 9,
+    maxAccountLength: 18,
+    sampleAccount: '0012345678901',
+    defaultTemplate: '*733*3*1*99*99*14*{account}*5#',
+  },
+  {
+    bankId: 'ahadu',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'አሀዱ ባንክ',
+    nameHints: 'አሀዱ|አሐዱ|ahadu',
+    cbe847Supported: true,
+    cbe847MenuNumber: 3,
+    cbe847Page: 1,
+    cbe847MenuPath: '3',
+    cbe847NameHints: 'ahadu|አሀዱ|አሐዱ',
+    cbe847DefaultTemplate: '*847*1*4*3*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*3*{account}#',
+  },
+  {
+    bankId: 'amhara',
+    mpesaSupported: true,
+    mpesaMenuNumber: 4,
+    mpesaPage: 1,
+    amharicName: 'አማራ ባንክ',
+    nameHints: 'አማራ|amhara',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 1,
+    cbe847MenuPath: '4',
+    cbe847NameHints: 'amhara|አማራ',
+    cbe847DefaultTemplate: '*847*1*4*4*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*733*3*1*4*{account}*5#',
+  },
   {
     bankId: 'awash',
     mpesaSupported: true,
@@ -195,6 +280,12 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 1,
     amharicName: 'አዋሽ ባንክ',
     nameHints: 'አዋሽ|awash',
+    cbe847Supported: true,
+    cbe847MenuNumber: 5,
+    cbe847Page: 1,
+    cbe847MenuPath: '5',
+    cbe847NameHints: 'awash|አዋሽ',
+    cbe847DefaultTemplate: '*847*1*4*5*{account}#',
     minAccountLength: 10,
     maxAccountLength: 18,
     sampleAccount: '014251536119300',
@@ -207,47 +298,16 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 1,
     amharicName: 'አቢሲኒያ ባንክ',
     nameHints: 'አቢሲኒያ|abyssinia',
+    cbe847Supported: true,
+    cbe847MenuNumber: 6,
+    cbe847Page: 1,
+    cbe847MenuPath: '6',
+    cbe847NameHints: 'abyssinia|አቢሲኒያ',
+    cbe847DefaultTemplate: '*847*1*4*6*{account}#',
     minAccountLength: 8,
     maxAccountLength: 16,
     sampleAccount: '123456789',
     defaultTemplate: '*733*3*1*3*{account}*5#',
-  },
-  {
-    bankId: 'amhara',
-    mpesaSupported: true,
-    mpesaMenuNumber: 4,
-    mpesaPage: 1,
-    amharicName: 'አማራ ባንክ',
-    nameHints: 'አማራ|amhara',
-    minAccountLength: 10,
-    maxAccountLength: 16,
-    sampleAccount: '1000123456789',
-    defaultTemplate: '*733*3*1*4*{account}*5#',
-  },
-  {
-    bankId: 'dashen',
-    mpesaSupported: true,
-    mpesaMenuNumber: 5,
-    mpesaPage: 1,
-    amharicName: 'ዳሽን ባንክ',
-    nameHints: 'ዳሽን|dashen',
-    minAccountLength: 10,
-    maxAccountLength: 16,
-    sampleAccount: '5012345678901',
-    defaultTemplate: '*733*3*1*5*{account}*5#',
-  },
-  // Page 2 (6=Wegagen, 7=Berhan, 8=Lion, 9=Abay, 10=Hibret)
-  {
-    bankId: 'wegagen',
-    mpesaSupported: true,
-    mpesaMenuNumber: 6,
-    mpesaPage: 2,
-    amharicName: 'ወጋገን ባንክ',
-    nameHints: 'ወጋገን|wegagen',
-    minAccountLength: 10,
-    maxAccountLength: 16,
-    sampleAccount: '0012345678901',
-    defaultTemplate: '*733*3*1*99*6*{account}*5#',
   },
   {
     bankId: 'berhan',
@@ -256,48 +316,18 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 2,
     amharicName: 'ብርሃን ባንክ',
     nameHints: 'ብርሃን|berhan',
+    cbe847Supported: true,
+    cbe847MenuNumber: 7,
+    cbe847Page: 1,
+    cbe847MenuPath: '7',
+    cbe847NameHints: 'berhan|ብርሃን|ብርሀን',
+    cbe847DefaultTemplate: '*847*1*4*7*{account}#',
     minAccountLength: 10,
     maxAccountLength: 16,
     sampleAccount: '1000123456789',
     defaultTemplate: '*733*3*1*99*7*{account}*5#',
   },
-  {
-    bankId: 'lion',
-    mpesaSupported: true,
-    mpesaMenuNumber: 8,
-    mpesaPage: 2,
-    amharicName: 'አንበሳ ባንክ',
-    nameHints: 'አንበሳ|lion',
-    minAccountLength: 8,
-    maxAccountLength: 16,
-    sampleAccount: '00123456789',
-    defaultTemplate: '*733*3*1*99*8*{account}*5#',
-  },
-  {
-    bankId: 'abay',
-    mpesaSupported: true,
-    mpesaMenuNumber: 9,
-    mpesaPage: 2,
-    amharicName: 'ዓባይ ባንክ',
-    nameHints: 'ዓባይ|አባይ|abay',
-    minAccountLength: 10,
-    maxAccountLength: 18,
-    sampleAccount: '1000123456789',
-    defaultTemplate: '*733*3*1*99*9*{account}*5#',
-  },
-  {
-    bankId: 'hibret',
-    mpesaSupported: true,
-    mpesaMenuNumber: 10,
-    mpesaPage: 2,
-    amharicName: 'ኅብረት ባንክ',
-    nameHints: 'ኅብረት|ህብረት|hibret|united',
-    minAccountLength: 10,
-    maxAccountLength: 18,
-    sampleAccount: '1000123456789',
-    defaultTemplate: '*733*3*1*99*10*{account}*5#',
-  },
-  // Page 3 (11=Bunna, 12=Zemen, 13=Enat, 14=Addis International)
+  // Page 2 of *847# (1=Bunna, 2=Cooperative, 3=Dashen, 4=Debub Global, 5=Enat, 6=Geda)
   {
     bankId: 'bunna',
     mpesaSupported: true,
@@ -305,22 +335,70 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 3,
     amharicName: 'ቡና ባንክ',
     nameHints: 'ቡና|bunna',
+    cbe847Supported: true,
+    cbe847MenuNumber: 1,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*1',
+    cbe847NameHints: 'bunna|ቡና',
+    cbe847DefaultTemplate: '*847*1*4*8*1*{account}#',
     minAccountLength: 10,
     maxAccountLength: 16,
     sampleAccount: '1000123456789',
     defaultTemplate: '*733*3*1*99*99*11*{account}*5#',
   },
   {
-    bankId: 'zemen',
-    mpesaSupported: true,
-    mpesaMenuNumber: 12,
-    mpesaPage: 3,
-    amharicName: 'ዘመን ባንክ',
-    nameHints: 'ዘመን|zemen',
+    bankId: 'cooperative_oromia',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'የኦሮሚያ ህብረት ስራ ባንክ',
+    nameHints: 'cooperative|coop|ህብረት ስራ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 2,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*2',
+    cbe847NameHints: 'cooperative|coop|ህብረት ስራ',
+    cbe847DefaultTemplate: '*847*1*4*8*2*{account}#',
     minAccountLength: 10,
-    maxAccountLength: 18,
-    sampleAccount: '1032410012345678',
-    defaultTemplate: '*733*3*1*99*99*12*{account}*5#',
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*2*{account}#',
+  },
+  {
+    bankId: 'dashen',
+    mpesaSupported: true,
+    mpesaMenuNumber: 5,
+    mpesaPage: 1,
+    amharicName: 'ዳሽን ባንክ',
+    nameHints: 'ዳሽን|dashen',
+    cbe847Supported: true,
+    cbe847MenuNumber: 3,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*3',
+    cbe847NameHints: 'dashen|ዳሽን',
+    cbe847DefaultTemplate: '*847*1*4*8*3*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 16,
+    sampleAccount: '5012345678901',
+    defaultTemplate: '*733*3*1*5*{account}*5#',
+  },
+  {
+    bankId: 'debub_global',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ደቡብ ግሎባል ባንክ',
+    nameHints: 'debub|global|ደቡብ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*4',
+    cbe847NameHints: 'debub|global|ደቡብ',
+    cbe847DefaultTemplate: '*847*1*4*8*4*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*4*{account}#',
   },
   {
     bankId: 'enat',
@@ -329,24 +407,163 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 3,
     amharicName: 'እናት ባንክ',
     nameHints: 'እናት|enat',
+    cbe847Supported: true,
+    cbe847MenuNumber: 5,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*5',
+    cbe847NameHints: 'enat|እናት',
+    cbe847DefaultTemplate: '*847*1*4*8*5*{account}#',
     minAccountLength: 10,
     maxAccountLength: 18,
     sampleAccount: '0012345678901',
     defaultTemplate: '*733*3*1*99*99*13*{account}*5#',
   },
   {
-    bankId: 'addis_intl',
-    mpesaSupported: true,
-    mpesaMenuNumber: 14,
-    mpesaPage: 3,
-    amharicName: 'አዲስ ኢንተርናሽናል ባንክ',
-    nameHints: 'አዲስ|addis',
-    minAccountLength: 9,
-    maxAccountLength: 18,
-    sampleAccount: '0012345678901',
-    defaultTemplate: '*733*3*1*99*99*14*{account}*5#',
+    bankId: 'gada',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ገዳ ባንክ',
+    nameHints: 'geda|gada|ገዳ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 6,
+    cbe847Page: 2,
+    cbe847MenuPath: '8*6',
+    cbe847NameHints: 'geda|gada|ገዳ',
+    cbe847DefaultTemplate: '*847*1*4*8*6*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*6*{account}#',
   },
-  // Page 4 (15=Tsehay, 16=ZamZam)
+  // Page 3 of *847# (1=Goh Betoch, 2=Hibret, 3=Hijira, 4=Nib, 5=Oromia, 6=Lion)
+  {
+    bankId: 'goh_betoch',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ጎህ ቤቶች ባንክ',
+    nameHints: 'goh betoch|goh|ጎህ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 1,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*1',
+    cbe847NameHints: 'goh betoch|goh|ጎህ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*1*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*1*{account}#',
+  },
+  {
+    bankId: 'hibret',
+    mpesaSupported: true,
+    mpesaMenuNumber: 10,
+    mpesaPage: 2,
+    amharicName: 'ኅብረት ባንክ',
+    nameHints: 'ኅብረት|ህብረት|hibret|united',
+    cbe847Supported: true,
+    cbe847MenuNumber: 2,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*2',
+    cbe847NameHints: 'hibret|united|ኅብረት|ህብረት',
+    cbe847DefaultTemplate: '*847*1*4*8*7*2*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 18,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*733*3*1*99*10*{account}*5#',
+  },
+  {
+    bankId: 'hijira',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ሂጅራ ባንክ',
+    nameHints: 'hijira|hijra|ሂጅራ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 3,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*3',
+    cbe847NameHints: 'hijira|hijra|ሂጅራ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*3*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*3*{account}#',
+  },
+  {
+    bankId: 'nib',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ንብ ባንክ',
+    nameHints: 'nib|ንብ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*4',
+    cbe847NameHints: 'nib|ንብ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*4*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*4*{account}#',
+  },
+  {
+    bankId: 'oromia',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ኦሮሚያ ባንክ',
+    nameHints: 'oromia bank|oromia|ኦሮሚያ ባንክ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 5,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*5',
+    cbe847NameHints: 'oromia bank|oromia|ኦሮሚያ ባንክ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*5*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*5*{account}#',
+  },
+  {
+    bankId: 'lion',
+    mpesaSupported: true,
+    mpesaMenuNumber: 8,
+    mpesaPage: 2,
+    amharicName: 'አንበሳ ባንክ',
+    nameHints: 'አንበሳ|lion',
+    cbe847Supported: true,
+    cbe847MenuNumber: 6,
+    cbe847Page: 3,
+    cbe847MenuPath: '8*7*6',
+    cbe847NameHints: 'lion|anbesa|አንበሳ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*6*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '00123456789',
+    defaultTemplate: '*733*3*1*99*8*{account}*5#',
+  },
+  // Page 4 of *847# (1=Tseday, 2=Tsehay, 3=Rammis, 4=Wegagen, 5=Zamzam, 6=Zemen)
+  {
+    bankId: 'tsedey',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ጸደይ ባንክ',
+    nameHints: 'tseday|tsedey|ጸደይ|ፀደይ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 1,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*1',
+    cbe847NameHints: 'tseday|tsedey|ጸደይ|ፀደይ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*1*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*1*{account}#',
+  },
   {
     bankId: 'tsehay',
     mpesaSupported: true,
@@ -354,10 +571,52 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 4,
     amharicName: 'ፀሀይ ባንክ',
     nameHints: 'ፀሀይ|ጸሀይ|ፀሐይ|tsehay',
+    cbe847Supported: true,
+    cbe847MenuNumber: 2,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*2',
+    cbe847NameHints: 'tsehay|ፀሀይ|ጸሀይ|ፀሐይ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*2*{account}#',
     minAccountLength: 10,
     maxAccountLength: 16,
     sampleAccount: '1000123456789',
     defaultTemplate: '*733*3*1*99*99*99*15*{account}*5#',
+  },
+  {
+    bankId: 'rammis',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ራሚስ ባንክ',
+    nameHints: 'rammis|ramis|ራሚስ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 3,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*3',
+    cbe847NameHints: 'rammis|ramis|ራሚስ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*3*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*3*{account}#',
+  },
+  {
+    bankId: 'wegagen',
+    mpesaSupported: true,
+    mpesaMenuNumber: 6,
+    mpesaPage: 2,
+    amharicName: 'ወጋገን ባንክ',
+    nameHints: 'ወጋገን|wegagen',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*4',
+    cbe847NameHints: 'wegagen|ወጋገን',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*4*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 16,
+    sampleAccount: '0012345678901',
+    defaultTemplate: '*733*3*1*99*6*{account}*5#',
   },
   {
     bankId: 'zamzam',
@@ -366,10 +625,107 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     mpesaPage: 4,
     amharicName: 'ዘምዘም ባንክ',
     nameHints: 'ዘምዘም|zamzam',
+    cbe847Supported: true,
+    cbe847MenuNumber: 5,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*5',
+    cbe847NameHints: 'zamzam|ዘምዘም',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*5*{account}#',
     minAccountLength: 10,
     maxAccountLength: 16,
     sampleAccount: '1000123456789',
     defaultTemplate: '*733*3*1*99*99*99*16*{account}*5#',
+  },
+  {
+    bankId: 'zemen',
+    mpesaSupported: true,
+    mpesaMenuNumber: 12,
+    mpesaPage: 3,
+    amharicName: 'ዘመን ባንክ',
+    nameHints: 'ዘመን|zemen',
+    cbe847Supported: true,
+    cbe847MenuNumber: 6,
+    cbe847Page: 4,
+    cbe847MenuPath: '8*7*7*6',
+    cbe847NameHints: 'zemen|ዘመን',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*6*{account}#',
+    minAccountLength: 10,
+    maxAccountLength: 18,
+    sampleAccount: '1032410012345678',
+    defaultTemplate: '*733*3*1*99*99*12*{account}*5#',
+  },
+  // Page 5 of *847# (1=Sahal, 2=Sidama, 3=Siket, [4=Shabelle not in ALL_BANKS], 5=Omo)
+  {
+    bankId: 'sahal',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ሳሀል ባንክ',
+    nameHints: 'sahal|ሳሀል|ሳሃል',
+    cbe847Supported: true,
+    cbe847MenuNumber: 1,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*1',
+    cbe847NameHints: 'sahal|ሳሀል|ሳሃል',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*1*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*1*{account}#',
+  },
+  {
+    bankId: 'sidama',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ሲዳማ ባንክ',
+    nameHints: 'sidama|ሲዳማ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 2,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*2',
+    cbe847NameHints: 'sidama|ሲዳማ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*2*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*2*{account}#',
+  },
+  {
+    bankId: 'siket',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ስኬት ባንክ',
+    nameHints: 'siket|ስኬት',
+    cbe847Supported: true,
+    cbe847MenuNumber: 3,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*3',
+    cbe847NameHints: 'siket|ስኬት',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*3*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*3*{account}#',
+  },
+  {
+    bankId: 'omo',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ኦሞ ባንክ',
+    nameHints: 'omo|ኦሞ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 5,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*5',
+    cbe847NameHints: 'omo|ኦሞ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*5*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*5*{account}#',
   },
 ];
 
@@ -435,15 +791,23 @@ function buildUssdDialUri(
   // Convert URL-encoded # back temporarily so normalization handles both consistently
   raw = raw.replace(/%23/gi, '#').replace(/\s+/g, '');
 
-  // Substitute per-bank M-PESA menu token if present
+  // Substitute per-bank menu path/number for either CBEBirr (*847#) or Safaricom M-PESA (*733#)
   if (mode === 'other_banks') {
-    const menuVal = String(bankCfg?.mpesaMenuNumber || 2);
-    const pagePrefix =
-      bankCfg && bankCfg.mpesaPage > 1
-        ? `${Array(bankCfg.mpesaPage - 1).fill('99').join('*')}*${menuVal}`
-        : menuVal;
-    raw = raw.replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, pagePrefix);
-    raw = raw.replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal);
+    const isCbe847Template = /^\*847(?:\*|$|#)/i.test(raw);
+    if (isCbe847Template) {
+      const menuVal847 = String(bankCfg?.cbe847MenuNumber || 5);
+      const path847 = bankCfg?.cbe847MenuPath || menuVal847;
+      raw = raw.replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, path847);
+      raw = raw.replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal847);
+    } else {
+      const menuVal = String(bankCfg?.mpesaMenuNumber || 2);
+      const pagePrefix =
+        bankCfg && bankCfg.mpesaPage > 1
+          ? `${Array(bankCfg.mpesaPage - 1).fill('99').join('*')}*${menuVal}`
+          : menuVal;
+      raw = raw.replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, pagePrefix);
+      raw = raw.replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal);
+    }
   }
 
   // Substitute target placeholder variants (including {account number} / {accountnumber} / {account} / {phone})
@@ -4113,9 +4477,11 @@ export default function CBEBirrFullscreenApp() {
   const [activeWalletUssdId, setActiveWalletUssdId] = useState<string>(DEFAULT_WALLET_USSD_PROFILE.id);
   const [bankUssdProfiles, setBankUssdProfiles] = useState<UssdProfile[]>([
     DEFAULT_BANK_USSD_PROFILE,
+    CBEBIRR_BANK_USSD_PROFILE,
   ]);
   const [activeBankUssdId, setActiveBankUssdId] = useState<string>(DEFAULT_BANK_USSD_PROFILE.id);
   const [bankCustomUssdMap, setBankCustomUssdMap] = useState<Record<string, string>>({});
+  const [bankUssdListPreviewTab, setBankUssdListPreviewTab] = useState<'847' | '733'>('847');
   const [hiddenUssdTarget, setHiddenUssdTarget] = useState<'cbe_account' | 'phone_number' | 'other_banks' | 'other_wallets'>('cbe_account');
   const [isHiddenUssdLoading, setIsHiddenUssdLoading] = useState<boolean>(false);
   const [isHiddenUssdModalOpen, setIsHiddenUssdModalOpen] = useState<boolean>(false);
@@ -5159,8 +5525,12 @@ export default function CBEBirrFullscreenApp() {
           setActiveWalletUssdId(storedActiveWalletUssd);
         }
 
-        let loadedBankUssdList: UssdProfile[] = [DEFAULT_BANK_USSD_PROFILE];
+        let loadedBankUssdList: UssdProfile[] = [
+          DEFAULT_BANK_USSD_PROFILE,
+          CBEBIRR_BANK_USSD_PROFILE,
+        ];
         const storedBankUssdProfiles = localStorage.getItem('cbebirr_bank_ussd_profiles');
+        const cbe847BankSeededFlag = localStorage.getItem('cbebirr_cbebirr_bank_ussd_seeded') === '1';
         if (storedBankUssdProfiles) {
           const parsedBankProfiles = JSON.parse(storedBankUssdProfiles);
           if (Array.isArray(parsedBankProfiles) && parsedBankProfiles.length > 0) {
@@ -5170,9 +5540,19 @@ export default function CBEBirrFullscreenApp() {
                   p.id === DEFAULT_BANK_USSD_PROFILE.id ? DEFAULT_BANK_USSD_PROFILE : p
                 )
               : [DEFAULT_BANK_USSD_PROFILE, ...parsedBankProfiles];
+            const hasCbe847Bank = loadedBankUssdList.some(
+              (p: UssdProfile) =>
+                p.id === CBEBIRR_BANK_USSD_PROFILE.id ||
+                String(p.template || '').replace(/\s+/g, '').startsWith('*847')
+            );
+            if (!hasCbe847Bank && !cbe847BankSeededFlag) {
+              loadedBankUssdList = [...loadedBankUssdList, CBEBIRR_BANK_USSD_PROFILE];
+              localStorage.setItem('cbebirr_cbebirr_bank_ussd_seeded', '1');
+            }
             setBankUssdProfiles(loadedBankUssdList);
           }
         } else {
+          localStorage.setItem('cbebirr_cbebirr_bank_ussd_seeded', '1');
           setBankUssdProfiles(loadedBankUssdList);
         }
         const storedActiveBankUssd = localStorage.getItem('cbebirr_active_bank_ussd_id');
@@ -6493,6 +6873,7 @@ export default function CBEBirrFullscreenApp() {
     const cleanAmt = targetAmount.replace(/[^0-9.]/g, '');
     const effectiveTemplate = perBankCustomTemplate || activeProfile.template;
     const isUsingDefault = !perBankCustomTemplate && Boolean(activeProfile.isDefault);
+    const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim()) && !isUsingDefault;
     const ussdUri = buildUssdDialUri(
       effectiveTemplate,
       cleanAcc,
@@ -6513,9 +6894,9 @@ export default function CBEBirrFullscreenApp() {
       androidBridge.dialBankUSSD(
         ussdUri,
         targetBank.id,
-        String(bankCfg?.mpesaMenuNumber || 0),
+        String(isCbe847Dial ? (bankCfg?.cbe847MenuNumber || 0) : (bankCfg?.mpesaMenuNumber || 0)),
         cleanAcc,
-        bankCfg?.nameHints || targetBank.name
+        (isCbe847Dial ? bankCfg?.cbe847NameHints : bankCfg?.nameHints) || targetBank.name
       );
     } else if (androidBridge?.dialUSSD) {
       androidBridge.dialUSSD(ussdUri);
@@ -6732,7 +7113,7 @@ export default function CBEBirrFullscreenApp() {
     }
   };
 
-  // Step 16 Amount field interaction listener: runs per-bank M-PESA (*733#) lookup ONLY when selected bank is supported (or has a custom USSD) and account is unsaved.
+  // Step 16 Amount field interaction listener: runs per-bank CBEBirr (*847#) or M-PESA (*733#) lookup when selected bank is supported (or has a custom USSD) and account is unsaved.
   const handleBankAmountFieldInteraction = () => {
     if (!selectedBank) return;
     const bankCfg = BANK_USSD_CONFIG_MAP[selectedBank.id];
@@ -6741,8 +7122,17 @@ export default function CBEBirrFullscreenApp() {
       bankUssdProfiles.find((p) => p.id === activeBankUssdId) ||
       bankUssdProfiles[0] ||
       DEFAULT_BANK_USSD_PROFILE;
-    const hasCustomGlobal = !activeProfile.isDefault && Boolean((activeProfile.template || '').trim());
-    const hasLookupSupport = Boolean(bankCfg?.mpesaSupported || perBankCustomTemplate || hasCustomGlobal);
+    const activeTplTrimmed = (activeProfile.template || '').trim();
+    const isCbe847Active = !perBankCustomTemplate && /^\*847(?:\*|$|#)/i.test(activeTplTrimmed);
+    const hasCustomGlobal =
+      !activeProfile.isDefault &&
+      activeProfile.id !== CBEBIRR_BANK_USSD_PROFILE.id &&
+      Boolean(activeTplTrimmed);
+    const hasLookupSupport = perBankCustomTemplate
+      ? true
+      : isCbe847Active
+        ? Boolean(bankCfg?.cbe847Supported)
+        : Boolean(bankCfg?.mpesaSupported || hasCustomGlobal);
     if (!hasLookupSupport) return;
 
     const cleanRaw = bankAccountNumber.trim();
@@ -17805,19 +18195,34 @@ export default function CBEBirrFullscreenApp() {
                                 + Telebirr (*127#)
                               </button>
                             ) : isBankUssdModal ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!ussdFormLabel.trim()) {
-                                    setUssdFormLabel('M-PESA Per-Bank (*733#)');
-                                  }
-                                  setUssdFormTemplate('*733*3*1*{bankMenuPath}*{account}*5#');
-                                  if (ussdFormError) setUssdFormError('');
-                                }}
-                                className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer transition-colors"
-                              >
-                                + M-PESA (*733#)
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('CBEBirr Per-Bank (*847#)');
+                                    }
+                                    setUssdFormTemplate('*847*1*4*{bankMenuPath}*{account}#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-purple-50 hover:bg-purple-100 text-[#7a1c7d] rounded-lg border border-purple-200 cursor-pointer transition-colors"
+                                >
+                                  + CBEBirr (*847#)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('M-PESA Per-Bank (*733#)');
+                                    }
+                                    setUssdFormTemplate('*733*3*1*{bankMenuPath}*{account}*5#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer transition-colors"
+                                >
+                                  + M-PESA (*733#)
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
@@ -18128,42 +18533,79 @@ export default function CBEBirrFullscreenApp() {
                           })}
                         </div>
 
-                        {isBankUssdModal && (
-                          <div className="border-t border-slate-100 pt-2 space-y-1.5">
-                            <div className="text-[11px] font-bold text-slate-700">
-                              Per-Bank *733# USSD List (15 Supported)
-                            </div>
-                            <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
-                              {BANK_USSD_CONFIGS.map((cfg) => {
-                                const bankObj = ALL_BANKS.find((b) => b.id === cfg.bankId);
-                                const effectiveTpl = bankCustomUssdMap[cfg.bankId] || cfg.defaultTemplate;
-                                const isCurrentBank = selectedBank?.id === cfg.bankId;
-                                return (
-                                  <div
-                                    key={cfg.bankId}
-                                    className={`px-2 py-1.5 rounded-lg border text-[10px] ${
-                                      isCurrentBank
-                                        ? 'border-[#7a1c7d] bg-purple-50/70'
-                                        : 'border-slate-200 bg-slate-50/60'
+                        {isBankUssdModal && (() => {
+                          const cbe847Banks = BANK_USSD_CONFIGS.filter((c) => c.cbe847Supported);
+                          const mpesaBanks = BANK_USSD_CONFIGS.filter((c) => c.mpesaSupported);
+                          const shownConfigs = bankUssdListPreviewTab === '847' ? cbe847Banks : mpesaBanks;
+                          return (
+                            <div className="border-t border-slate-100 pt-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="text-[11px] font-bold text-slate-700">
+                                  {bankUssdListPreviewTab === '847'
+                                    ? `Per-Bank *847# USSD (${cbe847Banks.length})`
+                                    : `Per-Bank *733# USSD (${mpesaBanks.length})`}
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBankUssdListPreviewTab('847')}
+                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold cursor-pointer border ${
+                                      bankUssdListPreviewTab === '847'
+                                        ? 'bg-[#7a1c7d] text-white border-[#7a1c7d]'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
                                     }`}
                                   >
-                                    <div className="flex items-center justify-between gap-1 font-bold text-slate-700">
-                                      <span className="truncate">
-                                        #{cfg.mpesaMenuNumber} {bankObj?.name || cfg.amharicName}
-                                      </span>
-                                      <span className="text-[9px] text-slate-500 shrink-0">
-                                        P{cfg.mpesaPage} • {cfg.minAccountLength}+ chars
-                                      </span>
+                                    *847# ({cbe847Banks.length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setBankUssdListPreviewTab('733')}
+                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold cursor-pointer border ${
+                                      bankUssdListPreviewTab === '733'
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    *733# ({mpesaBanks.length})
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                                {shownConfigs.map((cfg) => {
+                                  const bankObj = ALL_BANKS.find((b) => b.id === cfg.bankId);
+                                  const effectiveTpl =
+                                    bankCustomUssdMap[cfg.bankId] ||
+                                    (bankUssdListPreviewTab === '847' ? cfg.cbe847DefaultTemplate : cfg.defaultTemplate);
+                                  const isCurrentBank = selectedBank?.id === cfg.bankId;
+                                  const badgeNum = bankUssdListPreviewTab === '847' ? cfg.cbe847MenuNumber : cfg.mpesaMenuNumber;
+                                  const badgePage = bankUssdListPreviewTab === '847' ? cfg.cbe847Page : cfg.mpesaPage;
+                                  return (
+                                    <div
+                                      key={`${bankUssdListPreviewTab}-${cfg.bankId}`}
+                                      className={`px-2 py-1.5 rounded-lg border text-[10px] ${
+                                        isCurrentBank
+                                          ? 'border-[#7a1c7d] bg-purple-50/70'
+                                          : 'border-slate-200 bg-slate-50/60'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1 font-bold text-slate-700">
+                                        <span className="truncate">
+                                          #{badgeNum} {bankObj?.name || cfg.amharicName}
+                                        </span>
+                                        <span className="text-[9px] text-slate-500 shrink-0">
+                                          P{badgePage} • {cfg.minAccountLength}+ chars
+                                        </span>
+                                      </div>
+                                      <div className="font-mono text-[9.5px] text-[#7a1c7d] truncate mt-0.5">
+                                        {effectiveTpl}
+                                      </div>
                                     </div>
-                                    <div className="font-mono text-[9.5px] text-[#7a1c7d] truncate mt-0.5">
-                                      {effectiveTpl}
-                                    </div>
-                                  </div>
-                                );
-                              })}
+                                  );
+                                })}
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {isWalletUssdModal && (
                           <div className="border-t border-slate-100 pt-2 space-y-1">

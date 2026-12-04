@@ -515,12 +515,24 @@ public class MainActivity extends Activity {
             && !cleanMenuNum.isEmpty()
             && !"0".equals(cleanMenuNum)
             && !"1".equals(cleanMenuNum);
+        final boolean isCbe847BankStepByStep = cleanCode.startsWith("*847")
+            && !cleanAccount.isEmpty()
+            && ((!cleanMenuNum.isEmpty() && !"0".equals(cleanMenuNum)) || !cleanHints.isEmpty());
 
         final String effectiveDialUri;
         if (isMpesaBankStepByStep) {
             effectiveDialUri = "tel:*733%23";
             UssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*733#bank",
+                cleanAccount,
+                cleanBankId,
+                cleanMenuNum,
+                cleanHints
+            );
+        } else if (isCbe847BankStepByStep) {
+            effectiveDialUri = "tel:*847%23";
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*847#bank",
                 cleanAccount,
                 cleanBankId,
                 cleanMenuNum,
