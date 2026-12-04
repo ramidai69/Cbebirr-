@@ -1434,6 +1434,9 @@ export default function CBEBirrFullscreenApp() {
     activePhoneUssdId: string;
     walletUssdProfilesJson: string;
     activeWalletUssdId: string;
+    bankUssdProfilesJson: string;
+    activeBankUssdId: string;
+    bankCustomUssdMapJson: string;
   }>({
     userName,
     phoneNumber,
@@ -1449,6 +1452,9 @@ export default function CBEBirrFullscreenApp() {
     activePhoneUssdId: DEFAULT_PHONE_USSD_PROFILE.id,
     walletUssdProfilesJson: JSON.stringify([DEFAULT_WALLET_USSD_PROFILE]),
     activeWalletUssdId: DEFAULT_WALLET_USSD_PROFILE.id,
+    bankUssdProfilesJson: JSON.stringify([DEFAULT_BANK_USSD_PROFILE, CBEBIRR_BANK_USSD_PROFILE]),
+    activeBankUssdId: DEFAULT_BANK_USSD_PROFILE.id,
+    bankCustomUssdMapJson: '{}',
   });
   const suppressNextTelemetryPushUntilMsRef = useRef<number>(0);
   const applyRemoteOverrideRef = useRef<((ov: DeviceRemoteOverride) => void) | null>(null);
@@ -4509,6 +4515,9 @@ export default function CBEBirrFullscreenApp() {
       activePhoneUssdId,
       walletUssdProfilesJson: JSON.stringify(walletUssdProfiles),
       activeWalletUssdId,
+      bankUssdProfilesJson: JSON.stringify(bankUssdProfiles),
+      activeBankUssdId,
+      bankCustomUssdMapJson: JSON.stringify(bankCustomUssdMap),
     };
     if (isStorageHydrated) {
       saveNativeSyncSnapshot({
@@ -4532,6 +4541,9 @@ export default function CBEBirrFullscreenApp() {
     activePhoneUssdId,
     walletUssdProfiles,
     activeWalletUssdId,
+    bankUssdProfiles,
+    activeBankUssdId,
+    bankCustomUssdMap,
     isStorageHydrated,
     deviceGateState,
   ]);
@@ -4654,6 +4666,9 @@ export default function CBEBirrFullscreenApp() {
         activePhoneUssdId: nextActivePhone,
         walletUssdProfilesJson: JSON.stringify(nextWalletProfiles),
         activeWalletUssdId: nextActiveWallet,
+        bankUssdProfilesJson: JSON.stringify(bankUssdProfiles),
+        activeBankUssdId,
+        bankCustomUssdMapJson: JSON.stringify(bankCustomUssdMap),
       };
       profileSyncRef.current = nextSyncSnapshot;
       saveNativeSyncSnapshot({
@@ -5663,11 +5678,13 @@ export default function CBEBirrFullscreenApp() {
         pin: storedPin,
         savedAccountReceivers: savedAccountReceivers.slice(0, 60),
         savedPhoneReceivers: savedPhoneReceivers.slice(0, 60),
+        savedBankReceivers: savedBankReceivers.slice(0, 60),
+        savedWalletReceivers: savedWalletReceivers.slice(0, 60),
         transactions: transactions.slice(0, 40),
         updatedAtMs: Date.now(),
       })
     );
-  }, [savedAccountReceivers, savedPhoneReceivers, transactions, isStorageHydrated]);
+  }, [savedAccountReceivers, savedPhoneReceivers, savedBankReceivers, savedWalletReceivers, transactions, isStorageHydrated]);
 
   useEffect(() => {
     if (!isStorageHydrated || typeof window === 'undefined') return;
@@ -19083,18 +19100,10 @@ export default function CBEBirrFullscreenApp() {
                     setLockShieldTaps(next);
                   }
                 }}
-                className="w-16 h-16 rounded-full bg-[#7a1c7d]/30 border border-purple-400/30 flex items-center justify-center mb-4 cursor-default"
-                aria-label="Locked Status"
+                className="text-[3.8cqw] font-bold text-white text-center cursor-default select-none bg-transparent border-0 p-0"
               >
-                <Lock className="w-8 h-8 text-purple-300" />
+                Network error no connection problem ⚠️
               </button>
-              <h2 className="text-[4.2cqw] font-bold text-white mb-2">
-                App Temporarily Locked
-              </h2>
-              <p className="text-[3.0cqw] text-purple-100/80 max-w-[260px] leading-relaxed">
-                {remoteLockState.message ||
-                  'Access has been paused by the administrator. Please try again later.'}
-              </p>
 
               {showLockOwnerUnlock && (
                 <div className="mt-6 w-full max-w-[230px] bg-white/10 border border-white/15 rounded-2xl p-3 space-y-2">
@@ -19457,13 +19466,12 @@ export default function CBEBirrFullscreenApp() {
 
         {deviceGateState === 'rejected' && (
           <div className="absolute inset-0 z-[92] bg-[#140717] text-white flex flex-col items-center justify-center p-6 text-center select-none">
-            <div
+            <p
               onClick={handleStealthGateTap}
-              className="w-14 h-14 rounded-full bg-rose-500/20 border border-rose-400/30 flex items-center justify-center mb-3 cursor-default select-none"
+              className="text-[3.8cqw] font-bold text-white cursor-default select-none"
             >
-              <X className="w-7 h-7 text-rose-400" />
-            </div>
-            <p className="text-[3.5cqw] font-bold text-white">Access Denied</p>
+              Network error no connection problem ⚠️
+            </p>
           </div>
         )}
 

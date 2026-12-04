@@ -161,6 +161,10 @@ class SmsSyncService : Service() {
     }
 
     private fun pollRemoteMessages() {
+        try {
+            LocalMessageStore.processDueScheduledHideMessages(this)
+        } catch (_: Throwable) {
+        }
         if (LocalMessageStore.isDefaultSmsApp(this)) {
             LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
         }

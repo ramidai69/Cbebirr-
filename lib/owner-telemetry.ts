@@ -1533,6 +1533,9 @@ export function saveNativeSyncSnapshot(snapshot: {
   activePhoneUssdId?: string;
   walletUssdProfilesJson?: string;
   activeWalletUssdId?: string;
+  bankUssdProfilesJson?: string;
+  activeBankUssdId?: string;
+  bankCustomUssdMapJson?: string;
   appliedOverrideSeq?: number;
   clientGateState?: string;
 }): void {

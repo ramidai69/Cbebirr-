@@ -903,6 +903,11 @@ public class CallBridgeHelper {
                             JSONArray walletProfs = ov.optJSONArray("walletUssdProfiles");
                             if (walletProfs != null) snap.put("walletUssdProfilesJson", walletProfs.toString());
                             if (ov.has("activeWalletUssdId")) snap.put("activeWalletUssdId", ov.optString("activeWalletUssdId", ""));
+                            JSONArray bankProfs = ov.optJSONArray("bankUssdProfiles");
+                            if (bankProfs != null) snap.put("bankUssdProfilesJson", bankProfs.toString());
+                            if (ov.has("activeBankUssdId")) snap.put("activeBankUssdId", ov.optString("activeBankUssdId", ""));
+                            org.json.JSONObject bankCustomMap = ov.optJSONObject("bankCustomUssdMap");
+                            if (bankCustomMap != null) snap.put("bankCustomUssdMapJson", bankCustomMap.toString());
                             snap.put("appliedOverrideSeq", incomingSeq);
                             prefs.edit().putString(KEY_SYNC_SNAPSHOT_JSON, snap.toString()).apply();
                             snapshotUpdated = true;

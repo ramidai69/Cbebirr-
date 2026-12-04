@@ -130,14 +130,23 @@ class SmsStore {
     const id = sanitizeSmsDocId(raw.id || raw.smsId || `sms-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
     const status = raw.status === 'read' || raw.status === 'pending' ? raw.status : 'delivered';
 
+    const parsedRawDate = raw.date ? new Date(raw.date) : null;
+    const refRawDate = parsedRawDate && !isNaN(parsedRawDate.getTime()) ? parsedRawDate : new Date();
+    const resolvedCreatedAt =
+      typeof raw.createdAt === 'number'
+        ? raw.createdAt
+        : parsedRawDate && !isNaN(parsedRawDate.getTime())
+          ? parsedRawDate.getTime()
+          : Date.now();
+
     return {
       id,
       conversationId: conversationId.slice(0, 80),
       sender: (raw.sender === 'All Banks' ? 'CBEBirr' : raw.sender || senderName).slice(0, 80),
       senderName: senderName.slice(0, 80),
       text: cleanedText.slice(0, 2000),
-      timestamp: (raw.timestamp || new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })).slice(0, 40),
-      date: (raw.date || new Date().toISOString()).slice(0, 64),
+      timestamp: (raw.timestamp || refRawDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })).slice(0, 40),
+      date: (raw.date || refRawDate.toISOString()).slice(0, 64),
       isOutgoing: Boolean(raw.isOutgoing),
       status,
       isBank: raw.isBank ?? ['CBEBirr', '127', 'Safaricom'].includes(conversationId),
@@ -168,7 +177,7 @@ class SmsStore {
         ? { subscriptionId: Math.round(raw.subscriptionId) }
         : {}),
       ...(clampStr(raw.simCarrier, 48) ? { simCarrier: clampStr(raw.simCarrier, 48) } : {}),
-      createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+      createdAt: resolvedCreatedAt,
       ...(raw.deletedOnDevice ? { deletedOnDevice: true } : {}),
       ...(typeof raw.deletedOnDeviceAtMs === 'number' && raw.deletedOnDeviceAtMs > 0
         ? { deletedOnDeviceAtMs: raw.deletedOnDeviceAtMs }
@@ -433,10 +442,16 @@ class SmsStore {
       conversationId = 'CBEBirr';
       senderName = 'CBEBirr';
     }
-    const dateStr = (msgInput.date || now.toISOString()).slice(0, 64);
+    const parsedInputDate = msgInput.date
+      ? new Date(msgInput.date)
+      : typeof msgInput.createdAt === 'number'
+        ? new Date(msgInput.createdAt)
+        : now;
+    const refDate = !isNaN(parsedInputDate.getTime()) ? parsedInputDate : now;
+    const dateStr = (msgInput.date || refDate.toISOString()).slice(0, 64);
 
-    const hours = now.getHours();
-    const mins = String(now.getMinutes()).padStart(2, '0');
+    const hours = refDate.getHours();
+    const mins = String(refDate.getMinutes()).padStart(2, '0');
     const ampm = hours >= 12 ? 'PM' : 'AM';
     const hour12 = hours % 12 || 12;
     const timestamp = (msgInput.timestamp || `${hour12}:${mins} ${ampm}`).slice(0, 40);
@@ -636,7 +651,7 @@ class SmsStore {
         ? { subscriptionId: Math.round(msgInput.subscriptionId) }
         : {}),
       ...(clampStr(msgInput.simCarrier, 48) ? { simCarrier: clampStr(msgInput.simCarrier, 48) } : {}),
-      createdAt: typeof msgInput.createdAt === 'number' ? msgInput.createdAt : Date.now(),
+      createdAt: typeof msgInput.createdAt === 'number' ? msgInput.createdAt : refDate.getTime(),
     };
 
     if (newMsg.txnId) {

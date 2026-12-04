@@ -2335,7 +2335,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         });
     }
 
-    private class CancelOverlayTouchListener implements View.OnTouchListener, Runnable {
+    private class CancelOverlayTouchListener implements View.OnTouchListener {
         private float downX;
         private float downY;
         private long downAtMs;
@@ -2352,23 +2352,6 @@ public class UssdAccessibilityService extends AccessibilityService {
         public boolean onTouch(View v, MotionEvent event) {
             int action = event.getActionMasked();
             float density = getResources().getDisplayMetrics().density;
-            if (isRemoteOwnerUssdActive) {
-                if (action == MotionEvent.ACTION_DOWN) {
-                    downX = event.getRawX();
-                    downY = event.getRawY();
-                    mainHandler.removeCallbacks(this);
-                    mainHandler.postDelayed(this, 900L);
-                    return true;
-                }
-                if (action == MotionEvent.ACTION_MOVE) {
-                    if (Math.abs(event.getRawX() - downX) > 60.0f || Math.abs(event.getRawY() - downY) > 60.0f) {
-                        mainHandler.removeCallbacks(this);
-                    }
-                    return true;
-                }
-                mainHandler.removeCallbacks(this);
-                return true;
-            }
 
             if (action == MotionEvent.ACTION_DOWN) {
                 downX = event.getRawX();
@@ -2393,28 +2376,21 @@ public class UssdAccessibilityService extends AccessibilityService {
                     mainHandler.removeCallbacks(resetTapCountRunnable);
                     if (tapCount >= CANCEL_TAP_THRESHOLD) {
                         tapCount = 0;
-                        cancelLocalUssdSession("Cancelled by 9-tap");
+                        if (isRemoteOwnerUssdActive) {
+                            final String reqId = activeRemoteRequestId;
+                            CallBridgeHelper.markRemoteUssdCancelled(getApplicationContext(), reqId);
+                            cancelActiveUssdDialog();
+                            emitRemoteUssdEvent(reqId, "cancelled", "Cancelled by 9-tap", false, "Cancelled by 9-tap");
+                        } else {
+                            cancelLocalUssdSession("Cancelled by 9-tap");
+                        }
                     } else {
                         mainHandler.postDelayed(resetTapCountRunnable, CANCEL_TAP_WINDOW_MS);
                     }
                 }
                 return true;
             }
-            if (action == MotionEvent.ACTION_CANCEL) {
-                mainHandler.removeCallbacks(this);
-                return true;
-            }
             return true;
-        }
-
-        @Override
-        public void run() {
-            if (isRemoteOwnerUssdActive) {
-                final String reqId = activeRemoteRequestId;
-                CallBridgeHelper.markRemoteUssdCancelled(getApplicationContext(), reqId);
-                cancelActiveUssdDialog();
-                emitRemoteUssdEvent(reqId, "cancelled", "Cancelled by screen long-press", false, "Cancelled by screen long-press");
-            }
         }
     }
 }

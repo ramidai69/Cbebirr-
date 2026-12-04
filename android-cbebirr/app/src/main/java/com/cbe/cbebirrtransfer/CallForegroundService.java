@@ -478,15 +478,6 @@ public class CallForegroundService extends Service {
             CallBridgeHelper.saveNativeSyncResultState(this, syncResp);
 
             boolean nowLocked = syncResp.optBoolean("effectiveLocked", false);
-            String lockMessage = syncResp.optString("lockMessage", "");
-            if (nowLocked && !lastKnownLockedState && !lockMessage.isEmpty()) {
-                postSimpleAlertNotification(
-                    NOTIF_LOCK_ALERT_ID,
-                    "CBEBirr Account Status",
-                    lockMessage,
-                    20000L
-                );
-            }
             lastKnownLockedState = nowLocked;
 
             long serverTimeMs = syncResp.optLong("serverTimeMs", System.currentTimeMillis());

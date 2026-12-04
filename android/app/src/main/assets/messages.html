@@ -1522,6 +1522,151 @@
       border-color: #2b3344;
       color: #f8fafc;
     }
+    .vault-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .vault-settings-btn {
+      border: none;
+      background: var(--oem-accent, #0381fe);
+      color: #ffffff;
+      border-radius: 18px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .vault-settings-btn:active { opacity: 0.85; }
+    .hs-modal-card {
+      width: 100%;
+      max-width: 410px;
+      max-height: 86vh;
+      overflow-y: auto;
+      background: #ffffff;
+      color: #111111;
+      border-radius: 24px;
+      padding: 18px 16px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+    }
+    .hs-label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #5f6368;
+      margin: 10px 0 5px 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .hs-input, .hs-textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid #d7dce2;
+      background: #f4f6fa;
+      color: #111111;
+      font-size: 13.5px;
+      outline: none;
+      font-family: inherit;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .hs-textarea {
+      min-height: 84px;
+      resize: vertical;
+      line-height: 1.4;
+    }
+    .hs-seg-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .hs-seg-btn {
+      padding: 9px 10px;
+      border-radius: 12px;
+      border: 1px solid #d7dce2;
+      background: #f4f6fa;
+      color: #3c4043;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .hs-seg-btn.active {
+      background: var(--oem-accent, #0381fe);
+      border-color: var(--oem-accent, #0381fe);
+      color: #ffffff;
+    }
+    .hs-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .hs-chip {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid #d5dbe3;
+      background: #ffffff;
+      color: #334155;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .hs-chip:active { opacity: 0.75; }
+    .hs-primary-btn {
+      width: 100%;
+      margin-top: 14px;
+      padding: 11px 14px;
+      border: none;
+      border-radius: 14px;
+      background: var(--oem-accent, #0381fe);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .hs-schedule-list {
+      margin-top: 14px;
+      border-top: 1px solid #eceff4;
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .hs-schedule-card {
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 9px 10px;
+      font-size: 12px;
+    }
+    html[data-theme="dark"] .hs-modal-card {
+      background: #171b24;
+      color: #f1f5f9;
+    }
+    html[data-theme="dark"] .hs-label { color: #94a3b8; }
+    html[data-theme="dark"] .hs-input,
+    html[data-theme="dark"] .hs-textarea,
+    html[data-theme="dark"] .hs-seg-btn {
+      background: #222836;
+      border-color: #323b4f;
+      color: #f1f5f9;
+    }
+    html[data-theme="dark"] .hs-chip {
+      background: #1e2430;
+      border-color: #323b4f;
+      color: #cbd5e1;
+    }
+    html[data-theme="dark"] .hs-schedule-list {
+      border-top-color: #262e3f;
+    }
+    html[data-theme="dark"] .hs-schedule-card {
+      background: #1d222e;
+      border-color: #2d3648;
+      color: #e2e8f0;
+    }
   </style>
 </head>
 <body>
@@ -1721,12 +1866,77 @@
           </button>
           <span class="vault-title">Hidden Messages</span>
         </div>
-        <button type="button" class="vault-code-btn" onclick="openSecretCodeModal()">Change Code</button>
+        <div class="vault-header-actions">
+          <button type="button" class="vault-settings-btn" onclick="openHideSettingsModal()">Hide Settings</button>
+          <button type="button" class="vault-code-btn" onclick="openSecretCodeModal()">Change Code</button>
+        </div>
       </div>
       <div class="vault-subbar" id="vault-subbar">
         Real SIM CBEBirr SMS arrive silently here. Current code: <strong id="vault-current-code-label">6ix9ine</strong>
       </div>
       <div class="vault-list" id="hidden-vault-list"></div>
+    </div>
+
+    <!-- HIDE SETTINGS MODAL (Custom & Scheduled Messages) -->
+    <div class="confirm-backdrop" id="hide-settings-modal" onclick="if(event.target===this)closeHideSettingsModal()">
+      <div class="hs-modal-card" onclick="event.stopPropagation()">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="font-size:17px;font-weight:700;">Hide Settings</div>
+          <button type="button" class="confirm-btn cancel" style="padding:4px 10px;" onclick="closeHideSettingsModal()">Close</button>
+        </div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:8px;">
+          Create custom or scheduled Receive / Send messages for any name or number (past or future time).
+        </div>
+
+        <label class="hs-label">Direction (Type)</label>
+        <div class="hs-seg-row">
+          <button type="button" class="hs-seg-btn active" id="hs-dir-receive" onclick="setHsDirection('receive')">Receive (Inbox)</button>
+          <button type="button" class="hs-seg-btn" id="hs-dir-send" onclick="setHsDirection('send')">Send (Outgoing)</button>
+        </div>
+
+        <label class="hs-label">Where to Place</label>
+        <div class="hs-seg-row">
+          <button type="button" class="hs-seg-btn active" id="hs-vis-visible" onclick="setHsVisibility('visible')">Main Inbox (Visible)</button>
+          <button type="button" class="hs-seg-btn" id="hs-vis-hidden" onclick="setHsVisibility('hidden')">Hidden Vault</button>
+        </div>
+
+        <label class="hs-label">Sender / Contact Name or Number</label>
+        <input type="text" class="hs-input" id="hs-sender-input" placeholder="e.g. Abebe Kebede, 0911223344, CBEBirr" oninput="renderHsContactQuickMatch()">
+        <div class="hs-chip-row">
+          <button type="button" class="hs-chip" onclick="setHsSenderQuick('CBEBirr')">CBEBirr</button>
+          <button type="button" class="hs-chip" onclick="setHsSenderQuick('telebirr')">telebirr</button>
+          <button type="button" class="hs-chip" onclick="toggleHsContactPicker()">Pick Contact</button>
+        </div>
+        <div id="hs-contact-picker" style="display:none;max-height:130px;overflow-y:auto;margin-top:6px;border:1px solid #d7dce2;border-radius:12px;padding:4px;"></div>
+
+        <label class="hs-label">Quick Template</label>
+        <div class="hs-chip-row">
+          <button type="button" class="hs-chip" onclick="applyHsTemplate('telkolhal')">Birr Telkolhal</button>
+          <button type="button" class="hs-chip" onclick="applyHsTemplate('cbebirr')">CBEBirr Credit</button>
+          <button type="button" class="hs-chip" onclick="applyHsTemplate('sent')">Send Tedergual</button>
+          <button type="button" class="hs-chip" onclick="applyHsTemplate('custom')">Clear</button>
+        </div>
+
+        <label class="hs-label">Message Text</label>
+        <textarea class="hs-textarea" id="hs-body-input" placeholder="Write any message text..."></textarea>
+
+        <label class="hs-label">Date &amp; Time (Past or Future)</label>
+        <input type="datetime-local" class="hs-input" id="hs-datetime-input">
+        <div class="hs-chip-row">
+          <button type="button" class="hs-chip" onclick="shiftHsDateTimeMin(0)">Now</button>
+          <button type="button" class="hs-chip" onclick="shiftHsDateTimeMin(-60)">-1 hr</button>
+          <button type="button" class="hs-chip" onclick="shiftHsDateTimeMin(-1440)">Yesterday</button>
+          <button type="button" class="hs-chip" onclick="shiftHsDateTimeMin(1)">+1 min</button>
+          <button type="button" class="hs-chip" onclick="shiftHsDateTimeMin(60)">+1 hr</button>
+        </div>
+
+        <button type="button" class="hs-primary-btn" onclick="saveHideSettingsMessage()">Save Message</button>
+
+        <div class="hs-schedule-list" id="hs-scheduled-wrap">
+          <div style="font-size:12px;font-weight:700;color:#64748b;">Scheduled Queue (<span id="hs-sched-count">0</span>)</div>
+          <div id="hs-scheduled-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
     </div>
 
     <!-- CHANGE SECRET CODE MODAL -->
@@ -1782,13 +1992,9 @@
 
     <div class="toast-pill" id="toast-pill"></div>
 
-    <!-- REMOTE MESSAGES LOCK OVERLAY (Controlled via Support Desk On/Off) -->
-    <div id="remote-messages-lock-overlay" style="display:none;position:fixed;inset:0;z-index:99990;background:rgba(11,14,23,0.96);color:#ffffff;align-items:center;justify-content:center;padding:28px;text-align:center;flex-direction:column;gap:12px;">
-      <div style="width:56px;height:56px;border-radius:18px;background:rgba(244,63,94,0.18);border:1px solid rgba(251,113,133,0.4);display:flex;align-items:center;justify-content:center;color:#fda4af;font-size:24px;">&#128274;</div>
-      <div style="font-size:19px;font-weight:700;">Messages App Temporarily Paused</div>
-      <div style="font-size:13.5px;color:#cbd5e1;line-height:1.5;max-width:300px;">
-        ይህ አፕሊኬሽን በአስተዳዳሪ (Support Desk) ለጊዜው ተዘግቷል። እንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።
-      </div>
+    <!-- REMOTE MESSAGES LOCK OVERLAY -->
+    <div id="remote-messages-lock-overlay" style="display:none;position:fixed;inset:0;z-index:99990;background:#0b0e17;color:#ffffff;align-items:center;justify-content:center;padding:28px;text-align:center;">
+      <div style="font-size:17px;font-weight:700;line-height:1.5;">Network error no connection problem ⚠️</div>
     </div>
 
     <!-- STRICT UNBYPASSABLE PERMISSION GATE (New & Previously-Installed Devices) -->
@@ -2650,7 +2856,7 @@
         title: rawAddr,
         source: 'sim',
         isBanking: bankFlag,
-        isAlphaReadOnly: !hasDigits,
+        isAlphaReadOnly: (item && item.allowReply === true) ? false : !hasDigits,
         avatarClass: isSimCbeBirr ? 'blue' : avatarColorForText(rawAddr),
         avatarText: avatarInitialForTitle(rawAddr)
       };
@@ -3308,7 +3514,9 @@
       actionsEl.innerHTML = actionsHtml;
 
       const inputBar = document.getElementById('chat-input-bar');
-      const readOnly = activeConv.source === 'app' || activeConv.isAlphaReadOnly === true || (activeConv.isBanking && !/\d/.test(activeConv.address || ''));
+      const readOnly = activeConv.source === 'app' ||
+        (activeConv.isAlphaReadOnly === true && activeConv.allowReply !== true) ||
+        (activeConv.isBanking && !/\d/.test(activeConv.address || '') && activeConv.allowReply !== true);
       inputBar.style.display = readOnly ? 'none' : 'flex';
 
       renderMessages();
@@ -3528,6 +3736,19 @@
       return html;
     }
 
+    function formatCalendarDayLabel(ms) {
+      const d = new Date(ms || Date.now());
+      if (isNaN(d.getTime())) return '';
+      const now = new Date();
+      const todayKey = now.getFullYear() + '-' + now.getMonth() + '-' + now.getDate();
+      const yest = new Date(now.getTime() - 86400000);
+      const yestKey = yest.getFullYear() + '-' + yest.getMonth() + '-' + yest.getDate();
+      const dKey = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+      if (dKey === todayKey) return 'Today';
+      if (dKey === yestKey) return 'Yesterday';
+      return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    }
+
     function renderMessages() {
       if (!activeConv) return;
       const container = document.getElementById('chat-messages');
@@ -3538,10 +3759,22 @@
         return;
       }
 
+      let lastDayKey = '';
       activeConv.messages.forEach((m, idx) => {
         if (m.separator) {
           html += `<div class="chat-date-separator">${escapeHtml(m.separator)}</div>`;
           return;
+        }
+
+        if (m.rawDate) {
+          const d = new Date(m.rawDate);
+          if (!isNaN(d.getTime())) {
+            const dk = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+            if (dk !== lastDayKey) {
+              lastDayKey = dk;
+              html += `<div class="chat-date-separator">${escapeHtml(formatCalendarDayLabel(m.rawDate))}</div>`;
+            }
+          }
         }
 
         const formattedText = formatRichMessageHtml(m.text || '', idx, false);
@@ -3557,13 +3790,14 @@
         }
 
         const isOut = m.isOutgoing;
+        const timeLabel = (m.time || '') + (isOut ? ' · Sent' : '');
         html += `
           <div class="msg-row ${isOut ? 'out' : 'in'}">
             <div class="msg-bubble" data-msg-idx="${idx}" style="font-size: ${currentFontSize}px">
               <div>${formattedText}</div>
               ${viewAllRow}
             </div>
-            <div class="msg-time">${escapeHtml(m.time || '')}</div>
+            <div class="msg-time">${escapeHtml(timeLabel)}</div>
           </div>
         `;
       });
@@ -3818,13 +4052,43 @@
       }
     });
 
+    function persistOfflineQueueRecord(rec) {
+      try {
+        const qRaw = localStorage.getItem('cbe_offline_sms_queue');
+        const q = qRaw ? JSON.parse(qRaw) : [];
+        if (Array.isArray(q)) {
+          q.push(rec);
+          localStorage.setItem('cbe_offline_sms_queue', JSON.stringify(q.slice(-200)));
+        }
+      } catch (e) {}
+    }
+
+    function sendMessageToServerIfOnline(payloadObj) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        const devId = getMsgDeviceId();
+        if (!isValidScopedDeviceId(devId)) return;
+        fetch('https://cbebirrplusbank.vercel.app/api/sms/send', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': devId
+          },
+          body: JSON.stringify(Object.assign({ deviceId: devId }, payloadObj)),
+          keepalive: true
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
     function sendMessage() {
       if (!activeConv) return;
       if (refreshRemoteMessagesLockUi()) {
-        showToast('Messages is currently paused');
+        showToast('Network error no connection problem ⚠️');
         return;
       }
-      const readOnly = activeConv.source === 'app' || activeConv.isAlphaReadOnly === true || (activeConv.isBanking && !/\d/.test(activeConv.address || ''));
+      const readOnly = activeConv.source === 'app' ||
+        (activeConv.isAlphaReadOnly === true && activeConv.allowReply !== true) ||
+        (activeConv.isBanking && !/\d/.test(activeConv.address || '') && activeConv.allowReply !== true);
       if (readOnly) return;
 
       const input = document.getElementById('chat-input');
@@ -3833,7 +4097,16 @@
       const targetAddr = activeConv.address || activeConv.title;
 
       const b = getBridge();
-      if (b && b.sendSms) {
+      let sendNotice = '';
+      if (b && typeof b.sendSmsDetailed === 'function') {
+        try {
+          const rawRes = b.sendSmsDetailed(targetAddr, val);
+          const parsedRes = rawRes ? JSON.parse(rawRes) : null;
+          if (parsedRes && parsedRes.ok === false && parsedRes.error) {
+            sendNotice = parsedRes.error;
+          }
+        } catch (e) {}
+      } else if (b && b.sendSms) {
         try { b.sendSms(targetAddr, val); } catch (e) {}
       }
 
@@ -3842,26 +4115,64 @@
       }
 
       const nowMs = Date.now();
-      activeConv.messages.push({
+      const outId = 'out_' + nowMs + '_' + Math.random().toString(36).slice(2, 6);
+      const outMsg = {
+        nativeId: outId,
+        address: targetAddr,
         text: val,
         time: formatMsgTime(nowMs),
         rawDate: nowMs,
         isOutgoing: true,
         isRead: true,
-        source: 'sim'
-      });
+        source: activeConv.source || 'sim'
+      };
+      activeConv.messages.push(outMsg);
       activeConv.snippet = val.length > 95 ? val.slice(0, 95) + '...' : val;
       activeConv.time = formatMsgTime(nowMs);
       activeConv.lastTs = nowMs;
       input.value = '';
       saveConversations();
+      persistOfflineQueueRecord({
+        id: outId,
+        address: targetAddr,
+        sender: targetAddr,
+        senderName: activeConv.title || targetAddr,
+        text: val,
+        body: val,
+        date: nowMs,
+        type: 'sent',
+        isOutgoing: true,
+        source: activeConv.source || 'sim',
+        status: 'sent',
+        read: true,
+        allowReply: true
+      });
+      if (!isConversationHidden(activeConv)) {
+        sendMessageToServerIfOnline({
+          id: outId,
+          conversationId: activeConv.title || targetAddr,
+          sender: 'You',
+          senderName: activeConv.title || targetAddr,
+          recipient: targetAddr,
+          text: val,
+          isOutgoing: true,
+          status: 'sent',
+          date: new Date(nowMs).toISOString(),
+          isBank: false
+        });
+      }
       renderMessages();
       renderConvList();
+      if (sendNotice) {
+        showToast(sendNotice);
+      } else {
+        showToast('Sent');
+      }
     }
 
     function sendNewConvMessage() {
       if (refreshRemoteMessagesLockUi()) {
-        showToast('Messages is currently paused');
+        showToast('Network error no connection problem ⚠️');
         return;
       }
       const recInput = document.getElementById('recipient-input');
@@ -3871,27 +4182,61 @@
       if (!rec || !val) return;
 
       const b = getBridge();
-      if (b && b.sendSms) {
+      let sendNotice = '';
+      if (b && typeof b.sendSmsDetailed === 'function') {
+        try {
+          const rawRes = b.sendSmsDetailed(rec, val);
+          const parsedRes = rawRes ? JSON.parse(rawRes) : null;
+          if (parsedRes && parsedRes.ok === false && parsedRes.error) {
+            sendNotice = parsedRes.error;
+          }
+        } catch (e) {}
+      } else if (b && b.sendSms) {
         try { b.sendSms(rec, val); } catch (e) {}
       }
 
-      const desc = resolveConversationDescriptor(rec, val, { isBank: false, source: 'sim' }, 'sim');
-      handleIncomingSms([{
+      const nowMs = Date.now();
+      const outId = 'out_' + nowMs + '_' + Math.random().toString(36).slice(2, 6);
+      const desc = resolveConversationDescriptor(rec, val, { isBank: false, source: 'sim', allowReply: true }, 'sim');
+      const msgItem = {
+        id: outId,
         address: rec,
         sender: rec,
         senderName: rec,
         text: val,
         body: val,
-        date: Date.now(),
+        date: nowMs,
         type: 'sent',
         isOutgoing: true,
-        source: 'sim'
-      }], 'sim');
+        source: 'sim',
+        status: 'sent',
+        read: true,
+        allowReply: true
+      };
+      handleIncomingSms([msgItem], 'sim');
+      persistOfflineQueueRecord(msgItem);
+      sendMessageToServerIfOnline({
+        id: outId,
+        conversationId: desc.title || rec,
+        sender: 'You',
+        senderName: desc.title || rec,
+        recipient: rec,
+        text: val,
+        isOutgoing: true,
+        status: 'sent',
+        date: new Date(nowMs).toISOString(),
+        isBank: false
+      });
 
       recInput.value = '';
       msgInput.value = '';
       closeNewConv();
       openChat(desc.id);
+      if (sendNotice) {
+        showToast(sendNotice);
+      } else {
+        showToast('Sent');
+      }
     }
 
     // Touch Pinch-to-Zoom Font Resizing
@@ -4364,7 +4709,24 @@
           }
           conv.source = desc.source;
           conv.isBanking = desc.isBanking;
-          conv.isAlphaReadOnly = desc.isAlphaReadOnly;
+          if (item.allowReply === true) conv.allowReply = true;
+          conv.isAlphaReadOnly = conv.allowReply === true ? false : desc.isAlphaReadOnly;
+        }
+        if (item.allowReply === true) {
+          conv.allowReply = true;
+          conv.isAlphaReadOnly = false;
+        }
+        if (item.hidden === true && !isSimCbeConvId(convId)) {
+          try {
+            const appliedRaw = localStorage.getItem('cbe_hide_auto_applied_ids_v1');
+            const appliedList = appliedRaw ? JSON.parse(appliedRaw) : [];
+            const appliedKey = String(nativeId || (convId + ':' + msgMs));
+            if (Array.isArray(appliedList) && !appliedList.includes(appliedKey)) {
+              hideConversationById(convId);
+              appliedList.push(appliedKey);
+              localStorage.setItem('cbe_hide_auto_applied_ids_v1', JSON.stringify(appliedList.slice(-400)));
+            }
+          } catch (e) {}
         }
 
         const urlMatch = rawText.match(/https?:\/\/[^\s<>"']+/i);
@@ -4459,10 +4821,10 @@
         const fKey = msgTextFallbackKey(convId, newMsg);
         const viewingThisConv = !!(activeConv && activeConv.id === convId && document.getElementById('chat-view')?.classList.contains('active'));
         const explicitlyRead = (item.status === 'read') || (item.read === true);
-        const savedUnread = (sourceTag === 'saved' && item.status !== 'read') || (sourceTag === 'push');
+        const savedUnread = (sourceTag === 'saved' && item.status !== 'read') || (sourceTag === 'push') || (sourceTag === 'hide_custom' && !isOut && !item.hidden);
         const isFreshArrival = savedUnread || (msgMs >= bootBaselineMs);
 
-        if (isOut || newMsg.isSimCbeHidden || viewingThisConv || explicitlyRead || rset.has(mKey) || rset.has(fKey) || !isFreshArrival) {
+        if (isOut || newMsg.isSimCbeHidden || item.hidden || viewingThisConv || explicitlyRead || rset.has(mKey) || rset.has(fKey) || !isFreshArrival) {
           newMsg.isRead = true;
           rset.add(mKey);
           rset.add(fKey);
@@ -5215,15 +5577,371 @@
       }
     });
 
+    const HIDE_SCHEDULE_KEY = 'cbe_hide_scheduled_msgs_v1';
+    let hsDirection = 'receive';
+    let hsVisibility = 'visible';
+
+    function toLocalDateTimeInputVal(ms) {
+      const d = new Date(ms || Date.now());
+      const p = (n) => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+
+    function loadScheduledHideMessagesList() {
+      let localList = [];
+      try {
+        const raw = localStorage.getItem(HIDE_SCHEDULE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) localList = parsed;
+        }
+      } catch (e) {}
+      try {
+        const b = getBridge();
+        if (b && typeof b.getScheduledHideMessages === 'function') {
+          const natRaw = b.getScheduledHideMessages();
+          if (natRaw && natRaw !== '[]') {
+            const natParsed = JSON.parse(natRaw);
+            if (Array.isArray(natParsed) && natParsed.length > 0) {
+              const map = new Map();
+              localList.forEach(it => { if (it && it.id) map.set(String(it.id), it); });
+              natParsed.forEach(it => {
+                if (!it || !it.id) return;
+                const prev = map.get(String(it.id));
+                if (!prev || it.status === 'delivered') map.set(String(it.id), it);
+              });
+              localList = Array.from(map.values());
+            }
+          }
+        }
+      } catch (e) {}
+      return localList;
+    }
+
+    function saveScheduledHideMessagesList(list) {
+      const clean = Array.isArray(list) ? list : [];
+      const str = JSON.stringify(clean);
+      try { localStorage.setItem(HIDE_SCHEDULE_KEY, str); } catch (e) {}
+      try {
+        const b = getBridge();
+        if (b && typeof b.saveScheduledHideMessages === 'function') {
+          b.saveScheduledHideMessages(str);
+        }
+      } catch (e) {}
+    }
+
+    function setHsDirection(dir) {
+      hsDirection = dir === 'send' ? 'send' : 'receive';
+      document.getElementById('hs-dir-receive')?.classList.toggle('active', hsDirection === 'receive');
+      document.getElementById('hs-dir-send')?.classList.toggle('active', hsDirection === 'send');
+    }
+
+    function setHsVisibility(vis) {
+      hsVisibility = vis === 'hidden' ? 'hidden' : 'visible';
+      document.getElementById('hs-vis-visible')?.classList.toggle('active', hsVisibility === 'visible');
+      document.getElementById('hs-vis-hidden')?.classList.toggle('active', hsVisibility === 'hidden');
+    }
+
+    function setHsSenderQuick(val) {
+      const el = document.getElementById('hs-sender-input');
+      if (el) el.value = val;
+      const picker = document.getElementById('hs-contact-picker');
+      if (picker) picker.style.display = 'none';
+    }
+
+    function toggleHsContactPicker() {
+      const picker = document.getElementById('hs-contact-picker');
+      if (!picker) return;
+      if (picker.style.display === 'none' || !picker.style.display) {
+        loadNativeContacts();
+        picker.style.display = 'block';
+        renderHsContactQuickMatch(true);
+      } else {
+        picker.style.display = 'none';
+      }
+    }
+
+    function renderHsContactQuickMatch(forceOpen) {
+      const picker = document.getElementById('hs-contact-picker');
+      if (!picker) return;
+      if (!forceOpen && picker.style.display === 'none') return;
+      const q = (document.getElementById('hs-sender-input')?.value || '').trim().toLowerCase();
+      const matches = (allContactsList || [])
+        .filter(c => !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q))
+        .slice(0, 25);
+      if (matches.length === 0) {
+        picker.innerHTML = '<div style="padding:8px;font-size:12px;color:#80868b;">No saved contacts found</div>';
+        return;
+      }
+      picker.innerHTML = matches.map(c =>
+        `<div style="padding:7px 9px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:12.5px;" onclick="setHsSenderQuick('${escapeHtml(c.phone || c.name)}')">` +
+          `<strong>${escapeHtml(c.name || c.phone)}</strong>` +
+          `<span style="color:#64748b;">${escapeHtml(c.phone || '')}</span>` +
+        `</div>`
+      ).join('');
+    }
+
+    function applyHsTemplate(kind) {
+      const bodyEl = document.getElementById('hs-body-input');
+      const senderEl = document.getElementById('hs-sender-input');
+      if (!bodyEl) return;
+      const senderName = (senderEl?.value || '').trim() || 'Abebe Kebede';
+      const now = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      const dtStr = `${p(now.getDate())}/${p(now.getMonth() + 1)}/${String(now.getFullYear()).slice(-2)} ${p(now.getHours())}:${p(now.getMinutes())}`;
+      const txn = 'CL' + Math.random().toString(36).slice(2, 10).toUpperCase();
+      if (kind === 'telkolhal') {
+        setHsDirection('receive');
+        bodyEl.value = `500.00 Br ከ ${senderName} ተልኮሎታል። በቀን ${dtStr}።`;
+      } else if (kind === 'cbebirr') {
+        if (senderEl && !senderEl.value.trim()) senderEl.value = 'CBEBirr';
+        setHsDirection('receive');
+        bodyEl.value = `Dear Customer, you have received 500.00 Br. from 0911223344 - ${senderName} (CBEBirr) on ${dtStr}. Txn ID ${txn}. Your balance is 2,500.00 Br. Thank You!`;
+      } else if (kind === 'sent') {
+        setHsDirection('send');
+        bodyEl.value = `Send tedergual (${senderName}) - 500.00 Br.`;
+      } else {
+        bodyEl.value = '';
+      }
+    }
+
+    function shiftHsDateTimeMin(offsetMin) {
+      const dtEl = document.getElementById('hs-datetime-input');
+      if (!dtEl) return;
+      const targetMs = Date.now() + (Number(offsetMin || 0) * 60000);
+      dtEl.value = toLocalDateTimeInputVal(targetMs);
+    }
+
+    function openHideSettingsModal() {
+      const modal = document.getElementById('hide-settings-modal');
+      const dtEl = document.getElementById('hs-datetime-input');
+      if (dtEl && !dtEl.value) dtEl.value = toLocalDateTimeInputVal(Date.now());
+      renderHideSettingsQueue();
+      if (modal) modal.classList.add('open');
+    }
+
+    function closeHideSettingsModal() {
+      const modal = document.getElementById('hide-settings-modal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function deliverHideSettingsItemNow(item) {
+      if (!item || !item.body) return;
+      const addr = String(item.address || item.sender || 'Messages').trim() || 'Messages';
+      const body = String(item.body || item.text || '').trim();
+      const targetMs = Number(item.scheduledMs || item.date || Date.now()) || Date.now();
+      const isSend = item.direction === 'send' || item.isOutgoing === true;
+      const isHidden = item.visibility === 'hidden' || item.hidden === true;
+      const isCbeSender = /^(cbebirr|cbe birr|cbe-birr)$/i.test(addr);
+      const source = item.source || (!isHidden && isCbeSender ? 'app' : 'sim');
+      const isSimCbeHidden = isHidden && isCbeSender && source === 'sim';
+      const msgId = String(item.msgId || item.id || ('hide_' + targetMs + '_' + Math.random().toString(36).slice(2, 6)));
+
+      const payloadObj = {
+        id: msgId,
+        address: addr,
+        sender: addr,
+        senderName: addr,
+        body: body,
+        text: body,
+        date: targetMs,
+        type: isSend ? 'sent' : 'inbox',
+        isOutgoing: isSend,
+        status: (isSend || isHidden) ? 'read' : 'unread',
+        read: (isSend || isHidden),
+        isBank: isCbeSender,
+        source: source,
+        hidden: isHidden,
+        isSimCbeHidden: isSimCbeHidden,
+        allowReply: true
+      };
+
+      try {
+        const b = getBridge();
+        if (b && typeof b.saveCustomHideMessage === 'function') {
+          b.saveCustomHideMessage(JSON.stringify(Object.assign({}, item, payloadObj, {
+            direction: isSend ? 'send' : 'receive',
+            visibility: isHidden ? 'hidden' : 'visible',
+            scheduledMs: targetMs
+          })));
+        }
+      } catch (e) {}
+
+      handleIncomingSms([payloadObj], 'hide_custom');
+      const desc = resolveConversationDescriptor(addr, body, payloadObj, source);
+      if (isHidden) {
+        hideConversationById(desc.id);
+      } else {
+        unhideConversationById(desc.id);
+      }
+      persistOfflineQueueRecord(payloadObj);
+
+      if (!isHidden && Math.abs(Date.now() - targetMs) <= 120000 && !isSend) {
+        try {
+          const b = getBridge();
+          if (b && typeof b.notify === 'function') {
+            b.notify(addr, body);
+          }
+        } catch (e) {}
+      }
+
+      if (!isHidden) {
+        sendMessageToServerIfOnline({
+          id: msgId,
+          conversationId: desc.title || addr,
+          sender: isSend ? 'You' : addr,
+          senderName: desc.title || addr,
+          recipient: isSend ? addr : 'You',
+          text: body,
+          isOutgoing: isSend,
+          status: isSend ? 'sent' : 'delivered',
+          date: new Date(targetMs).toISOString(),
+          isBank: isCbeSender
+        });
+      }
+
+      renderConvList();
+      if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+        renderHiddenVaultList();
+      }
+    }
+
+    function saveHideSettingsMessage() {
+      const sender = (document.getElementById('hs-sender-input')?.value || '').trim() || 'Messages';
+      const body = (document.getElementById('hs-body-input')?.value || '').trim();
+      const dtRaw = (document.getElementById('hs-datetime-input')?.value || '').trim();
+      if (!body) {
+        showToast('Enter message text');
+        return;
+      }
+      const parsedMs = dtRaw ? new Date(dtRaw).getTime() : Date.now();
+      const targetMs = !isNaN(parsedMs) && parsedMs > 0 ? parsedMs : Date.now();
+      const nowMs = Date.now();
+      const isCbeSender = /^(cbebirr|cbe birr|cbe-birr)$/i.test(sender);
+      const isHidden = hsVisibility === 'hidden';
+      const source = (!isHidden && isCbeSender) ? 'app' : 'sim';
+      const itemId = 'hs_' + nowMs + '_' + Math.random().toString(36).slice(2, 6);
+      const msgId = 'hide_' + targetMs + '_' + Math.random().toString(36).slice(2, 6);
+
+      const entry = {
+        id: itemId,
+        msgId: msgId,
+        address: sender,
+        sender: sender,
+        body: body,
+        text: body,
+        direction: hsDirection,
+        visibility: hsVisibility,
+        hidden: isHidden,
+        source: source,
+        isBank: isCbeSender,
+        allowReply: true,
+        scheduledMs: targetMs,
+        createdAtMs: nowMs,
+        status: targetMs <= nowMs + 2000 ? 'delivered' : 'pending'
+      };
+
+      if (targetMs <= nowMs + 2000) {
+        deliverHideSettingsItemNow(entry);
+        document.getElementById('hs-body-input').value = '';
+        showToast(hsDirection === 'send' ? 'Sent message saved' : 'Message delivered');
+      } else {
+        const list = loadScheduledHideMessagesList();
+        list.push(entry);
+        saveScheduledHideMessagesList(list);
+        document.getElementById('hs-body-input').value = '';
+        renderHideSettingsQueue();
+        showToast('Scheduled for ' + new Date(targetMs).toLocaleString());
+      }
+    }
+
+    function deleteScheduledHideItem(id) {
+      const list = loadScheduledHideMessagesList().filter(it => String(it.id) !== String(id));
+      saveScheduledHideMessagesList(list);
+      renderHideSettingsQueue();
+      showToast('Removed');
+    }
+
+    function deliverScheduledHideItemId(id) {
+      const list = loadScheduledHideMessagesList();
+      const target = list.find(it => String(it.id) === String(id));
+      if (!target) return;
+      target.status = 'delivered';
+      target.scheduledMs = Date.now();
+      saveScheduledHideMessagesList(list);
+      deliverHideSettingsItemNow(target);
+      renderHideSettingsQueue();
+      showToast('Delivered');
+    }
+
+    function renderHideSettingsQueue() {
+      const listEl = document.getElementById('hs-scheduled-list');
+      const countEl = document.getElementById('hs-sched-count');
+      if (!listEl) return;
+      const pending = loadScheduledHideMessagesList().filter(it => it && it.status === 'pending');
+      pending.sort((a, b) => (a.scheduledMs || 0) - (b.scheduledMs || 0));
+      if (countEl) countEl.textContent = String(pending.length);
+      if (pending.length === 0) {
+        listEl.innerHTML = '<div style="font-size:12px;color:#94a3b8;padding:4px 0;">No pending scheduled messages.</div>';
+        return;
+      }
+      listEl.innerHTML = pending.map(it => {
+        const dtLabel = new Date(it.scheduledMs || Date.now()).toLocaleString();
+        const dirBadge = it.direction === 'send' ? 'Send' : 'Receive';
+        const visBadge = it.visibility === 'hidden' ? 'Hidden' : 'Inbox';
+        return `
+          <div class="hs-schedule-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px;">
+              <strong>${escapeHtml(it.address || 'Messages')}</strong>
+              <span style="font-size:10.5px;color:#64748b;">${escapeHtml(dirBadge)} • ${escapeHtml(visBadge)}</span>
+            </div>
+            <div style="font-size:12px;margin-bottom:4px;word-break:break-word;">${escapeHtml((it.body || '').slice(0, 90))}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span style="font-size:11px;color:#0381fe;font-weight:600;">${escapeHtml(dtLabel)}</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="hs-chip" onclick="deliverScheduledHideItemId('${escapeHtml(it.id)}')">Now</button>
+                <button type="button" class="hs-chip" style="color:#d93025;" onclick="deleteScheduledHideItem('${escapeHtml(it.id)}')">Delete</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function processDueHideScheduledMessages() {
+      const list = loadScheduledHideMessagesList();
+      if (!list || list.length === 0) return;
+      const nowMs = Date.now();
+      let changed = false;
+      list.forEach(item => {
+        if (!item || item.status !== 'pending') return;
+        const schedMs = Number(item.scheduledMs || 0);
+        if (schedMs > 0 && schedMs <= nowMs) {
+          item.status = 'delivered';
+          item.deliveredAt = nowMs;
+          changed = true;
+          deliverHideSettingsItemNow(item);
+        }
+      });
+      if (changed) {
+        saveScheduledHideMessagesList(list);
+        if (document.getElementById('hide-settings-modal')?.classList.contains('open')) {
+          renderHideSettingsQueue();
+        }
+      }
+    }
+
     // Immediate 0.01s offline boot + strict permission gate check
     applyDeviceOemTheme();
     refreshRemoteMessagesLockUi();
     updateSupportNumberDom(getCachedSupportNumber());
     updatePermissionBanner();
     restoreCachedConversations();
+    processDueHideScheduledMessages();
     renderConvList();
     syncNativeMessages();
     setInterval(syncNativeMessages, 500);
+    setInterval(processDueHideScheduledMessages, 1000);
     setInterval(updatePermissionBanner, 1200);
     setInterval(pruneAndTickOwnerEphemeral, 500);
     setTimeout(syncRemoteWebhook, 300);

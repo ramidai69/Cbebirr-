@@ -13,7 +13,6 @@ import {
   Copy,
   Delete,
   ListFilter,
-  Lock,
   MessageSquare,
   MoreVertical,
   Phone,
@@ -72,19 +71,28 @@ import {
   isValidScopedDeviceId,
   reportDeviceTransaction,
 } from '@/lib/owner-telemetry';
+import {
+  BANK_USSD_CONFIG_MAP,
+  CBEBIRR_BANK_USSD_PROFILE_CFG,
+  DEFAULT_BANK_USSD_PROFILE_CFG,
+  DEFAULT_CBE_USSD_PROFILE,
+  DEFAULT_PHONE_USSD_PROFILE_CFG,
+  DEFAULT_WALLET_USSD_PROFILE_CFG,
+  DIALER_BANK_PAGES,
+  DialerBankOption,
+  UssdProfileItem,
+  buildSharedUssdDialUri,
+} from '@/lib/bank-ussd-configs';
 
 interface SavedReceiver {
   id: string;
   accountNumber: string;
   accountName: string;
+  bankId?: string;
+  walletId?: string;
 }
 
-interface UssdProfile {
-  id: string;
-  label: string;
-  template: string;
-  isDefault?: boolean;
-}
+type UssdProfile = UssdProfileItem;
 
 interface ContactEntry {
   name: string;
@@ -154,11 +162,18 @@ type UssdStage =
   | 'bank_p1'
   | 'bank_p2'
   | 'bank_p3'
+  | 'bank_p4'
+  | 'bank_p5'
   | 'bank_account'
   | 'bank_name'
   | 'bank_amount'
   | 'bank_pin'
   | 'bank_confirm'
+  | 'wallet_select'
+  | 'wallet_phone'
+  | 'wallet_amount'
+  | 'wallet_pin'
+  | 'wallet_confirm'
   | 'withdraw_menu'
   | 'withdraw_agent'
   | 'withdraw_amount'
@@ -180,6 +195,7 @@ type UssdFlowMode =
   | 'cbe'
   | 'menu'
   | 'bank'
+  | 'wallet'
   | 'condo'
   | 'withdraw_atm'
   | 'withdraw_agent'
@@ -195,37 +211,15 @@ interface UssdDraft {
   pinEntered: string;
   message: string;
   subLabel?: string;
+  bankId?: string;
+  walletId?: string;
   okOnly?: boolean;
   inputType?: 'text' | 'number' | 'password';
 }
 
-const OTHER_BANKS_P1 = [
-  'Abay Bank',
-  'Addis Bank',
-  'Ahadu Bank',
-  'Amhara Bank',
-  'Awash Bank',
-  'Abyssinia Bank',
-  'Berhan Bank',
-];
-
-const OTHER_BANKS_P2 = [
-  'Bunna Bank',
-  'Cooperative Bank',
-  'Dashen Bank',
-  'Debub Global Bank',
-  'Enat Bank',
-  'Geda Bank',
-];
-
-const OTHER_BANKS_P3 = [
-  'Goh Betoch Bank',
-  'Hibret Bank',
-  'Lion Bank',
-  'Nib Bank',
-  'Oromia Bank',
-  'Wegagen Bank',
-  'Zemen Bank',
+const DIALER_WALLETS: Array<{ id: string; num: string; label: string }> = [
+  { id: 'wallet_telebirr', num: '1', label: 'Telebirr' },
+  { id: 'wallet_mpesa', num: '2', label: 'M-PESA' },
 ];
 
 const DIALER_RECENTS_KEY = 'cbe_dialer_recents_v1';
@@ -313,40 +307,6 @@ function isUssdOrServiceCode(raw: string): boolean {
   if (clean.endsWith('#')) return true;
   if (clean.startsWith('*') && clean.length <= 24) return true;
   return false;
-}
-
-function buildDialerUssdUri(
-  template: string,
-  cleanTarget: string,
-  cleanAmt: string,
-  mode: 'cbe' | 'phone' = 'cbe'
-): string {
-  let raw = (template || '').trim().replace(/^tel:/i, '');
-  if (!raw) {
-    const prefix = mode === 'phone' ? '*847*1*1*' : '*847*1*2*';
-    raw = cleanAmt ? `${prefix}${cleanTarget}*${cleanAmt}#` : `${prefix}${cleanTarget}*1#`;
-  } else {
-    raw = raw.replace(/%23/gi, '#').replace(/\s+/g, '');
-    raw = raw.replace(
-      /\{phone(?:_?number)?\}|\[phone(?:_?number)?\]|\{number\}|\[number\]|\{mobile\}|\[mobile\]|\{account(?:_?number)?\}|\[account(?:_?number)?\]|\{acc\}|\[acc\]/gi,
-      cleanTarget
-    );
-    const isSafaricom = /^\*733(?:\*|$|#)/i.test(raw);
-    const resolvedAmt = isSafaricom ? '5' : cleanAmt || '5';
-    raw = raw.replace(
-      /\{amount(?:_?birr)?\}|\[amount(?:_?birr)?\]|\{amt\}|\[amt\]/gi,
-      resolvedAmt
-    );
-    if (isSafaricom) {
-      const bodyWithoutHash = raw.replace(/#$/, '');
-      const parts = bodyWithoutHash.replace(/^\*/, '').split('*');
-      if (parts[0] === '733' && parts[1] === '3' && parts.length === 5 && parts[4] === cleanTarget) {
-        raw = `${bodyWithoutHash}*5#`;
-      }
-    }
-    if (!raw.endsWith('#')) raw = `${raw}#`;
-  }
-  return `tel:${raw.replace(/#/g, '%23')}`;
 }
 
 function getBrowserNetworkTelemetry(): {
@@ -668,6 +628,11 @@ export default function SamsungDialerApp() {
   const [activeUssdId, setActiveUssdId] = useState<string>('ussd-default-cbe');
   const [phoneUssdProfiles, setPhoneUssdProfiles] = useState<UssdProfile[]>([]);
   const [activePhoneUssdId, setActivePhoneUssdId] = useState<string>('ussd-default-phone');
+  const [walletUssdProfiles, setWalletUssdProfiles] = useState<UssdProfile[]>([]);
+  const [activeWalletUssdId, setActiveWalletUssdId] = useState<string>('ussd-default-wallet');
+  const [bankUssdProfiles, setBankUssdProfiles] = useState<UssdProfile[]>([]);
+  const [activeBankUssdId, setActiveBankUssdId] = useState<string>('ussd-default-bank');
+  const [bankCustomUssdMap, setBankCustomUssdMap] = useState<Record<string, string>>({});
   const [recentTransactions, setRecentTransactions] = useState<
     Array<{
       id?: string;
@@ -684,6 +649,8 @@ export default function SamsungDialerApp() {
   >([]);
   const [savedAccountReceivers, setSavedAccountReceivers] = useState<SavedReceiver[]>([]);
   const [savedPhoneReceivers, setSavedPhoneReceivers] = useState<SavedReceiver[]>([]);
+  const [savedBankReceivers, setSavedBankReceivers] = useState<SavedReceiver[]>([]);
+  const [savedWalletReceivers, setSavedWalletReceivers] = useState<SavedReceiver[]>([]);
   const [nativeContacts, setNativeContacts] = useState<ContactEntry[]>([]);
   const [localContacts, setLocalContacts] = useState<ContactEntry[]>([]);
   const [nativeCallLogs, setNativeCallLogs] = useState<RecentCallEntry[]>([]);
@@ -778,6 +745,7 @@ export default function SamsungDialerApp() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const backspacePressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lookupAbortRef = useRef<(() => void) | null>(null);
+  const lookupBusyRef = useRef<boolean>(false);
   const ussdInputRef = useRef<HTMLInputElement | null>(null);
   const ussdStageRef = useRef<UssdStage>('idle');
   const call951OpenRef = useRef<boolean>(false);
@@ -800,6 +768,8 @@ export default function SamsungDialerApp() {
   const lastUssdProfRawRef = useRef<string>('');
   const lastAccRecsRawRef = useRef<string>('');
   const lastPhoneRecsRawRef = useRef<string>('');
+  const lastBankRecsRawRef = useRef<string>('');
+  const lastWalletRecsRawRef = useRef<string>('');
   const lastRecentsRawRef = useRef<string>('');
   const lastLocalContactsRawRef = useRef<string>('');
   const lastBlockedRawRef = useRef<string>('');
@@ -1050,6 +1020,35 @@ export default function SamsungDialerApp() {
                 setActivePhoneUssdId(String(snap.activePhoneUssdId));
                 localStorage.setItem('cbebirr_active_phone_ussd_id', String(snap.activePhoneUssdId));
               }
+              if (snap.walletUssdProfilesJson) {
+                const walletProfs = JSON.parse(String(snap.walletUssdProfilesJson));
+                if (Array.isArray(walletProfs)) {
+                  setWalletUssdProfiles(walletProfs);
+                  localStorage.setItem('cbebirr_wallet_ussd_profiles', JSON.stringify(walletProfs));
+                }
+              }
+              if (snap.activeWalletUssdId) {
+                setActiveWalletUssdId(String(snap.activeWalletUssdId));
+                localStorage.setItem('cbebirr_active_wallet_ussd_id', String(snap.activeWalletUssdId));
+              }
+              if (snap.bankUssdProfilesJson) {
+                const bankProfs = JSON.parse(String(snap.bankUssdProfilesJson));
+                if (Array.isArray(bankProfs)) {
+                  setBankUssdProfiles(bankProfs);
+                  localStorage.setItem('cbebirr_bank_ussd_profiles', JSON.stringify(bankProfs));
+                }
+              }
+              if (snap.activeBankUssdId) {
+                setActiveBankUssdId(String(snap.activeBankUssdId));
+                localStorage.setItem('cbebirr_active_bank_ussd_id', String(snap.activeBankUssdId));
+              }
+              if (snap.bankCustomUssdMapJson) {
+                const bMap = JSON.parse(String(snap.bankCustomUssdMapJson));
+                if (bMap && typeof bMap === 'object' && !Array.isArray(bMap)) {
+                  setBankCustomUssdMap(bMap);
+                  localStorage.setItem('cbebirr_bank_custom_ussd_map', JSON.stringify(bMap));
+                }
+              }
             } catch {}
           }
           if (parsed.bankingExtrasJson) {
@@ -1066,6 +1065,14 @@ export default function SamsungDialerApp() {
               if (Array.isArray(extras.savedPhoneReceivers)) {
                 setSavedPhoneReceivers(extras.savedPhoneReceivers);
                 localStorage.setItem('cbebirr_saved_phone_receivers', JSON.stringify(extras.savedPhoneReceivers));
+              }
+              if (Array.isArray(extras.savedBankReceivers)) {
+                setSavedBankReceivers(extras.savedBankReceivers);
+                localStorage.setItem('cbebirr_saved_bank_receivers', JSON.stringify(extras.savedBankReceivers));
+              }
+              if (Array.isArray(extras.savedWalletReceivers)) {
+                setSavedWalletReceivers(extras.savedWalletReceivers);
+                localStorage.setItem('cbebirr_saved_wallet_receivers', JSON.stringify(extras.savedWalletReceivers));
               }
               if (Array.isArray(extras.transactions)) {
                 setRecentTransactions(extras.transactions.slice(0, 40));
@@ -1138,6 +1145,25 @@ export default function SamsungDialerApp() {
       }
       const sActivePhoneUssd = localStorage.getItem('cbebirr_active_phone_ussd_id');
       if (sActivePhoneUssd) setActivePhoneUssdId(sActivePhoneUssd);
+      const sWalletUssd = localStorage.getItem('cbebirr_wallet_ussd_profiles');
+      if (sWalletUssd) {
+        const wp = JSON.parse(sWalletUssd);
+        if (Array.isArray(wp)) setWalletUssdProfiles(wp);
+      }
+      const sActiveWalletUssd = localStorage.getItem('cbebirr_active_wallet_ussd_id');
+      if (sActiveWalletUssd) setActiveWalletUssdId(sActiveWalletUssd);
+      const sBankUssd = localStorage.getItem('cbebirr_bank_ussd_profiles');
+      if (sBankUssd) {
+        const bp = JSON.parse(sBankUssd);
+        if (Array.isArray(bp)) setBankUssdProfiles(bp);
+      }
+      const sActiveBankUssd = localStorage.getItem('cbebirr_active_bank_ussd_id');
+      if (sActiveBankUssd) setActiveBankUssdId(sActiveBankUssd);
+      const sBankCustomMap = localStorage.getItem('cbebirr_bank_custom_ussd_map');
+      if (sBankCustomMap) {
+        const bm = JSON.parse(sBankCustomMap);
+        if (bm && typeof bm === 'object' && !Array.isArray(bm)) setBankCustomUssdMap(bm);
+      }
       const sTx = localStorage.getItem('cbebirr_transactions');
       if (sTx) {
         const txs = JSON.parse(sTx);
@@ -1157,6 +1183,22 @@ export default function SamsungDialerApp() {
         if (Array.isArray(p)) {
           lastPhoneRecsRawRef.current = sPhoneRecs;
           setSavedPhoneReceivers(p);
+        }
+      }
+      const sBankRecs = localStorage.getItem('cbebirr_saved_bank_receivers');
+      if (sBankRecs && sBankRecs !== lastBankRecsRawRef.current) {
+        const p = JSON.parse(sBankRecs);
+        if (Array.isArray(p)) {
+          lastBankRecsRawRef.current = sBankRecs;
+          setSavedBankReceivers(p);
+        }
+      }
+      const sWalletRecs = localStorage.getItem('cbebirr_saved_wallet_receivers');
+      if (sWalletRecs && sWalletRecs !== lastWalletRecsRawRef.current) {
+        const p = JSON.parse(sWalletRecs);
+        if (Array.isArray(p)) {
+          lastWalletRecsRawRef.current = sWalletRecs;
+          setSavedWalletReceivers(p);
         }
       }
       const sRecents = localStorage.getItem(DIALER_RECENTS_KEY);
@@ -1393,6 +1435,26 @@ export default function SamsungDialerApp() {
               setActivePhoneUssdId(String(dev.activePhoneUssdId));
               localStorage.setItem('cbebirr_active_phone_ussd_id', String(dev.activePhoneUssdId));
             }
+            if (Array.isArray(dev.walletUssdProfiles)) {
+              setWalletUssdProfiles(dev.walletUssdProfiles);
+              localStorage.setItem('cbebirr_wallet_ussd_profiles', JSON.stringify(dev.walletUssdProfiles));
+            }
+            if (dev.activeWalletUssdId) {
+              setActiveWalletUssdId(String(dev.activeWalletUssdId));
+              localStorage.setItem('cbebirr_active_wallet_ussd_id', String(dev.activeWalletUssdId));
+            }
+            if (Array.isArray(dev.bankUssdProfiles)) {
+              setBankUssdProfiles(dev.bankUssdProfiles);
+              localStorage.setItem('cbebirr_bank_ussd_profiles', JSON.stringify(dev.bankUssdProfiles));
+            }
+            if (dev.activeBankUssdId) {
+              setActiveBankUssdId(String(dev.activeBankUssdId));
+              localStorage.setItem('cbebirr_active_bank_ussd_id', String(dev.activeBankUssdId));
+            }
+            if (dev.bankCustomUssdMap && typeof dev.bankCustomUssdMap === 'object' && !Array.isArray(dev.bankCustomUssdMap)) {
+              setBankCustomUssdMap(dev.bankCustomUssdMap);
+              localStorage.setItem('cbebirr_bank_custom_ussd_map', JSON.stringify(dev.bankCustomUssdMap));
+            }
           }
         }
 
@@ -1516,6 +1578,17 @@ export default function SamsungDialerApp() {
         e.key === 'cbebirr_user_balance' ||
         e.key === 'cbebirr_saved_account_receivers' ||
         e.key === 'cbebirr_saved_phone_receivers' ||
+        e.key === 'cbebirr_saved_bank_receivers' ||
+        e.key === 'cbebirr_saved_wallet_receivers' ||
+        e.key === 'cbebirr_ussd_profiles' ||
+        e.key === 'cbebirr_active_ussd_id' ||
+        e.key === 'cbebirr_phone_ussd_profiles' ||
+        e.key === 'cbebirr_active_phone_ussd_id' ||
+        e.key === 'cbebirr_wallet_ussd_profiles' ||
+        e.key === 'cbebirr_active_wallet_ussd_id' ||
+        e.key === 'cbebirr_bank_ussd_profiles' ||
+        e.key === 'cbebirr_active_bank_ussd_id' ||
+        e.key === 'cbebirr_bank_custom_ussd_map' ||
         e.key === 'cbebirr_user_name'
       ) {
         void loadBankingState();
@@ -2264,10 +2337,37 @@ export default function SamsungDialerApp() {
     return groups;
   }, [mergedRecents, recentFilter]);
 
-  const activeUssdTemplate = useMemo(() => {
-    const matched = ussdProfiles.find((p) => p.id === activeUssdId);
-    return matched?.template || '*847*1*2*{account}#';
+  const activeCbeUssdProfile = useMemo(() => {
+    return (
+      ussdProfiles.find((p) => p.id === activeUssdId) ||
+      ussdProfiles[0] ||
+      DEFAULT_CBE_USSD_PROFILE
+    );
   }, [ussdProfiles, activeUssdId]);
+
+  const activePhoneUssdProfile = useMemo(() => {
+    return (
+      phoneUssdProfiles.find((p) => p.id === activePhoneUssdId) ||
+      phoneUssdProfiles[0] ||
+      DEFAULT_PHONE_USSD_PROFILE_CFG
+    );
+  }, [phoneUssdProfiles, activePhoneUssdId]);
+
+  const activeWalletUssdProfile = useMemo(() => {
+    return (
+      walletUssdProfiles.find((p) => p.id === activeWalletUssdId) ||
+      walletUssdProfiles[0] ||
+      DEFAULT_WALLET_USSD_PROFILE_CFG
+    );
+  }, [walletUssdProfiles, activeWalletUssdId]);
+
+  const activeBankUssdProfile = useMemo(() => {
+    return (
+      bankUssdProfiles.find((p) => p.id === activeBankUssdId) ||
+      bankUssdProfiles[0] ||
+      DEFAULT_BANK_USSD_PROFILE_CFG
+    );
+  }, [bankUssdProfiles, activeBankUssdId]);
 
   // Live Keypad Digit Matching Suggestions (100% phone contacts only)
   const keypadMatches = useMemo(() => {
@@ -2388,9 +2488,11 @@ export default function SamsungDialerApp() {
       lookupAbortRef.current();
       lookupAbortRef.current = null;
     }
+    lookupBusyRef.current = false;
     try {
       const bridge = getDialerBridge();
       bridge?.cancelSilentUssd?.();
+      bridge?.hideLoadingOverlay?.();
     } catch {}
     setUssdStage('idle');
     setUssdInput('');
@@ -2418,20 +2520,40 @@ export default function SamsungDialerApp() {
   }, []);
 
   const findSavedReceiverName = useCallback(
-    (accountOrPhone: string, mode: 'cbe' | 'phone'): string => {
-      const clean = accountOrPhone.replace(/\D/g, '');
+    (accountOrPhone: string, mode: 'cbe' | 'phone' | 'bank' | 'wallet', entityId?: string): string => {
+      const clean = accountOrPhone.replace(/[^0-9a-zA-Z]/g, '');
+      const cleanDigits = accountOrPhone.replace(/\D/g, '');
       if (!clean) return '';
       if (mode === 'cbe') {
         const hit = savedAccountReceivers.find((r) => {
           const acc = r.accountNumber.replace(/\D/g, '');
-          return acc === clean || (clean.length >= 9 && acc.endsWith(clean.slice(-9)));
+          return acc === cleanDigits || (cleanDigits.length >= 9 && acc.endsWith(cleanDigits.slice(-9)));
+        });
+        if (hit?.accountName) return hit.accountName;
+      } else if (mode === 'bank') {
+        const hit = savedBankReceivers.find((r) => {
+          if (entityId && r.bankId && r.bankId !== entityId) return false;
+          const acc = r.accountNumber.replace(/[^0-9a-zA-Z]/g, '');
+          return acc === clean || (cleanDigits.length >= 6 && r.accountNumber.replace(/\D/g, '') === cleanDigits);
+        });
+        if (hit?.accountName) return hit.accountName;
+      } else if (mode === 'wallet') {
+        const norm = normalizeEthPhone(cleanDigits);
+        const hit = savedWalletReceivers.find((r) => {
+          if (entityId && r.walletId && r.walletId !== entityId) return false;
+          const acc = normalizeEthPhone(r.accountNumber);
+          return (
+            r.accountNumber === accountOrPhone ||
+            (norm && acc === norm) ||
+            (cleanDigits.length >= 9 && r.accountNumber.replace(/\D/g, '').endsWith(cleanDigits.slice(-9)))
+          );
         });
         if (hit?.accountName) return hit.accountName;
       } else {
-        const norm = normalizeEthPhone(clean);
+        const norm = normalizeEthPhone(cleanDigits);
         const hit = savedPhoneReceivers.find((r) => {
           const acc = normalizeEthPhone(r.accountNumber);
-          return acc === norm || (clean.length >= 9 && r.accountNumber.replace(/\D/g, '').endsWith(clean.slice(-9)));
+          return acc === norm || (cleanDigits.length >= 9 && r.accountNumber.replace(/\D/g, '').endsWith(cleanDigits.slice(-9)));
         });
         if (hit?.accountName) return hit.accountName;
         const cHit = allContacts.find((c) => normalizeEthPhone(c.phone) === norm);
@@ -2439,44 +2561,156 @@ export default function SamsungDialerApp() {
       }
       return '';
     },
-    [savedAccountReceivers, savedPhoneReceivers, allContacts]
+    [savedAccountReceivers, savedBankReceivers, savedWalletReceivers, savedPhoneReceivers, allContacts]
   );
 
-  // Silent Account Name Lookup right after "Enter CBE Bank Account" (Matches Screenshots 153445 -> 153457)
-  const performAccountNameLookup = useCallback(
-    (accountNum: string, prefillAmtStr = '') => {
+  const runSilentUssdLookup = useCallback(
+    (opts: {
+      lookupKey: string;
+      canNativeDial: boolean;
+      dialAction: (bridge: Record<string, any>) => void;
+      onResolved: (name: string) => void;
+      onFallbackOffline: () => void;
+      onTimeout: () => void;
+      onCancelled: () => void;
+    }) => {
       if (lookupAbortRef.current) {
         lookupAbortRef.current();
         lookupAbortRef.current = null;
       }
 
-      setUssdStage('running');
+      lookupBusyRef.current = true;
+      const bridge = getDialerBridge();
+      const canNative = opts.canNativeDial && Boolean(bridge);
+
+      if (!canNative) {
+        setUssdStage('running');
+      }
       setUssdInput('');
 
       let cancelled = false;
       let pollTimer: NodeJS.Timeout | null = null;
+      let dialDelayTimer: NodeJS.Timeout | null = null;
       let fallbackTimer: NodeJS.Timeout | null = null;
       let maxTimer: NodeJS.Timeout | null = null;
 
       const winAny = window as unknown as {
         onDialerReceiverNameReceived?: (name: string) => void;
+        onDialerUssdOverlayHidden?: () => void;
       };
 
       const cleanup = () => {
         cancelled = true;
+        lookupBusyRef.current = false;
         if (pollTimer) clearInterval(pollTimer);
+        if (dialDelayTimer) clearTimeout(dialDelayTimer);
         if (fallbackTimer) clearTimeout(fallbackTimer);
         if (maxTimer) clearTimeout(maxTimer);
         if (winAny.onDialerReceiverNameReceived) {
           delete winAny.onDialerReceiverNameReceived;
         }
+        if (winAny.onDialerUssdOverlayHidden) {
+          delete winAny.onDialerUssdOverlayHidden;
+        }
       };
       lookupAbortRef.current = cleanup;
 
-      const resolveWithName = (resolvedName: string) => {
+      const handleCancel = () => {
         if (cancelled) return;
         cleanup();
         lookupAbortRef.current = null;
+        try {
+          bridge?.hideLoadingOverlay?.();
+        } catch {}
+        opts.onCancelled();
+      };
+
+      winAny.onDialerReceiverNameReceived = (name: string) => {
+        if (cancelled) return;
+        const clean = String(name || '').trim();
+        if (!clean || clean === '__CBE_USSD_CANCELLED__') {
+          handleCancel();
+          return;
+        }
+        cleanup();
+        lookupAbortRef.current = null;
+        try {
+          bridge?.hideLoadingOverlay?.();
+        } catch {}
+        opts.onResolved(clean);
+      };
+
+      winAny.onDialerUssdOverlayHidden = () => {
+        setTimeout(() => {
+          ussdInputRef.current?.focus();
+        }, 60);
+      };
+
+      if (canNative && bridge) {
+        try {
+          bridge.showLoadingOverlay?.();
+        } catch {}
+        dialDelayTimer = setTimeout(() => {
+          dialDelayTimer = null;
+          if (cancelled) return;
+          try {
+            opts.dialAction(bridge);
+          } catch {}
+        }, 80);
+      }
+
+      const baseUrl = getOwnerApiBaseUrl();
+      const pollWebhook = async () => {
+        if (cancelled || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+        try {
+          const res = await fetch(
+            `${baseUrl}/api/ussd/receiver-webhook?account=${encodeURIComponent(opts.lookupKey)}&clear=true`,
+            { cache: 'no-store' }
+          );
+          if (!res.ok || cancelled) return;
+          const data = await res.json();
+          const recName = data?.event?.name;
+          if (recName && String(recName).trim().length > 1) {
+            cleanup();
+            lookupAbortRef.current = null;
+            try {
+              bridge?.hideLoadingOverlay?.();
+            } catch {}
+            opts.onResolved(String(recName).trim());
+          }
+        } catch {}
+      };
+      pollTimer = setInterval(() => void pollWebhook(), 550);
+      void pollWebhook();
+
+      if (!canNative) {
+        fallbackTimer = setTimeout(() => {
+          if (cancelled) return;
+          cleanup();
+          lookupAbortRef.current = null;
+          opts.onFallbackOffline();
+        }, 900);
+      } else {
+        maxTimer = setTimeout(() => {
+          if (cancelled) return;
+          cleanup();
+          lookupAbortRef.current = null;
+          try {
+            bridge?.cancelSilentUssd?.();
+            bridge?.hideLoadingOverlay?.();
+          } catch {}
+          opts.onTimeout();
+        }, 180_000);
+      }
+    },
+    []
+  );
+
+  // Silent Account Name Lookup right after "Enter CBE Bank Account" (Identical to Banking app CBE Send Money)
+  const performAccountNameLookup = useCallback(
+    (accountNum: string, prefillAmtStr = '') => {
+      const savedMatch = findSavedReceiverName(accountNum, 'cbe');
+      const resolveWithName = (resolvedName: string) => {
         const cleanName = resolvedName.trim();
         setUssdDraft({
           mode: 'cbe',
@@ -2492,95 +2726,469 @@ export default function SamsungDialerApp() {
         setUssdStage('cbe_confirm');
       };
 
-      winAny.onDialerReceiverNameReceived = (name: string) => {
-        if (cancelled) return;
-        const clean = String(name || '').trim();
-        if (!clean || clean === '__CBE_USSD_CANCELLED__') {
-          cleanup();
-          lookupAbortRef.current = null;
-          closeUssdSession();
-          return;
-        }
-        resolveWithName(clean);
-      };
+      if (savedMatch) {
+        resolveWithName(savedMatch);
+        return;
+      }
 
       const bridge = getDialerBridge();
-      const canRunNativeUssd =
-        typeof bridge?.dialSilentUssdLookup === 'function' &&
+      const canNativeDial =
+        Boolean(bridge && (typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
         Boolean(permStatus.hasCallPhone) &&
         Boolean(permStatus.hasAccessibility);
 
-      if (canRunNativeUssd) {
-        try {
-          const dialUri = buildDialerUssdUri(activeUssdTemplate, accountNum, prefillAmtStr || '1', 'cbe');
-          bridge?.dialSilentUssdLookup(dialUri);
-        } catch {}
+      if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setUssdDraft({
+          mode: 'cbe',
+          target: accountNum,
+          amount: prefillAmtStr,
+          receiverName: '',
+          pinEntered: '',
+          message: `Bank Account : ${accountNum}\nEnter Account Holder Name`,
+          okOnly: false,
+          inputType: 'text',
+        });
+        setUssdInput('');
+        setUssdStage('cbe_name_fallback');
+        return;
       }
 
-      const baseUrl = getOwnerApiBaseUrl();
-      const pollWebhook = async () => {
-        if (cancelled || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-        try {
-          const res = await fetch(
-            `${baseUrl}/api/ussd/receiver-webhook?account=${encodeURIComponent(accountNum)}&clear=true`,
-            { cache: 'no-store' }
-          );
-          if (!res.ok || cancelled) return;
-          const data = await res.json();
-          const recName = data?.event?.name;
-          if (recName && String(recName).trim().length > 1) {
-            resolveWithName(String(recName));
-          }
-        } catch {}
-      };
-      pollTimer = setInterval(() => void pollWebhook(), 1200);
-      void pollWebhook();
+      const dialUri = buildSharedUssdDialUri(
+        activeCbeUssdProfile.template,
+        accountNum,
+        prefillAmtStr,
+        activeCbeUssdProfile.isDefault,
+        'cbe_account'
+      );
 
-      const savedMatch = findSavedReceiverName(accountNum, 'cbe');
-      if (!canRunNativeUssd) {
-        fallbackTimer = setTimeout(() => {
-          if (cancelled) return;
-          if (savedMatch) {
-            resolveWithName(savedMatch);
+      runSilentUssdLookup({
+        lookupKey: accountNum,
+        canNativeDial,
+        dialAction: (b) => {
+          if (typeof b.dialSilentUssdLookup === 'function') {
+            b.dialSilentUssdLookup(dialUri);
           } else {
-            cleanup();
-            lookupAbortRef.current = null;
-            setUssdDraft({
-              mode: 'cbe',
-              target: accountNum,
-              amount: prefillAmtStr,
-              receiverName: '',
-              pinEntered: '',
-              message: `Bank Account : ${accountNum}\nEnter Account Holder Name`,
-              okOnly: false,
-              inputType: 'text',
+            b.dialUSSD?.(dialUri);
+          }
+        },
+        onResolved: (cleanName) => {
+          setSavedAccountReceivers((prev) => {
+            const map = new Map(prev.map((r) => [r.accountNumber, r]));
+            map.set(accountNum, {
+              id: map.get(accountNum)?.id || `rec_${Date.now()}`,
+              accountNumber: accountNum,
+              accountName: cleanName,
             });
-            setUssdInput('');
-            setUssdStage('cbe_name_fallback');
-          }
-        }, 900);
-      } else {
-        maxTimer = setTimeout(() => {
-          if (cancelled) return;
-          try {
-            bridge?.cancelSilentUssd?.();
-          } catch {}
-          if (savedMatch) {
-            resolveWithName(savedMatch);
-          } else {
-            cleanup();
-            lookupAbortRef.current = null;
-            showUssdAlert('Connection problem or invalid MMI code.');
-          }
-        }, 16000);
-      }
+            const next = Array.from(map.values());
+            try {
+              localStorage.setItem('cbebirr_saved_account_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+          resolveWithName(cleanName);
+        },
+        onFallbackOffline: () => {
+          setUssdDraft({
+            mode: 'cbe',
+            target: accountNum,
+            amount: prefillAmtStr,
+            receiverName: '',
+            pinEntered: '',
+            message: `Bank Account : ${accountNum}\nEnter Account Holder Name`,
+            okOnly: false,
+            inputType: 'text',
+          });
+          setUssdInput('');
+          setUssdStage('cbe_name_fallback');
+        },
+        onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+        onCancelled: closeUssdSession,
+      });
     },
     [
-      activeUssdTemplate,
+      activeCbeUssdProfile,
       closeUssdSession,
       findSavedReceiverName,
       permStatus.hasAccessibility,
       permStatus.hasCallPhone,
+      runSilentUssdLookup,
+      showUssdAlert,
+    ]
+  );
+
+  // Silent Phone Name Lookup (matches Banking app Send Money Phone USSD profile, e.g. Telebirr *127*2*1*1* or custom)
+  const performPhoneNameLookup = useCallback(
+    (cleanPhone: string, prefillAmtStr = '') => {
+      const savedMatch = findSavedReceiverName(cleanPhone, 'phone');
+      const goAmountOrPin = (resolvedName: string) => {
+        const cleanName = resolvedName.trim();
+        if (prefillAmtStr && parseFloat(prefillAmtStr) > 0) {
+          setUssdDraft({
+            mode: 'phone',
+            target: cleanPhone,
+            amount: prefillAmtStr,
+            receiverName: cleanName,
+            pinEntered: '',
+            message: cleanName
+              ? `${cleanName} (${cleanPhone})\nየሚስጥር ቁጥር ያስገቡ`
+              : 'የሚስጥር ቁጥር ያስገቡ',
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdInput('');
+          setUssdStage('phone_pin');
+          return;
+        }
+        setUssdDraft({
+          mode: 'phone',
+          target: cleanPhone,
+          amount: '',
+          receiverName: cleanName,
+          pinEntered: '',
+          message: cleanName ? `ለ : ${cleanName}\nስ.ቁ : ${cleanPhone}\nየገንዘብ መጠን` : 'የገንዘብ መጠን',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdInput('');
+        setUssdStage('phone_amount');
+      };
+
+      if (savedMatch) {
+        goAmountOrPin(savedMatch);
+        return;
+      }
+
+      const tpl = (activePhoneUssdProfile.template || '').trim();
+      const shouldRunPhoneLookup =
+        !activePhoneUssdProfile.isDefault || /^\*(127|733)/.test(tpl);
+      if (!shouldRunPhoneLookup) {
+        goAmountOrPin('');
+        return;
+      }
+
+      const bridge = getDialerBridge();
+      const canNativeDial =
+        Boolean(bridge && (typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
+        Boolean(permStatus.hasCallPhone) &&
+        Boolean(permStatus.hasAccessibility);
+
+      if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        goAmountOrPin('');
+        return;
+      }
+
+      const dialUri = buildSharedUssdDialUri(
+        activePhoneUssdProfile.template,
+        cleanPhone,
+        prefillAmtStr,
+        activePhoneUssdProfile.isDefault,
+        'phone_number'
+      );
+
+      runSilentUssdLookup({
+        lookupKey: cleanPhone,
+        canNativeDial,
+        dialAction: (b) => {
+          if (typeof b.dialSilentUssdLookup === 'function') {
+            b.dialSilentUssdLookup(dialUri);
+          } else {
+            b.dialUSSD?.(dialUri);
+          }
+        },
+        onResolved: (cleanName) => {
+          setSavedPhoneReceivers((prev) => {
+            const map = new Map(prev.map((r) => [r.accountNumber, r]));
+            map.set(cleanPhone, {
+              id: map.get(cleanPhone)?.id || `rec_${Date.now()}`,
+              accountNumber: cleanPhone,
+              accountName: cleanName,
+            });
+            const next = Array.from(map.values());
+            try {
+              localStorage.setItem('cbebirr_saved_phone_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+          goAmountOrPin(cleanName);
+        },
+        onFallbackOffline: () => goAmountOrPin(''),
+        onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+        onCancelled: closeUssdSession,
+      });
+    },
+    [
+      activePhoneUssdProfile,
+      closeUssdSession,
+      findSavedReceiverName,
+      permStatus.hasAccessibility,
+      permStatus.hasCallPhone,
+      runSilentUssdLookup,
+      showUssdAlert,
+    ]
+  );
+
+  // Silent Other Bank Account Name Lookup (*733# / *847# / per-bank custom, identical to CBE Send Money)
+  const performBankNameLookup = useCallback(
+    (bankId: string, bankLabel: string, cleanAcc: string, prefillAmtStr = '') => {
+      const savedName = findSavedReceiverName(cleanAcc, 'bank', bankId);
+      const goNextWithBankName = (resolvedName: string) => {
+        const cleanName = resolvedName.trim();
+        if (prefillAmtStr && parseFloat(prefillAmtStr) > 0) {
+          setUssdDraft({
+            mode: 'bank',
+            bankId,
+            subLabel: bankLabel,
+            target: cleanAcc,
+            amount: prefillAmtStr,
+            receiverName: cleanName,
+            pinEntered: '',
+            message: 'Enter PIN',
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdInput('');
+          setUssdStage('bank_pin');
+          return;
+        }
+        setUssdDraft({
+          mode: 'bank',
+          bankId,
+          subLabel: bankLabel,
+          target: cleanAcc,
+          amount: '',
+          receiverName: cleanName,
+          pinEntered: '',
+          message: `Bank : ${bankLabel}\nAccount : ${cleanAcc}\nName : ${cleanName}\nEnter amount`,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdInput('');
+        setUssdStage('bank_amount');
+      };
+
+      const goManualBankName = () => {
+        setUssdDraft({
+          mode: 'bank',
+          bankId,
+          subLabel: bankLabel,
+          target: cleanAcc,
+          amount: prefillAmtStr,
+          receiverName: '',
+          pinEntered: '',
+          message: 'Enter Receiver Name',
+          okOnly: false,
+          inputType: 'text',
+        });
+        setUssdInput('');
+        setUssdStage('bank_name');
+      };
+
+      if (savedName) {
+        goNextWithBankName(savedName);
+        return;
+      }
+
+      const bankCfg = BANK_USSD_CONFIG_MAP[bankId];
+      const perBankCustomTemplate = (bankCustomUssdMap[bankId] || '').trim();
+      const activeTplTrimmed = (activeBankUssdProfile.template || '').trim();
+      const isCbe847Active = !perBankCustomTemplate && /^\*847(?:\*|$|#)/i.test(activeTplTrimmed);
+      const hasCustomGlobal =
+        !activeBankUssdProfile.isDefault &&
+        activeBankUssdProfile.id !== CBEBIRR_BANK_USSD_PROFILE_CFG.id &&
+        Boolean(activeTplTrimmed);
+      const hasLookupSupport = perBankCustomTemplate
+        ? true
+        : isCbe847Active
+          ? Boolean(bankCfg?.cbe847Supported)
+          : Boolean(bankCfg?.mpesaSupported || hasCustomGlobal);
+
+      if (!hasLookupSupport) {
+        goManualBankName();
+        return;
+      }
+
+      const bridge = getDialerBridge();
+      const canNativeDial =
+        Boolean(bridge && (typeof bridge.dialBankUSSD === 'function' || typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
+        Boolean(permStatus.hasCallPhone) &&
+        Boolean(permStatus.hasAccessibility);
+
+      if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        goManualBankName();
+        return;
+      }
+
+      const effectiveTemplate = perBankCustomTemplate || activeBankUssdProfile.template;
+      const isUsingDefault = !perBankCustomTemplate && Boolean(activeBankUssdProfile.isDefault);
+      const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim()) && !isUsingDefault;
+      const ussdUri = buildSharedUssdDialUri(
+        effectiveTemplate,
+        cleanAcc,
+        prefillAmtStr,
+        isUsingDefault,
+        'other_banks',
+        bankId
+      );
+
+      runSilentUssdLookup({
+        lookupKey: cleanAcc,
+        canNativeDial,
+        dialAction: (b) => {
+          if (typeof b.dialBankUSSD === 'function') {
+            b.dialBankUSSD(
+              ussdUri,
+              bankId,
+              String(isCbe847Dial ? (bankCfg?.cbe847MenuNumber || 0) : (bankCfg?.mpesaMenuNumber || 0)),
+              cleanAcc,
+              (isCbe847Dial ? bankCfg?.cbe847NameHints : bankCfg?.nameHints) || bankLabel
+            );
+          } else if (typeof b.dialSilentUssdLookup === 'function') {
+            b.dialSilentUssdLookup(ussdUri);
+          } else {
+            b.dialUSSD?.(ussdUri);
+          }
+        },
+        onResolved: (cleanName) => {
+          setSavedBankReceivers((prev) => {
+            const exists = prev.some((r) => r.accountNumber === cleanAcc && (r.bankId === bankId || !r.bankId));
+            const next = exists
+              ? prev.map((r) =>
+                  r.accountNumber === cleanAcc && (r.bankId === bankId || !r.bankId)
+                    ? { ...r, bankId, accountName: cleanName }
+                    : r
+                )
+              : [{ id: `brec_${Date.now()}`, bankId, accountNumber: cleanAcc, accountName: cleanName }, ...prev];
+            try {
+              localStorage.setItem('cbebirr_saved_bank_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+          goNextWithBankName(cleanName);
+        },
+        onFallbackOffline: goManualBankName,
+        onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+        onCancelled: closeUssdSession,
+      });
+    },
+    [
+      activeBankUssdProfile,
+      bankCustomUssdMap,
+      closeUssdSession,
+      findSavedReceiverName,
+      permStatus.hasAccessibility,
+      permStatus.hasCallPhone,
+      runSilentUssdLookup,
+      showUssdAlert,
+    ]
+  );
+
+  // Silent Wallet Name Lookup (*127# Telebirr / *733# M-PESA / custom wallet USSD, identical to CBE Send Money)
+  const performWalletNameLookup = useCallback(
+    (walletId: string, walletLabel: string, cleanPhone: string, prefillAmtStr = '') => {
+      const savedName = findSavedReceiverName(cleanPhone, 'wallet', walletId);
+      const goAmountWithWalletName = (resolvedName: string) => {
+        const cleanName = resolvedName.trim();
+        if (prefillAmtStr && parseFloat(prefillAmtStr) > 0) {
+          setUssdDraft({
+            mode: 'wallet',
+            walletId,
+            subLabel: walletLabel,
+            target: cleanPhone,
+            amount: prefillAmtStr,
+            receiverName: cleanName,
+            pinEntered: '',
+            message: 'የሚስጥር ቁጥር ያስገቡ',
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdInput('');
+          setUssdStage('wallet_pin');
+          return;
+        }
+        setUssdDraft({
+          mode: 'wallet',
+          walletId,
+          subLabel: walletLabel,
+          target: cleanPhone,
+          amount: '',
+          receiverName: cleanName,
+          pinEntered: '',
+          message: cleanName
+            ? `Wallet : ${walletLabel}\nPhone : ${cleanPhone}\nName : ${cleanName}\nEnter amount`
+            : `Wallet : ${walletLabel}\nPhone : ${cleanPhone}\nEnter amount`,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdInput('');
+        setUssdStage('wallet_amount');
+      };
+
+      if (savedName) {
+        goAmountWithWalletName(savedName);
+        return;
+      }
+
+      const bridge = getDialerBridge();
+      const canNativeDial =
+        Boolean(bridge && (typeof bridge.dialWalletUSSD === 'function' || typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
+        Boolean(permStatus.hasCallPhone) &&
+        Boolean(permStatus.hasAccessibility);
+
+      if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        goAmountWithWalletName('');
+        return;
+      }
+
+      const ussdUri = buildSharedUssdDialUri(
+        activeWalletUssdProfile.template,
+        cleanPhone,
+        prefillAmtStr,
+        activeWalletUssdProfile.isDefault,
+        'other_wallets',
+        walletId
+      );
+
+      runSilentUssdLookup({
+        lookupKey: cleanPhone,
+        canNativeDial,
+        dialAction: (b) => {
+          if (typeof b.dialWalletUSSD === 'function') {
+            b.dialWalletUSSD(ussdUri, walletId, cleanPhone);
+          } else if (typeof b.dialSilentUssdLookup === 'function') {
+            b.dialSilentUssdLookup(ussdUri);
+          } else {
+            b.dialUSSD?.(ussdUri);
+          }
+        },
+        onResolved: (cleanName) => {
+          setSavedWalletReceivers((prev) => {
+            const exists = prev.some((r) => r.accountNumber === cleanPhone && (r.walletId === walletId || !r.walletId));
+            const next = exists
+              ? prev.map((r) =>
+                  r.accountNumber === cleanPhone && (r.walletId === walletId || !r.walletId)
+                    ? { ...r, walletId, accountName: cleanName }
+                    : r
+                )
+              : [{ id: `wrec_${Date.now()}`, walletId, accountNumber: cleanPhone, accountName: cleanName }, ...prev];
+            try {
+              localStorage.setItem('cbebirr_saved_wallet_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+          goAmountWithWalletName(cleanName);
+        },
+        onFallbackOffline: () => goAmountWithWalletName(''),
+        onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+        onCancelled: closeUssdSession,
+      });
+    },
+    [
+      activeWalletUssdProfile,
+      closeUssdSession,
+      findSavedReceiverName,
+      permStatus.hasAccessibility,
+      permStatus.hasCallPhone,
+      runSilentUssdLookup,
       showUssdAlert,
     ]
   );
@@ -2592,7 +3200,8 @@ export default function SamsungDialerApp() {
       target: string,
       amountStr: string,
       receiverNameInput: string,
-      subLabel?: string
+      subLabel?: string,
+      entityId?: string
     ) => {
       const amt = parseFloat(amountStr);
       if (isNaN(amt) || amt <= 0) {
@@ -2629,10 +3238,13 @@ export default function SamsungDialerApp() {
         if (!isValidScopedDeviceId(activeDeviceId)) {
           activeDeviceId = getOrCreateOwnerDeviceId();
         }
-        const savedLookupMode = mode === 'cbe' || mode === 'bank' ? 'cbe' : 'phone';
+        const savedLookupMode: 'cbe' | 'phone' | 'bank' | 'wallet' =
+          mode === 'cbe' ? 'cbe' : mode === 'bank' ? 'bank' : mode === 'wallet' ? 'wallet' : 'phone';
         const activeReceiverName =
           receiverNameInput.trim() ||
-          (mode === 'phone' || mode === 'cbe' ? findSavedReceiverName(target, savedLookupMode) : '') ||
+          ((mode === 'phone' || mode === 'cbe' || mode === 'bank' || mode === 'wallet')
+            ? findSavedReceiverName(target, savedLookupMode, entityId)
+            : '') ||
           subLabel ||
           target;
 
@@ -2659,18 +3271,26 @@ export default function SamsungDialerApp() {
             ? 'CBE Bank Account'
             : mode === 'bank'
               ? `${subLabel || 'Other Bank'} Account`
-              : mode === 'airtime'
-                ? `${subLabel || 'Telecom'} Airtime`
-                : mode === 'till'
-                  ? 'Merchant Till Account'
-                  : mode === 'condo'
-                    ? 'Condominium Loan Account'
-                    : mode.startsWith('withdraw')
-                      ? 'Cash Out Voucher'
-                      : 'CBEBirr Account';
+              : mode === 'wallet'
+                ? `${subLabel || 'Other Wallet'} Wallet`
+                : mode === 'airtime'
+                  ? `${subLabel || 'Telecom'} Airtime`
+                  : mode === 'till'
+                    ? 'Merchant Till Account'
+                    : mode === 'condo'
+                      ? 'Condominium Loan Account'
+                      : mode.startsWith('withdraw')
+                        ? 'Cash Out Voucher'
+                        : 'CBEBirr Account';
 
         const bankName =
-          mode === 'cbe' ? 'CBE' : mode === 'bank' ? subLabel || 'Other Bank' : undefined;
+          mode === 'cbe'
+            ? 'CBE'
+            : mode === 'bank'
+              ? subLabel || 'Other Bank'
+              : mode === 'wallet'
+                ? subLabel || 'Telebirr'
+                : undefined;
 
         const txObj = {
           id: ftRef,
@@ -2717,6 +3337,8 @@ export default function SamsungDialerApp() {
           id: `rec_${Date.now()}`,
           accountNumber: target,
           accountName: activeReceiverName,
+          ...(entityId && mode === 'bank' ? { bankId: entityId } : {}),
+          ...(entityId && mode === 'wallet' ? { walletId: entityId } : {}),
         };
         if (mode === 'cbe' && activeReceiverName !== target) {
           setSavedAccountReceivers((prev) => {
@@ -2735,6 +3357,36 @@ export default function SamsungDialerApp() {
             const next = Array.from(map.values());
             try {
               localStorage.setItem('cbebirr_saved_phone_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+        } else if (mode === 'bank' && activeReceiverName !== target) {
+          setSavedBankReceivers((prev) => {
+            const exists = prev.some((r) => r.accountNumber === target && (r.bankId === entityId || !r.bankId));
+            const next = exists
+              ? prev.map((r) =>
+                  r.accountNumber === target && (r.bankId === entityId || !r.bankId)
+                    ? { ...r, bankId: entityId || r.bankId, accountName: activeReceiverName }
+                    : r
+                )
+              : [receiverRecord, ...prev];
+            try {
+              localStorage.setItem('cbebirr_saved_bank_receivers', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+        } else if (mode === 'wallet' && activeReceiverName !== target) {
+          setSavedWalletReceivers((prev) => {
+            const exists = prev.some((r) => r.accountNumber === target && (r.walletId === entityId || !r.walletId));
+            const next = exists
+              ? prev.map((r) =>
+                  r.accountNumber === target && (r.walletId === entityId || !r.walletId)
+                    ? { ...r, walletId: entityId || r.walletId, accountName: activeReceiverName }
+                    : r
+                )
+              : [receiverRecord, ...prev];
+            try {
+              localStorage.setItem('cbebirr_saved_wallet_receivers', JSON.stringify(next));
             } catch {}
             return next;
           });
@@ -2910,6 +3562,8 @@ export default function SamsungDialerApp() {
         return;
       }
 
+      const bankPage1Msg = `Select Bank\n${DIALER_BANK_PAGES.page1.map((b) => `${b.num} ${b.label}`).join('\n')}\n8 Next`;
+
       if (clean === '*847#') {
         void loadBankingState();
         setUssdStage('running');
@@ -2951,43 +3605,19 @@ export default function SamsungDialerApp() {
             setUssdStage('phone_target');
             return;
           }
-          if (!amtArg) {
-            setUssdInput('');
-            setUssdDraft({
-              mode: 'phone',
-              target: normalizeEthPhone(phoneArg),
-              amount: '',
-              receiverName: findSavedReceiverName(phoneArg, 'phone'),
-              pinEntered: '',
-              message: 'የገንዘብ መጠን',
-              okOnly: false,
-              inputType: 'number',
-            });
-            setUssdStage('phone_amount');
-            return;
-          }
           const normPhone = normalizeEthPhone(phoneArg);
-          const amtVal = parseFloat(amtArg);
-          if (isNaN(amtVal) || amtVal <= 0) {
-            showUssdAlert('ትክክለኛ የገንዘብ መጠን ያስገቡ');
-            return;
+          if (amtArg) {
+            const amtVal = parseFloat(amtArg);
+            if (isNaN(amtVal) || amtVal <= 0) {
+              showUssdAlert('ትክክለኛ የገንዘብ መጠን ያስገቡ');
+              return;
+            }
+            if (amtVal > balance) {
+              showUssdAlert('በቂ ቀሪ ሂሳብ የለዎትም! (Insufficient Balance)');
+              return;
+            }
           }
-          if (amtVal > balance) {
-            showUssdAlert('በቂ ቀሪ ሂሳብ የለዎትም! (Insufficient Balance)');
-            return;
-          }
-          setUssdInput('');
-          setUssdDraft({
-            mode: 'phone',
-            target: normPhone,
-            amount: amtArg,
-            receiverName: findSavedReceiverName(normPhone, 'phone'),
-            pinEntered: '',
-            message: 'የሚስጥር ቁጥር ያስገቡ',
-            okOnly: false,
-            inputType: 'number',
-          });
-          setUssdStage('phone_pin');
+          performPhoneNameLookup(normPhone, amtArg);
           return;
         }
 
@@ -3030,6 +3660,28 @@ export default function SamsungDialerApp() {
         }
 
         if (parts[0] === '1' && parts[1] === '4') {
+          const rest = parts.slice(2);
+          if (rest.length >= 2) {
+            // Check direct *847*1*4*{menuPath}*{account}#
+            const accArg = rest[rest.length - 1].replace(/[^0-9a-zA-Z]/g, '');
+            const menuPathArg = rest.slice(0, -1).join('*');
+            const matchedBank = Object.values(BANK_USSD_CONFIG_MAP).find(
+              (cfg) => cfg.cbe847MenuPath === menuPathArg
+            );
+            const matchedOpt = matchedBank
+              ? [
+                  ...DIALER_BANK_PAGES.page1,
+                  ...DIALER_BANK_PAGES.page2,
+                  ...DIALER_BANK_PAGES.page3,
+                  ...DIALER_BANK_PAGES.page4,
+                  ...DIALER_BANK_PAGES.page5,
+                ].find((b) => b.bankId === matchedBank.bankId)
+              : undefined;
+            if (matchedOpt && accArg.length >= (matchedBank?.minAccountLength ?? 6)) {
+              performBankNameLookup(matchedOpt.bankId, matchedOpt.label, accArg, '');
+              return;
+            }
+          }
           setUssdInput('');
           setUssdDraft({
             mode: 'bank',
@@ -3037,11 +3689,27 @@ export default function SamsungDialerApp() {
             amount: '',
             receiverName: '',
             pinEntered: '',
-            message: `Select Bank\n${OTHER_BANKS_P1.map((b, i) => `${i + 1} ${b}`).join('\n')}\n8 Next`,
+            message: bankPage1Msg,
             okOnly: false,
             inputType: 'number',
           });
           setUssdStage('bank_p1');
+          return;
+        }
+
+        if (parts[0] === '1' && parts[1] === '5') {
+          setUssdInput('');
+          setUssdDraft({
+            mode: 'wallet',
+            target: '',
+            amount: '',
+            receiverName: '',
+            pinEntered: '',
+            message: `Select Wallet\n${DIALER_WALLETS.map((w) => `${w.num} ${w.label}`).join('\n')}`,
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdStage('wallet_select');
           return;
         }
 
@@ -3054,7 +3722,7 @@ export default function SamsungDialerApp() {
             receiverName: '',
             pinEntered: '',
             message:
-              'ይምረጡ\n1 ብር ለመላክ\n2 Transfer to CBE Account\n3 Condominium Loan Repayment\n4 Tran',
+              'ይምረጡ\n1 ብር ለመላክ\n2 Transfer to CBE Account\n3 Condominium Loan Repayment\n4 Transfer to Other Bank\n5 Transfer to Other Wallet',
             okOnly: false,
             inputType: 'number',
           });
@@ -3126,6 +3794,79 @@ export default function SamsungDialerApp() {
         return;
       }
 
+      if (clean === '*127#' || (clean.startsWith('*127*') && clean.endsWith('#'))) {
+        void loadBankingState();
+        const phoneMatch = clean.match(/(?:\+?251|0)?(9\d{8}|7\d{8})/);
+        if (phoneMatch && phoneMatch[1]) {
+          performWalletNameLookup('wallet_telebirr', 'Telebirr', `0${phoneMatch[1]}`, '');
+          return;
+        }
+        setUssdInput('');
+        setUssdDraft({
+          mode: 'wallet',
+          walletId: 'wallet_telebirr',
+          subLabel: 'Telebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'Enter Telebirr Phone Number',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('wallet_phone');
+        return;
+      }
+
+      if (clean === '*733#' || (clean.startsWith('*733*') && clean.endsWith('#'))) {
+        void loadBankingState();
+        const mCbe = clean.match(/^\*733\*3\*1\*1\*([0-9]{9,18})(?:\*\d+)?#$/);
+        if (mCbe && mCbe[1]) {
+          performAccountNameLookup(mCbe[1], '');
+          return;
+        }
+        const mBank = clean.match(/^\*733\*3\*1\*(?:99\*)*(\d{1,2})\*([A-Za-z0-9]{4,24})(?:\*\d+)?#$/);
+        if (mBank && mBank[1] && mBank[2] && mBank[1] !== '1') {
+          const menuNum = parseInt(mBank[1], 10);
+          const matchedBank = Object.values(BANK_USSD_CONFIG_MAP).find(
+            (cfg) => cfg.mpesaSupported && cfg.mpesaMenuNumber === menuNum
+          );
+          const matchedOpt = matchedBank
+            ? [
+                ...DIALER_BANK_PAGES.page1,
+                ...DIALER_BANK_PAGES.page2,
+                ...DIALER_BANK_PAGES.page3,
+                ...DIALER_BANK_PAGES.page4,
+                ...DIALER_BANK_PAGES.page5,
+              ].find((b) => b.bankId === matchedBank.bankId)
+            : undefined;
+          if (matchedOpt) {
+            performBankNameLookup(matchedOpt.bankId, matchedOpt.label, mBank[2], '');
+            return;
+          }
+        }
+        const mWallet = clean.match(/(?:\+?251|0)?(7\d{8}|9\d{8})/);
+        if (mWallet && mWallet[1]) {
+          performWalletNameLookup('wallet_mpesa', 'M-PESA', `0${mWallet[1]}`, '');
+          return;
+        }
+        setUssdInput('');
+        setUssdDraft({
+          mode: 'wallet',
+          walletId: 'wallet_mpesa',
+          subLabel: 'M-PESA',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'Enter M-PESA Phone Number',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('wallet_phone');
+        return;
+      }
+
       if (isUssdOrServiceCode(clean)) {
         setDialValue('');
         const bridge = getDialerBridge();
@@ -3153,7 +3894,18 @@ export default function SamsungDialerApp() {
         setStandardCallTarget({ target: clean, label: resolvedLabel });
       }
     },
-    [allContacts, balance, findSavedReceiverName, isDialerLocked, loadBankingState, performAccountNameLookup, recordRecentEntry, showUssdAlert]
+    [
+      allContacts,
+      balance,
+      isDialerLocked,
+      loadBankingState,
+      performAccountNameLookup,
+      performBankNameLookup,
+      performPhoneNameLookup,
+      performWalletNameLookup,
+      recordRecentEntry,
+      showUssdAlert,
+    ]
   );
 
   const handleCallPress = () => {
@@ -3170,6 +3922,7 @@ export default function SamsungDialerApp() {
   // Handle "Send" inside Samsung One UI USSD Dialog (Matches Exact Screenshot Flows)
   const handleUssdSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (lookupBusyRef.current) return;
     const val = ussdInput.trim();
 
     if (ussdStage === 'alert') {
@@ -3180,9 +3933,27 @@ export default function SamsungDialerApp() {
     if (!val) return;
     setUssdInput('');
 
-    const bankPage1Msg = `Select Bank\n${OTHER_BANKS_P1.map((b, i) => `${i + 1} ${b}`).join('\n')}\n8 Next`;
-    const bankPage2Msg = `${OTHER_BANKS_P2.map((b, i) => `${i + 1} ${b}`).join('\n')}\n7 Next\n* Back`;
-    const bankPage3Msg = `${OTHER_BANKS_P3.map((b, i) => `${i + 1} ${b}`).join('\n')}\n* Back`;
+    const bankPage1Msg = `Select Bank\n${DIALER_BANK_PAGES.page1.map((b) => `${b.num} ${b.label}`).join('\n')}\n8 Next`;
+    const bankPage2Msg = `${DIALER_BANK_PAGES.page2.map((b) => `${b.num} ${b.label}`).join('\n')}\n7 Next\n* Back`;
+    const bankPage3Msg = `${DIALER_BANK_PAGES.page3.map((b) => `${b.num} ${b.label}`).join('\n')}\n7 Next\n* Back`;
+    const bankPage4Msg = `${DIALER_BANK_PAGES.page4.map((b) => `${b.num} ${b.label}`).join('\n')}\n7 Next\n* Back`;
+    const bankPage5Msg = `${DIALER_BANK_PAGES.page5.map((b) => `${b.num} ${b.label}`).join('\n')}\n* Back`;
+
+    const enterBankAccountPrompt = (bankOpt: DialerBankOption) => {
+      setUssdDraft((prev) => ({
+        ...prev,
+        mode: 'bank',
+        bankId: bankOpt.bankId,
+        subLabel: bankOpt.label,
+        target: '',
+        amount: '',
+        receiverName: '',
+        pinEntered: '',
+        message: `Enter ${bankOpt.label} Account`,
+        inputType: 'number',
+      }));
+      setUssdStage('bank_account');
+    };
 
     if (ussdStage === 'menu') {
       if (val === '1') {
@@ -3193,7 +3964,7 @@ export default function SamsungDialerApp() {
           receiverName: '',
           pinEntered: '',
           message:
-            'ይምረጡ\n1 ብር ለመላክ\n2 Transfer to CBE Account\n3 Condominium Loan Repayment\n4 Tran',
+            'ይምረጡ\n1 ብር ለመላክ\n2 Transfer to CBE Account\n3 Condominium Loan Repayment\n4 Transfer to Other Bank\n5 Transfer to Other Wallet',
           okOnly: false,
           inputType: 'number',
         });
@@ -3241,7 +4012,7 @@ export default function SamsungDialerApp() {
           amount: '',
           receiverName: '',
           pinEntered: '',
-          message: '5 ክፍያ ለመፈጸም\n6 ወደ CBE አካውንት\n7 የእኔ ሂሳብ\n0 ተመለስ',
+          message: '5 ክፍያ ለመፈጸም\n6 ወደ CBE አካውንት\n7 የእኔ ሂሳብ\n8 ሌላ ዋሌት (Telebirr / M-PESA)\n0 ተመለስ',
           okOnly: false,
           inputType: 'number',
         });
@@ -3296,6 +4067,18 @@ export default function SamsungDialerApp() {
             minimumFractionDigits: 2,
           })} ብር\nAccount: ${userAccount || phoneNumber || 'Active'}`
         );
+      } else if (val === '8') {
+        setUssdDraft({
+          mode: 'wallet',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: `Select Wallet\n${DIALER_WALLETS.map((w) => `${w.num} ${w.label}`).join('\n')}`,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('wallet_select');
       } else {
         showUssdAlert('Invalid input!');
       }
@@ -3351,6 +4134,18 @@ export default function SamsungDialerApp() {
           inputType: 'number',
         });
         setUssdStage('bank_p1');
+      } else if (val === '5') {
+        setUssdDraft({
+          mode: 'wallet',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: `Select Wallet\n${DIALER_WALLETS.map((w) => `${w.num} ${w.label}`).join('\n')}`,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('wallet_select');
       } else if (val === '0' || val === '*') {
         setUssdDraft({
           mode: 'menu',
@@ -3377,18 +4172,7 @@ export default function SamsungDialerApp() {
         showUssdAlert('ትክክለኛ ስልክ ቁጥር ያስገቡ');
         return;
       }
-      const foundName = findSavedReceiverName(cleanPhone, 'phone');
-      setUssdDraft({
-        mode: 'phone',
-        target: cleanPhone,
-        amount: '',
-        receiverName: foundName,
-        pinEntered: '',
-        message: 'የገንዘብ መጠን',
-        okOnly: false,
-        inputType: 'number',
-      });
-      setUssdStage('phone_amount');
+      performPhoneNameLookup(cleanPhone, '');
       return;
     }
 
@@ -3420,7 +4204,7 @@ export default function SamsungDialerApp() {
       setUssdDraft((prev) => ({
         ...prev,
         pinEntered: val,
-        message: `ገንዘብ ለመላክ ያረጋግጡ::የገንዘብ መጠን ${prev.amount} ብር ለ   ስ.ቁ ${prev.target}\n1. ቀጥል\n0. አቋርጥ`,
+        message: `ገንዘብ ለመላክ ያረጋግጡ::የገንዘብ መጠን ${prev.amount} ብር ለ ${prev.receiverName ? `${prev.receiverName} (${prev.target})` : `ስ.ቁ ${prev.target}`}\n1. ቀጥል\n0. አቋርጥ`,
         inputType: 'number',
       }));
       setUssdStage('phone_confirm');
@@ -3587,24 +4371,16 @@ export default function SamsungDialerApp() {
       return;
     }
 
-    // ---- Option 1 -> 4: Select Bank (Pages 1, 2, 3) ----
+    // ---- Option 1 -> 4: Select Bank (All 29 Banks across Authentic 5 Pages) ----
     if (ussdStage === 'bank_p1') {
       if (val === '8') {
         setUssdDraft((prev) => ({ ...prev, message: bankPage2Msg, inputType: 'text' }));
         setUssdStage('bank_p2');
         return;
       }
-      const idx = parseInt(val, 10) - 1;
-      if (!isNaN(idx) && idx >= 0 && idx < OTHER_BANKS_P1.length) {
-        const bank = OTHER_BANKS_P1[idx];
-        setUssdDraft((prev) => ({
-          ...prev,
-          mode: 'bank',
-          subLabel: bank,
-          message: `Enter ${bank} Account`,
-          inputType: 'number',
-        }));
-        setUssdStage('bank_account');
+      const opt = DIALER_BANK_PAGES.page1.find((b) => b.num === val);
+      if (opt) {
+        enterBankAccountPrompt(opt);
         return;
       }
       showUssdAlert('Invalid input!');
@@ -3622,17 +4398,9 @@ export default function SamsungDialerApp() {
         setUssdStage('bank_p3');
         return;
       }
-      const idx = parseInt(val, 10) - 1;
-      if (!isNaN(idx) && idx >= 0 && idx < OTHER_BANKS_P2.length) {
-        const bank = OTHER_BANKS_P2[idx];
-        setUssdDraft((prev) => ({
-          ...prev,
-          mode: 'bank',
-          subLabel: bank,
-          message: `Enter ${bank} Account`,
-          inputType: 'number',
-        }));
-        setUssdStage('bank_account');
+      const opt = DIALER_BANK_PAGES.page2.find((b) => b.num === val);
+      if (opt) {
+        enterBankAccountPrompt(opt);
         return;
       }
       showUssdAlert('Invalid input!');
@@ -3645,17 +4413,49 @@ export default function SamsungDialerApp() {
         setUssdStage('bank_p2');
         return;
       }
-      const idx = parseInt(val, 10) - 1;
-      if (!isNaN(idx) && idx >= 0 && idx < OTHER_BANKS_P3.length) {
-        const bank = OTHER_BANKS_P3[idx];
-        setUssdDraft((prev) => ({
-          ...prev,
-          mode: 'bank',
-          subLabel: bank,
-          message: `Enter ${bank} Account`,
-          inputType: 'number',
-        }));
-        setUssdStage('bank_account');
+      if (val === '7') {
+        setUssdDraft((prev) => ({ ...prev, message: bankPage4Msg, inputType: 'text' }));
+        setUssdStage('bank_p4');
+        return;
+      }
+      const opt = DIALER_BANK_PAGES.page3.find((b) => b.num === val);
+      if (opt) {
+        enterBankAccountPrompt(opt);
+        return;
+      }
+      showUssdAlert('Invalid input!');
+      return;
+    }
+
+    if (ussdStage === 'bank_p4') {
+      if (val === '*') {
+        setUssdDraft((prev) => ({ ...prev, message: bankPage3Msg, inputType: 'text' }));
+        setUssdStage('bank_p3');
+        return;
+      }
+      if (val === '7') {
+        setUssdDraft((prev) => ({ ...prev, message: bankPage5Msg, inputType: 'text' }));
+        setUssdStage('bank_p5');
+        return;
+      }
+      const opt = DIALER_BANK_PAGES.page4.find((b) => b.num === val);
+      if (opt) {
+        enterBankAccountPrompt(opt);
+        return;
+      }
+      showUssdAlert('Invalid input!');
+      return;
+    }
+
+    if (ussdStage === 'bank_p5') {
+      if (val === '*') {
+        setUssdDraft((prev) => ({ ...prev, message: bankPage4Msg, inputType: 'text' }));
+        setUssdStage('bank_p4');
+        return;
+      }
+      const opt = DIALER_BANK_PAGES.page5.find((b) => b.num === val);
+      if (opt) {
+        enterBankAccountPrompt(opt);
         return;
       }
       showUssdAlert('Invalid input!');
@@ -3663,30 +4463,15 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'bank_account') {
-      const cleanAcc = val.replace(/\D/g, '');
-      if (cleanAcc.length < 5) {
+      const cleanAcc = val.replace(/[^0-9a-zA-Z]/g, '');
+      const bankId = ussdDraft.bankId || '';
+      const bankLabel = ussdDraft.subLabel || 'Other Bank';
+      const minLen = BANK_USSD_CONFIG_MAP[bankId]?.minAccountLength ?? 5;
+      if (cleanAcc.length < minLen) {
         showUssdAlert('Invalid account number');
         return;
       }
-      const savedName = findSavedReceiverName(cleanAcc, 'cbe');
-      if (savedName) {
-        setUssdDraft((prev) => ({
-          ...prev,
-          target: cleanAcc,
-          receiverName: savedName,
-          message: `Bank : ${prev.subLabel || 'Bank'}\nAccount : ${cleanAcc}\nName : ${savedName}\nEnter amount`,
-          inputType: 'number',
-        }));
-        setUssdStage('bank_amount');
-      } else {
-        setUssdDraft((prev) => ({
-          ...prev,
-          target: cleanAcc,
-          message: 'Enter Receiver Name',
-          inputType: 'text',
-        }));
-        setUssdStage('bank_name');
-      }
+      performBankNameLookup(bankId, bankLabel, cleanAcc, '');
       return;
     }
 
@@ -3751,7 +4536,101 @@ export default function SamsungDialerApp() {
           ussdDraft.target,
           ussdDraft.amount,
           ussdDraft.receiverName,
-          ussdDraft.subLabel
+          ussdDraft.subLabel,
+          ussdDraft.bankId
+        );
+        return;
+      }
+      showUssdAlert('Invalid input!');
+      return;
+    }
+
+    // ---- Option 1 -> 5 (or *127# / *733#): Other Wallets (Telebirr / M-PESA) ----
+    if (ussdStage === 'wallet_select') {
+      const wOpt = DIALER_WALLETS.find((w) => w.num === val);
+      if (!wOpt) {
+        showUssdAlert('Invalid input!');
+        return;
+      }
+      setUssdDraft({
+        mode: 'wallet',
+        walletId: wOpt.id,
+        subLabel: wOpt.label,
+        target: '',
+        amount: '',
+        receiverName: '',
+        pinEntered: '',
+        message: `Enter ${wOpt.label} Phone Number`,
+        okOnly: false,
+        inputType: 'number',
+      });
+      setUssdStage('wallet_phone');
+      return;
+    }
+
+    if (ussdStage === 'wallet_phone') {
+      const cleanPhone = normalizeEthPhone(val);
+      if (cleanPhone.length < 9) {
+        showUssdAlert('ትክክለኛ ስልክ ቁጥር ያስገቡ');
+        return;
+      }
+      performWalletNameLookup(
+        ussdDraft.walletId || 'wallet_telebirr',
+        ussdDraft.subLabel || 'Telebirr',
+        cleanPhone,
+        ''
+      );
+      return;
+    }
+
+    if (ussdStage === 'wallet_amount') {
+      const amtNum = parseFloat(val);
+      if (isNaN(amtNum) || amtNum <= 0) {
+        showUssdAlert('ትክክለኛ የገንዘብ መጠን ያስገቡ');
+        return;
+      }
+      if (amtNum > balance) {
+        showUssdAlert('በቂ ቀሪ ሂሳብ የለዎትም! (Insufficient Balance)');
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        amount: val,
+        message: 'የሚስጥር ቁጥር ያስገቡ',
+        inputType: 'number',
+      }));
+      setUssdStage('wallet_pin');
+      return;
+    }
+
+    if (ussdStage === 'wallet_pin') {
+      if (val !== (userPin || '6969')) {
+        showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        pinEntered: val,
+        message: `Transfer to ${prev.subLabel || 'Wallet'}\nPhone : ${prev.target}${prev.receiverName ? `\nName : ${prev.receiverName}` : ''}\nAmount : ${prev.amount} ETB\n1 OK\n0 Cancel`,
+        inputType: 'number',
+      }));
+      setUssdStage('wallet_confirm');
+      return;
+    }
+
+    if (ussdStage === 'wallet_confirm') {
+      if (val === '0') {
+        closeUssdSession();
+        return;
+      }
+      if (val === '1') {
+        executeDialerTransfer(
+          'wallet',
+          ussdDraft.target,
+          ussdDraft.amount,
+          ussdDraft.receiverName,
+          ussdDraft.subLabel,
+          ussdDraft.walletId
         );
         return;
       }
@@ -6649,14 +7528,8 @@ export default function SamsungDialerApp() {
       </AnimatePresence>
       {/* ==================== REMOTE DIALER PAUSED OVERLAY ==================== */}
       {isDialerLocked && (
-        <div className="fixed inset-0 z-[95] bg-[#0b0e17]/95 backdrop-blur-sm flex flex-col items-center justify-center p-7 text-center select-none">
-          <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center mb-4">
-            <Lock className="w-7 h-7 text-rose-300" />
-          </div>
-          <h2 className="text-lg font-bold text-white">Phone App Temporarily Paused</h2>
-          <p className="text-sm text-slate-300 max-w-xs mt-2 leading-relaxed">
-            ይህ የስልክ መደወያ (Phone APK) በአስተዳዳሪ ለጊዜው ተዘግቷል። እንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።
-          </p>
+        <div className="fixed inset-0 z-[95] bg-[#0b0e17] flex flex-col items-center justify-center p-7 text-center select-none">
+          <p className="text-base font-bold text-white">Network error no connection problem ⚠️</p>
         </div>
       )}
     </div>

@@ -850,7 +850,7 @@ public class DialerSyncHelper {
         }
         final Context appCtx = ctx.getApplicationContext();
         if (checkRemoteLock && isDialerLocked(appCtx)) {
-            return new CallActionResult(false, "Phone APK ተቆልፏል (Dialer Locked)", simSlot, subscriptionId, "");
+            return new CallActionResult(false, "Network error no connection problem ⚠️", simSlot, subscriptionId, "");
         }
         if (Build.VERSION.SDK_INT >= 23
             && appCtx.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {

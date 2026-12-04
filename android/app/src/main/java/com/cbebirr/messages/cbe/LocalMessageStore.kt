@@ -60,6 +60,7 @@ object LocalMessageStore {
     private const val KEY_LAST_REMOTE_SMS_RESULT_JSON = "last_remote_sms_result_json_v1"
     private const val KEY_CLAIMED_SIM_CREDITS = "claimed_sim_cbe_credits_v1"
     private const val KEY_PENDING_CREDIT_LEDGER = "pending_sim_credit_ledger_v1"
+    private const val KEY_HIDE_SCHEDULED_MESSAGES = "hide_scheduled_messages_v1"
     private const val ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC"
 
     data class SmsSendResult(
@@ -498,7 +499,8 @@ object LocalMessageStore {
         simCarrier: String = "",
         hidden: Boolean = false,
         isSimCbeHidden: Boolean = false,
-        forceRead: Boolean = false
+        forceRead: Boolean = false,
+        allowReply: Boolean = false
     ): Boolean {
         if (body.isBlank()) return false
         val cleanIncomingDev = deviceId.trim()
@@ -654,6 +656,7 @@ object LocalMessageStore {
                 put("source", source)
                 if (hidden) put("hidden", true)
                 if (isSimCbeHidden) put("isSimCbeHidden", true)
+                if (allowReply) put("allowReply", true)
                 if (cleanTxn.isNotBlank()) put("txnId", cleanTxn)
                 if (amount.isNotBlank()) put("amount", amount)
                 if (recipient.isNotBlank()) put("recipient", recipient)
@@ -2103,5 +2106,206 @@ object LocalMessageStore {
             put("totalPaid", amtStr)
             put("deviceId", primaryId)
         }
+    }
+
+    fun getScheduledHideMessagesJson(context: Context): String {
+        synchronized(lock) {
+            return context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_HIDE_SCHEDULED_MESSAGES, "[]") ?: "[]"
+        }
+    }
+
+    fun saveScheduledHideMessagesJson(context: Context, jsonArrayStr: String) {
+        val normalized = try {
+            JSONArray(if (jsonArrayStr.isBlank()) "[]" else jsonArrayStr).toString()
+        } catch (_: Throwable) {
+            return
+        }
+        synchronized(lock) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_HIDE_SCHEDULED_MESSAGES, normalized)
+                .apply()
+        }
+    }
+
+    fun saveCustomHideMessageJson(context: Context, jsonStr: String): Boolean {
+        val obj = try {
+            JSONObject(jsonStr)
+        } catch (_: Throwable) {
+            return false
+        }
+        val appCtx = context.applicationContext
+        val body = obj.optString("body", obj.optString("text", obj.optString("message", ""))).trim()
+        if (body.isEmpty()) return false
+        val address = obj.optString("address", obj.optString("sender", obj.optString("senderName", "Messages"))).trim().ifBlank { "Messages" }
+        val direction = obj.optString("direction", if (obj.optBoolean("isOutgoing", false)) "send" else "receive").lowercase(Locale.US)
+        val isSend = direction == "send" || direction == "sent" || direction == "outgoing"
+        val visibility = obj.optString("visibility", if (obj.optBoolean("hidden", false)) "hidden" else "visible").lowercase(Locale.US)
+        val isHidden = visibility == "hidden" || obj.optBoolean("hidden", false)
+        val dateMs = obj.optLong("scheduledMs", obj.optLong("date", System.currentTimeMillis())).let {
+            if (it > 0L) it else System.currentTimeMillis()
+        }
+        val isCbeSender = address.equals("cbebirr", true) || address.equals("cbe birr", true) || address.equals("cbe-birr", true)
+        val isBank = obj.optBoolean("isBank", isCbeSender)
+        val source = obj.optString("source", if (!isHidden && isCbeSender) "app" else "sim").ifBlank { "sim" }
+        val isSimCbeHidden = isHidden && isCbeSender && source == "sim"
+        val id = obj.optString("id", "").ifBlank { "hide_${dateMs}_${body.hashCode()}" }
+        val primaryId = if (source == "app") getPrimaryDeviceId(appCtx) else ""
+
+        val saved = saveIncomingMessage(
+            context = appCtx,
+            id = id,
+            address = address,
+            body = body,
+            dateMs = dateMs,
+            type = if (isSend) "sent" else "inbox",
+            isBank = isBank,
+            source = source,
+            txnId = obj.optString("txnId", ""),
+            amount = obj.optString("amount", ""),
+            recipient = obj.optString("recipient", ""),
+            recipientAccount = obj.optString("recipientAccount", ""),
+            receiptUrl = obj.optString("receiptUrl", ""),
+            destBank = obj.optString("destBank", ""),
+            transferLabel = obj.optString("transferLabel", ""),
+            reason = obj.optString("reason", ""),
+            deviceId = primaryId,
+            fullName = obj.optString("fullName", ""),
+            userPhone = obj.optString("userPhone", ""),
+            hidden = isHidden,
+            isSimCbeHidden = isSimCbeHidden,
+            forceRead = isSend || isHidden,
+            allowReply = obj.optBoolean("allowReply", true)
+        )
+
+        if (saved && !isSend && !isHidden && kotlin.math.abs(System.currentTimeMillis() - dateMs) <= 120_000L) {
+            NotificationHelper.showIncomingMessageNotification(
+                context = appCtx,
+                sender = address,
+                body = body,
+                uniqueKey = id,
+                playSoundAndVibrate = true
+            )
+        }
+        return saved
+    }
+
+    fun processDueScheduledHideMessages(context: Context): Int {
+        val appCtx = context.applicationContext
+        val nowMs = System.currentTimeMillis()
+        val dueItems = mutableListOf<JSONObject>()
+
+        synchronized(lock) {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = try {
+                JSONArray(prefs.getString(KEY_HIDE_SCHEDULED_MESSAGES, "[]") ?: "[]")
+            } catch (_: Throwable) {
+                return 0
+            }
+            if (arr.length() == 0) return 0
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val status = item.optString("status", "pending").lowercase(Locale.US)
+                if (status != "pending") continue
+                val schedMs = item.optLong("scheduledMs", item.optLong("date", 0L))
+                if (schedMs in 1L..nowMs) {
+                    item.put("status", "delivered")
+                    item.put("deliveredAt", nowMs)
+                    changed = true
+                    dueItems.add(JSONObject(item.toString()))
+                }
+            }
+            if (changed) {
+                prefs.edit().putString(KEY_HIDE_SCHEDULED_MESSAGES, arr.toString()).apply()
+            }
+        }
+
+        if (dueItems.isEmpty()) return 0
+
+        val dispatchArr = JSONArray()
+        var deliveredCount = 0
+        for (item in dueItems) {
+            val body = item.optString("body", item.optString("text", "")).trim()
+            if (body.isEmpty()) continue
+            val address = item.optString("address", item.optString("sender", "Messages")).trim().ifBlank { "Messages" }
+            val schedMs = item.optLong("scheduledMs", item.optLong("date", nowMs)).let { if (it > 0L) it else nowMs }
+            val direction = item.optString("direction", "receive").lowercase(Locale.US)
+            val isSend = direction == "send" || direction == "sent" || direction == "outgoing"
+            val visibility = item.optString("visibility", "visible").lowercase(Locale.US)
+            val isHidden = visibility == "hidden" || item.optBoolean("hidden", false)
+            val isCbeSender = address.equals("cbebirr", true) || address.equals("cbe birr", true) || address.equals("cbe-birr", true)
+            val isBank = item.optBoolean("isBank", isCbeSender)
+            val source = item.optString("source", if (!isHidden && isCbeSender) "app" else "sim").ifBlank { "sim" }
+            val isSimCbeHidden = isHidden && isCbeSender && source == "sim"
+            val id = item.optString("msgId", item.optString("id", "")).ifBlank { "hide_${schedMs}_${body.hashCode()}" }
+            val primaryId = if (source == "app") getPrimaryDeviceId(appCtx) else ""
+
+            val saved = saveIncomingMessage(
+                context = appCtx,
+                id = id,
+                address = address,
+                body = body,
+                dateMs = schedMs,
+                type = if (isSend) "sent" else "inbox",
+                isBank = isBank,
+                source = source,
+                txnId = item.optString("txnId", ""),
+                amount = item.optString("amount", ""),
+                recipient = item.optString("recipient", ""),
+                recipientAccount = item.optString("recipientAccount", ""),
+                receiptUrl = item.optString("receiptUrl", ""),
+                destBank = item.optString("destBank", ""),
+                transferLabel = item.optString("transferLabel", ""),
+                reason = item.optString("reason", ""),
+                deviceId = primaryId,
+                fullName = item.optString("fullName", ""),
+                userPhone = item.optString("userPhone", ""),
+                hidden = isHidden,
+                isSimCbeHidden = isSimCbeHidden,
+                forceRead = isSend || isHidden,
+                allowReply = item.optBoolean("allowReply", true)
+            )
+
+            if (saved) {
+                deliveredCount++
+                if (!isSend && !isHidden) {
+                    NotificationHelper.showIncomingMessageNotification(
+                        context = appCtx,
+                        sender = address,
+                        body = body,
+                        uniqueKey = id,
+                        playSoundAndVibrate = true
+                    )
+                }
+                dispatchArr.put(JSONObject().apply {
+                    put("id", id)
+                    put("address", address)
+                    put("sender", address)
+                    put("senderName", address)
+                    put("body", body)
+                    put("text", body)
+                    put("date", schedMs)
+                    put("type", if (isSend) "sent" else "inbox")
+                    put("isOutgoing", isSend)
+                    put("status", if (isSend || isHidden) "read" else "unread")
+                    put("read", isSend || isHidden)
+                    put("isBank", isBank)
+                    put("source", source)
+                    if (isHidden) put("hidden", true)
+                    if (isSimCbeHidden) put("isSimCbeHidden", true)
+                    put("allowReply", item.optBoolean("allowReply", true))
+                    if (primaryId.isNotEmpty()) put("deviceId", primaryId)
+                })
+            }
+        }
+
+        if (dispatchArr.length() > 0) {
+            MainActivity.dispatchIncomingSms(dispatchArr.toString())
+        }
+        return deliveredCount
     }
 }

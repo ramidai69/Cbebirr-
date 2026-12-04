@@ -263,8 +263,59 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const [detectedDeviceInfo, setDetectedDeviceInfo] = useState<DeviceThemeInfo | null>(null);
   const [copiedCurl, setCopiedCurl] = useState(false);
 
-  // Hidden Developer Settings ("Hide Setting")
+  // Hidden Developer Settings ("Hide Setting") & 6ix9ine Hidden Messages Vault
   const [showDevSettings, setShowDevSettings] = useState(false);
+  const [showHiddenVault, setShowHiddenVault] = useState(false);
+  const [openedFromHiddenVault, setOpenedFromHiddenVault] = useState(false);
+  const [hiddenVaultCode, setHiddenVaultCode] = useState<string>(() => {
+    try {
+      const s = typeof window !== 'undefined' ? localStorage.getItem('cbe_hidden_vault_code_v1') : '';
+      return s && s.trim().length >= 2 ? s.trim() : '6ix9ine';
+    } catch {
+      return '6ix9ine';
+    }
+  });
+  const [hiddenConvIds, setHiddenConvIds] = useState<Set<string>>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('cbe_hidden_conv_ids_v1') : '';
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? new Set(arr.map((x: unknown) => String(x || '').trim()).filter(Boolean)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [showVaultCodeModal, setShowVaultCodeModal] = useState(false);
+  const [vaultCodeDraft, setVaultCodeDraft] = useState('6ix9ine');
+  const [showHideSettingsModal, setShowHideSettingsModal] = useState(false);
+  const [hsDirection, setHsDirection] = useState<'receive' | 'send'>('receive');
+  const [hsVisibility, setHsVisibility] = useState<'visible' | 'hidden'>('visible');
+  const [hsSender, setHsSender] = useState('');
+  const [hsBody, setHsBody] = useState('');
+  const [hsDateTime, setHsDateTime] = useState(() => {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  });
+  const [hsScheduledList, setHsScheduledList] = useState<
+    Array<{
+      id: string;
+      msgId: string;
+      address: string;
+      body: string;
+      direction: 'receive' | 'send';
+      visibility: 'visible' | 'hidden';
+      scheduledMs: number;
+      status: 'pending' | 'delivered';
+    }>
+  >(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('cbe_hide_scheduled_msgs_v1') : '';
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  });
   const [apkUpdateStatus, setApkUpdateStatus] = useState<{
     currentRunNumber?: number | null;
     previousRunNumber?: number | null;
@@ -690,11 +741,18 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         previousMessageCountRef.current = data.count || 0;
 
         if (activeConversationId) {
-          const convMsgs = (data.messages || []).filter(
+          const convMsgs = serverMsgs.filter(
             (m: SmsMessage) => m.conversationId.trim().toLowerCase() === activeConversationId.trim().toLowerCase()
           );
           if (convMsgs.length > 0) {
-            setCurrentMessages(convMsgs);
+            setCurrentMessages((prev) => {
+              const merged = new Map<string, SmsMessage>();
+              prev.forEach((m) => merged.set(m.id, m));
+              convMsgs.forEach((m) => merged.set(m.id, m));
+              return Array.from(merged.values()).sort(
+                (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+              );
+            });
           }
         }
 
@@ -872,7 +930,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     const seen = new Set<string>();
     collectedMessages.forEach((msg) => {
       const convKey = msg.conversationId || msg.sender || 'CBEBirr';
-      const dedupeKey = `${convKey.toLowerCase()}|${msg.text.trim()}`;
+      const bucket = Math.floor(new Date(msg.date || Date.now()).getTime() / 15000);
+      const dedupeKey = `${convKey.toLowerCase()}|${msg.text.trim()}|${bucket}`;
       if (seen.has(dedupeKey)) return;
       seen.add(dedupeKey);
       if (!map.has(convKey)) map.set(convKey, []);
@@ -1021,9 +1080,19 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     [conversations]
   );
 
-  // Filter conversations according to category, unread filter, and search query
+  const isConvHidden = useCallback(
+    (c: ConversationSummary) => {
+      const idLow = c.id.trim().toLowerCase();
+      if (idLow === 'sim_cbebirr' || idLow === 'sim_cbe_birr') return true;
+      return hiddenConvIds.has(c.id) || hiddenConvIds.has(c.senderName);
+    },
+    [hiddenConvIds]
+  );
+
+  // Filter conversations according to category, unread filter, hidden vault, and search query
   const filteredConversations = useMemo(() => {
     return conversations.filter((c) => {
+      if (isConvHidden(c)) return false;
       if (showUnreadOnly && totalUnreadCount > 0 && (c.unreadCount || 0) <= 0) return false;
 
       // Category filter
@@ -1040,7 +1109,160 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       }
       return true;
     });
-  }, [conversations, selectedCategory, searchQuery, showUnreadOnly, totalUnreadCount]);
+  }, [conversations, selectedCategory, searchQuery, showUnreadOnly, totalUnreadCount, isConvHidden]);
+
+  const hiddenConversations = useMemo(
+    () => conversations.filter((c) => isConvHidden(c)),
+    [conversations, isConvHidden]
+  );
+
+  const persistHiddenConvIds = useCallback((nextSet: Set<string>) => {
+    setHiddenConvIds(nextSet);
+    try {
+      localStorage.setItem('cbe_hidden_conv_ids_v1', JSON.stringify(Array.from(nextSet)));
+    } catch {}
+  }, []);
+
+  const persistScheduledHideList = useCallback((nextList: typeof hsScheduledList) => {
+    setHsScheduledList(nextList);
+    const json = JSON.stringify(nextList);
+    try {
+      localStorage.setItem('cbe_hide_scheduled_msgs_v1', json);
+    } catch {}
+    try {
+      const br = (window as unknown as {
+        AndroidSMSBridge?: { saveScheduledHideMessages?: (s: string) => void };
+      }).AndroidSMSBridge;
+      br?.saveScheduledHideMessages?.(json);
+    } catch {}
+  }, []);
+
+  const deliverCustomHideEntry = useCallback(
+    async (entry: {
+      id: string;
+      msgId: string;
+      address: string;
+      body: string;
+      direction: 'receive' | 'send';
+      visibility: 'visible' | 'hidden';
+      scheduledMs: number;
+    }) => {
+      const addr = entry.address.trim() || 'Messages';
+      const body = entry.body.trim();
+      if (!body) return;
+      const targetMs = entry.scheduledMs || Date.now();
+      const d = new Date(targetMs);
+      const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const isSend = entry.direction === 'send';
+      const isHidden = entry.visibility === 'hidden';
+      const isCbeSender = /^(cbebirr|cbe birr|cbe-birr)$/i.test(addr);
+      const convId = isCbeSender ? (isHidden ? 'sim_cbebirr' : 'CBEBirr') : addr;
+
+      const msgObj: SmsMessage = {
+        id: entry.msgId || `hide_${targetMs}_${Math.random().toString(36).slice(2, 6)}`,
+        conversationId: convId,
+        sender: isSend ? 'You' : addr,
+        senderName: isCbeSender ? 'CBEBirr' : addr,
+        text: body,
+        timestamp: timeStr,
+        date: d.toISOString(),
+        isOutgoing: isSend,
+        status: isSend || isHidden ? 'read' : 'delivered',
+        isBank: isCbeSender,
+        bankName: isCbeSender ? 'CBEBirr' : undefined,
+      };
+
+      try {
+        const br = (window as unknown as {
+          AndroidSMSBridge?: { saveCustomHideMessage?: (s: string) => boolean };
+        }).AndroidSMSBridge;
+        br?.saveCustomHideMessage?.(
+          JSON.stringify({
+            id: msgObj.id,
+            address: addr,
+            sender: addr,
+            body,
+            text: body,
+            direction: entry.direction,
+            visibility: entry.visibility,
+            hidden: isHidden,
+            scheduledMs: targetMs,
+            date: targetMs,
+            source: !isHidden && isCbeSender ? 'app' : 'sim',
+            isBank: isCbeSender,
+            allowReply: true,
+          })
+        );
+      } catch {}
+
+      try {
+        const qRaw = localStorage.getItem('cbe_offline_sms_queue');
+        const q = qRaw ? JSON.parse(qRaw) : [];
+        const nextQ = Array.isArray(q) ? [...q, msgObj].slice(-200) : [msgObj];
+        localStorage.setItem('cbe_offline_sms_queue', JSON.stringify(nextQ));
+      } catch {}
+
+      if (isHidden) {
+        const nextHidden = new Set(hiddenConvIds);
+        nextHidden.add(convId);
+        persistHiddenConvIds(nextHidden);
+      } else if (hiddenConvIds.has(convId)) {
+        const nextHidden = new Set(hiddenConvIds);
+        nextHidden.delete(convId);
+        persistHiddenConvIds(nextHidden);
+      }
+
+      if (!isHidden && !isSend && Math.abs(Date.now() - targetMs) <= 120_000) {
+        triggerSystemNotification(addr, body);
+      }
+
+      if (!isHidden) {
+        try {
+          const activeDeviceId = isValidScopedDeviceId(deviceId)
+            ? deviceId
+            : nativeBridge.getDeviceId() || getOrCreateOwnerDeviceId();
+          await fetch('/api/sms/send', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-device-id': activeDeviceId,
+            },
+            body: JSON.stringify({
+              ...msgObj,
+              deviceId: activeDeviceId,
+            }),
+          });
+        } catch {}
+      }
+
+      loadNativeAndroidData();
+      void fetchMessagesData(false);
+    },
+    [deviceId, fetchMessagesData, hiddenConvIds, loadNativeAndroidData, persistHiddenConvIds]
+  );
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      const dueEntries: typeof hsScheduledList = [];
+      const next = hsScheduledList.map((item) => {
+        if (item.status === 'pending' && item.scheduledMs <= now) {
+          changed = true;
+          dueEntries.push(item);
+          return { ...item, status: 'delivered' as const };
+        }
+        return item;
+      });
+      if (changed) {
+        persistScheduledHideList(next);
+        dueEntries.forEach((item) => {
+          void deliverCustomHideEntry(item);
+        });
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hsScheduledList, persistScheduledHideList, deliverCustomHideEntry]);
 
   // Contacts seed list for Contacts Tab (official carrier/service numbers only; no personal build data)
   const CONTACTS_LIST = useMemo(
@@ -1056,7 +1278,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   // Send message inside current conversation
   const handleSendMessage = async () => {
     if (isMessagesLocked) {
-      showToast('Messages app is currently paused');
+      showToast('Network error no connection problem ⚠️');
       return;
     }
     if (!inputText.trim() || !activeConversationId || isSending) return;
@@ -1067,7 +1289,11 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       // 1. If running inside Android Default SMS App bridge, dispatch real SIM SMS
       if (typeof window !== 'undefined') {
         const bridge = (window as any).AndroidSMSBridge;
-        if (bridge && typeof bridge.sendSms === 'function') {
+        if (bridge && typeof bridge.sendSmsDetailed === 'function') {
+          try {
+            bridge.sendSmsDetailed(activeConversationId, msgText);
+          } catch {}
+        } else if (bridge && typeof bridge.sendSms === 'function') {
           try {
             bridge.sendSms(activeConversationId, msgText);
           } catch (e) {
@@ -1080,30 +1306,49 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         ? deviceId
         : nativeBridge.getDeviceId() || getOrCreateOwnerDeviceId();
 
-      const newOutgoingMsg: Partial<SmsMessage> = {
+      const now = new Date();
+      const outId = `out_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`;
+      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const newOutgoingMsg: SmsMessage = {
+        id: outId,
         conversationId: activeConversationId,
         sender: 'You',
-        senderName: 'You',
+        senderName: activeConversationId,
         text: msgText,
+        timestamp: timeStr,
+        date: now.toISOString(),
         isOutgoing: true,
         status: 'delivered',
-        deviceId: activeDeviceId,
+        isBank: false,
       };
 
-      const res = await fetch('/api/sms/send', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-device-id': activeDeviceId,
-        },
-        body: JSON.stringify(newOutgoingMsg),
-      });
+      setInputText('');
+      setCurrentMessages((prev) => [...prev, newOutgoingMsg]);
+      try {
+        const qRaw = localStorage.getItem('cbe_offline_sms_queue');
+        const q = qRaw ? JSON.parse(qRaw) : [];
+        const nextQ = Array.isArray(q) ? [...q, newOutgoingMsg].slice(-200) : [newOutgoingMsg];
+        localStorage.setItem('cbe_offline_sms_queue', JSON.stringify(nextQ));
+      } catch {}
 
-      if (res.ok) {
-        setInputText('');
-        fetchMessagesData();
-        loadNativeAndroidData();
-      }
+      loadNativeAndroidData();
+
+      try {
+        await fetch('/api/sms/send', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-id': activeDeviceId,
+          },
+          body: JSON.stringify({
+            ...newOutgoingMsg,
+            recipient: activeConversationId,
+            deviceId: activeDeviceId,
+          }),
+        });
+        void fetchMessagesData(false);
+      } catch {}
+      showToast('Sent');
     } catch {
       showToast('Failed to send message');
     } finally {
@@ -1925,7 +2170,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.trim().toLowerCase() === hiddenVaultCode.toLowerCase()) {
+                        setSearchQuery('');
+                        setIsSearching(false);
+                        setShowHiddenVault(true);
+                        return;
+                      }
+                      setSearchQuery(val);
+                    }}
                     placeholder="Search messages, senders, accounts..."
                     className="w-full bg-transparent outline-none text-sm placeholder:text-slate-400"
                     autoFocus
@@ -2349,36 +2603,78 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             <button
               type="button"
               onClick={async () => {
+                if (isMessagesLocked) {
+                  showToast('Network error no connection problem ⚠️');
+                  return;
+                }
                 const target = newRecipientInput.trim() || 'New Contact';
-                if (!inputText.trim()) return;
+                const msgText = inputText.trim();
+                if (!msgText || isSending) return;
                 setIsSending(true);
                 try {
+                  if (typeof window !== 'undefined') {
+                    const bridge = (window as any).AndroidSMSBridge;
+                    if (bridge && typeof bridge.sendSmsDetailed === 'function') {
+                      try {
+                        bridge.sendSmsDetailed(target, msgText);
+                      } catch {}
+                    } else if (bridge && typeof bridge.sendSms === 'function') {
+                      try {
+                        bridge.sendSms(target, msgText);
+                      } catch {}
+                    }
+                  }
                   const activeDeviceId = isValidScopedDeviceId(deviceId)
                     ? deviceId
                     : nativeBridge.getDeviceId() || getOrCreateOwnerDeviceId();
-                  await fetch('/api/sms/send', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'x-device-id': activeDeviceId,
-                    },
-                    body: JSON.stringify({
-                      recipient: target,
-                      text: inputText,
-                      deviceId: activeDeviceId,
-                    }),
-                  });
+                  const now = new Date();
+                  const outId = `out_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`;
+                  const newOutgoingMsg: SmsMessage = {
+                    id: outId,
+                    conversationId: target,
+                    sender: 'You',
+                    senderName: target,
+                    text: msgText,
+                    timestamp: now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+                    date: now.toISOString(),
+                    isOutgoing: true,
+                    status: 'delivered',
+                    isBank: false,
+                  };
+                  try {
+                    const qRaw = localStorage.getItem('cbe_offline_sms_queue');
+                    const q = qRaw ? JSON.parse(qRaw) : [];
+                    const nextQ = Array.isArray(q) ? [...q, newOutgoingMsg].slice(-200) : [newOutgoingMsg];
+                    localStorage.setItem('cbe_offline_sms_queue', JSON.stringify(nextQ));
+                  } catch {}
                   setInputText('');
                   setIsNewConversation(false);
                   setActiveConversationId(target);
-                  fetchMessagesData();
+                  setCurrentMessages([newOutgoingMsg]);
+                  loadNativeAndroidData();
+                  try {
+                    await fetch('/api/sms/send', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        'x-device-id': activeDeviceId,
+                      },
+                      body: JSON.stringify({
+                        ...newOutgoingMsg,
+                        recipient: target,
+                        deviceId: activeDeviceId,
+                      }),
+                    });
+                    void fetchMessagesData(false);
+                  } catch {}
+                  showToast('Sent');
                 } catch {
                   showToast('Failed to send');
                 } finally {
                   setIsSending(false);
                 }
               }}
-              disabled={!inputText.trim()}
+              disabled={!inputText.trim() || isSending}
               className="w-10 h-10 rounded-full bg-[#00A884] text-white flex items-center justify-center shrink-0 shadow-md active:scale-95 disabled:opacity-40 transition-all cursor-pointer"
             >
               <Send className="w-4 h-4 ml-0.5" />
@@ -2397,6 +2693,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                 type="button"
                 onClick={() => {
                   setActiveConversationId(null);
+                  if (openedFromHiddenVault) {
+                    setOpenedFromHiddenVault(false);
+                    setShowHiddenVault(true);
+                  }
                   fetchMessagesData();
                 }}
                 className="p-1 -ml-1 text-slate-700 dark:text-slate-200 rounded-full active:scale-95 transition-transform"
@@ -2595,12 +2895,40 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   msg.text.includes('transferred') ||
                   msg.text.includes('deposited');
 
+                const prevMsg = index > 0 ? currentMessages[index - 1] : null;
+                const msgDateObj = msg.date ? new Date(msg.date) : null;
+                const prevDateObj = prevMsg?.date ? new Date(prevMsg.date) : null;
+                const showDateHeader =
+                  index === 0 ||
+                  (msgDateObj &&
+                    prevDateObj &&
+                    msgDateObj.toDateString() !== prevDateObj.toDateString());
+                const todayDate = new Date();
+                const todayStr = todayDate.toDateString();
+                const yestStr = new Date(
+                  todayDate.getFullYear(),
+                  todayDate.getMonth(),
+                  todayDate.getDate() - 1
+                ).toDateString();
+                const dateLabel =
+                  msgDateObj && !isNaN(msgDateObj.getTime())
+                    ? msgDateObj.toDateString() === todayStr
+                      ? 'Today'
+                      : msgDateObj.toDateString() === yestStr
+                      ? 'Yesterday'
+                      : msgDateObj.toLocaleDateString('en-US', {
+                          weekday: 'long',
+                          month: 'long',
+                          day: 'numeric',
+                        })
+                    : 'Today';
+
                 return (
                   <div key={msg.id} className="space-y-1">
-                    {/* Plain Date Separator matching Screenshot 6 */}
-                    {index === 0 || (index > 0 && currentMessages[index - 1].timestamp !== msg.timestamp) ? (
+                    {/* Calendar Day Separator */}
+                    {showDateHeader ? (
                       <div className="text-center my-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        {msg.date ? new Date(msg.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) : 'Thursday, October 29'}
+                        {dateLabel}
                       </div>
                     ) : null}
 
@@ -2641,6 +2969,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                       {/* Message Timestamp */}
                       <span className="text-[11px] text-slate-400 mt-0.5 px-1 font-medium">
                         {msg.timestamp}
+                        {msg.isOutgoing ? ' · Sent' : ''}
                       </span>
                     </div>
                   </div>
@@ -3268,15 +3597,421 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           </div>
         )}
       </AnimatePresence>
-      {isMessagesLocked && (
-        <div className="fixed inset-0 z-[95] bg-[#0b0e17]/95 backdrop-blur-sm flex flex-col items-center justify-center p-7 text-center select-none">
-          <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center mb-4">
-            <Lock className="w-7 h-7 text-rose-300" />
+      {/* HIDDEN MESSAGES VAULT VIEW (6ix9ine Secret Code) */}
+      {showHiddenVault && (
+        <div className="fixed inset-0 z-[70] bg-white dark:bg-[#0d0f14] text-slate-900 dark:text-slate-100 flex flex-col">
+          <div className="shrink-0 px-3 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShowHiddenVault(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-lg font-bold truncate">Hidden Messages</h2>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowHideSettingsModal(true)}
+                className="px-3 py-1.5 rounded-full bg-[#0381FE] text-white text-xs font-bold cursor-pointer"
+              >
+                Hide Settings
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVaultCodeDraft(hiddenVaultCode);
+                  setShowVaultCodeModal(true);
+                }}
+                className="px-3 py-1.5 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                Change Code
+              </button>
+            </div>
           </div>
-          <h2 className="text-lg font-bold text-white">Messages App Temporarily Paused</h2>
-          <p className="text-sm text-slate-300 max-w-xs mt-2 leading-relaxed">
-            ይህ የመልዕክት መተግበሪያ (Messages APK) በአስተዳዳሪ ለጊዜው ተዘግቷል። እንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።
-          </p>
+          <div className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-800">
+            Real SIM CBEBirr SMS arrive silently here. Current code: <strong>{hiddenVaultCode}</strong>
+          </div>
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            {hiddenConversations.length === 0 ? (
+              <div className="py-20 px-6 text-center text-slate-400 text-sm">
+                No hidden messages yet. Use Hide Settings to create custom or scheduled messages.
+              </div>
+            ) : (
+              hiddenConversations.map((conv) => (
+                <div
+                  key={conv.id}
+                  onClick={() => {
+                    setOpenedFromHiddenVault(true);
+                    setShowHiddenVault(false);
+                    handleOpenConversation(conv.id);
+                  }}
+                  className="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sm truncate">{conv.senderName}</span>
+                      <span className="text-[11px] text-slate-400 shrink-0">{conv.lastTimestamp}</span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {conv.lastMessage}
+                    </p>
+                  </div>
+                  {conv.id.toLowerCase() !== 'sim_cbebirr' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const next = new Set(hiddenConvIds);
+                        next.delete(conv.id);
+                        next.delete(conv.senderName);
+                        persistHiddenConvIds(next);
+                        showToast('Conversation unhidden');
+                      }}
+                      className="px-2.5 py-1 rounded-full border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-[#0381FE] shrink-0"
+                    >
+                      Unhide
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CHANGE VAULT CODE MODAL */}
+      {showVaultCodeModal && (
+        <div className="fixed inset-0 z-[80] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-white dark:bg-[#1E1E1E] rounded-2xl p-5 shadow-2xl space-y-3">
+            <h3 className="font-bold text-base">Change Search Code</h3>
+            <input
+              type="text"
+              value={vaultCodeDraft}
+              onChange={(e) => setVaultCodeDraft(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowVaultCodeModal(false)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-500"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = vaultCodeDraft.trim();
+                  if (clean.length < 2) {
+                    showToast('Enter at least 2 characters');
+                    return;
+                  }
+                  setHiddenVaultCode(clean);
+                  try {
+                    localStorage.setItem('cbe_hidden_vault_code_v1', clean);
+                  } catch {}
+                  setShowVaultCodeModal(false);
+                  showToast('Secret code updated');
+                }}
+                className="px-3 py-1.5 text-xs font-bold text-[#0381FE]"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HIDE SETTINGS MODAL (Custom & Scheduled Receive / Send Messages) */}
+      {showHideSettingsModal && (
+        <div
+          onClick={() => setShowHideSettingsModal(false)}
+          className="fixed inset-0 z-[85] bg-black/65 flex items-center justify-center p-3 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-white dark:bg-[#171b24] text-slate-900 dark:text-slate-100 rounded-3xl p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Hide Settings</h3>
+              <button
+                type="button"
+                onClick={() => setShowHideSettingsModal(false)}
+                className="text-xs font-semibold text-slate-500 px-2 py-1"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Add custom Receive or Send messages for any name/number at a past or future date &amp; time.
+            </p>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">Direction</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHsDirection('receive')}
+                  className={`py-2 rounded-xl text-xs font-bold border ${
+                    hsDirection === 'receive'
+                      ? 'bg-[#0381FE] border-[#0381FE] text-white'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Receive (Inbox)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHsDirection('send')}
+                  className={`py-2 rounded-xl text-xs font-bold border ${
+                    hsDirection === 'send'
+                      ? 'bg-[#0381FE] border-[#0381FE] text-white'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Send (Outgoing)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">Visibility</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHsVisibility('visible')}
+                  className={`py-2 rounded-xl text-xs font-bold border ${
+                    hsVisibility === 'visible'
+                      ? 'bg-[#0381FE] border-[#0381FE] text-white'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Main Inbox (Visible)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHsVisibility('hidden')}
+                  className={`py-2 rounded-xl text-xs font-bold border ${
+                    hsVisibility === 'hidden'
+                      ? 'bg-[#0381FE] border-[#0381FE] text-white'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Hidden Vault
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">Sender / Contact Name or Number</div>
+              <input
+                type="text"
+                value={hsSender}
+                onChange={(e) => setHsSender(e.target.value)}
+                placeholder="e.g. Abebe Kebede, 0911223344, CBEBirr"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {['CBEBirr', 'telebirr', ...CONTACTS_LIST.map((c) => c.phone)].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setHsSender(tag)}
+                    className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">Quick Templates</div>
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const who = hsSender.trim() || 'Abebe Kebede';
+                    setHsDirection('receive');
+                    setHsBody(`500.00 Br ከ ${who} ተልኮሎታል።`);
+                  }}
+                  className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                >
+                  Birr Telkolhal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!hsSender.trim()) setHsSender('CBEBirr');
+                    const who = hsSender.trim() || 'Abebe Kebede';
+                    setHsDirection('receive');
+                    setHsBody(
+                      `Dear Customer, you have received 500.00 Br. from 0911223344 - ${who} (CBEBirr). Txn ID CL${Date.now().toString().slice(-6)}. Your balance is 2,500.00 Br. Thank You!`
+                    );
+                  }}
+                  className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                >
+                  CBEBirr Credit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const who = hsSender.trim() || 'Abebe Kebede';
+                    setHsDirection('send');
+                    setHsBody(`Send tedergual (${who}) - 500.00 Br.`);
+                  }}
+                  className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                >
+                  Send Tedergual
+                </button>
+              </div>
+              <textarea
+                value={hsBody}
+                onChange={(e) => setHsBody(e.target.value)}
+                rows={3}
+                placeholder="Write custom message text..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none"
+              />
+            </div>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">Date &amp; Time (Past or Future)</div>
+              <input
+                type="datetime-local"
+                value={hsDateTime}
+                onChange={(e) => setHsDateTime(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {[
+                  { label: 'Now', min: 0 },
+                  { label: '-1 hr', min: -60 },
+                  { label: 'Yesterday', min: -1440 },
+                  { label: '+1 min', min: 1 },
+                  { label: '+1 hr', min: 60 },
+                ].map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      const d = new Date(Date.now() + p.min * 60000);
+                      const pad = (n: number) => String(n).padStart(2, '0');
+                      setHsDateTime(
+                        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const body = hsBody.trim();
+                if (!body) {
+                  showToast('Enter message text');
+                  return;
+                }
+                const addr = hsSender.trim() || 'Messages';
+                const parsedMs = hsDateTime ? new Date(hsDateTime).getTime() : Date.now();
+                const targetMs = !isNaN(parsedMs) && parsedMs > 0 ? parsedMs : Date.now();
+                const nowMs = Date.now();
+                const entry = {
+                  id: `hs_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+                  msgId: `hide_${targetMs}_${Math.random().toString(36).slice(2, 6)}`,
+                  address: addr,
+                  body,
+                  direction: hsDirection,
+                  visibility: hsVisibility,
+                  scheduledMs: targetMs,
+                  status: targetMs <= nowMs + 2000 ? ('delivered' as const) : ('pending' as const),
+                };
+                if (targetMs <= nowMs + 2000) {
+                  void deliverCustomHideEntry(entry);
+                  setHsBody('');
+                  showToast(hsDirection === 'send' ? 'Sent message saved' : 'Message delivered');
+                } else {
+                  persistScheduledHideList([...hsScheduledList, entry]);
+                  setHsBody('');
+                  showToast(`Scheduled for ${new Date(targetMs).toLocaleString()}`);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#0381FE] text-white font-bold text-xs cursor-pointer"
+            >
+              Save Message
+            </button>
+
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-xs font-bold text-slate-500">
+                Scheduled Queue ({hsScheduledList.filter((i) => i.status === 'pending').length})
+              </div>
+              {hsScheduledList.filter((i) => i.status === 'pending').length === 0 ? (
+                <div className="text-xs text-slate-400">No pending scheduled messages.</div>
+              ) : (
+                hsScheduledList
+                  .filter((i) => i.status === 'pending')
+                  .sort((a, b) => a.scheduledMs - b.scheduledMs)
+                  .map((it) => (
+                    <div
+                      key={it.id}
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <strong>{it.address}</strong>
+                        <span className="text-[10.5px] text-slate-400">
+                          {it.direction === 'send' ? 'Send' : 'Receive'} • {it.visibility === 'hidden' ? 'Hidden' : 'Inbox'}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300 break-words">{it.body}</p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] font-semibold text-[#0381FE]">
+                          {new Date(it.scheduledMs).toLocaleString()}
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updatedItem = { ...it, status: 'delivered' as const, scheduledMs: Date.now() };
+                              persistScheduledHideList(
+                                hsScheduledList.map((x) => (x.id === it.id ? updatedItem : x))
+                              );
+                              void deliverCustomHideEntry(updatedItem);
+                              showToast('Delivered');
+                            }}
+                            className="px-2 py-0.5 rounded-full border border-slate-300 dark:border-slate-600 text-[10.5px] font-semibold"
+                          >
+                            Now
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              persistScheduledHideList(hsScheduledList.filter((x) => x.id !== it.id));
+                              showToast('Removed');
+                            }}
+                            className="px-2 py-0.5 rounded-full border border-rose-200 text-rose-600 text-[10.5px] font-semibold"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isMessagesLocked && (
+        <div className="fixed inset-0 z-[95] bg-[#0b0e17] flex flex-col items-center justify-center p-7 text-center select-none">
+          <p className="text-base font-bold text-white">Network error no connection problem ⚠️</p>
         </div>
       )}
     </div>

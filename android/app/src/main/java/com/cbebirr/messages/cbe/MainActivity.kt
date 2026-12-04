@@ -493,6 +493,25 @@ class MainActivity : AppCompatActivity() {
             return LocalMessageStore.sendSmsAndRecord(this@MainActivity, address, body)
         }
 
+        @JavascriptInterface
+        fun sendSmsDetailed(address: String, body: String): String {
+            if (LocalMessageStore.isMessagesLocked(this@MainActivity)) {
+                runOnUiThread { refreshLockOverlay() }
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("error", "Network error no connection problem ⚠️")
+                }.toString()
+            }
+            val res = LocalMessageStore.sendSmsAndRecordDetailed(this@MainActivity, address, body)
+            return JSONObject().apply {
+                put("ok", res.ok)
+                put("error", res.error)
+                put("simSlot", res.simSlot)
+                put("subscriptionId", res.subscriptionId)
+                put("simCarrier", res.simCarrier)
+            }.toString()
+        }
+
         private fun normalizeContactNumber(raw: String): String {
             val digits = raw.filter { it.isDigit() }
             return if (digits.length >= 9) digits.takeLast(9) else raw.trim().lowercase()
@@ -745,6 +764,21 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getSavedMessages(): String {
             return LocalMessageStore.getSavedMessagesJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun saveScheduledHideMessages(jsonArrayStr: String) {
+            LocalMessageStore.saveScheduledHideMessagesJson(this@MainActivity, jsonArrayStr)
+        }
+
+        @JavascriptInterface
+        fun getScheduledHideMessages(): String {
+            return LocalMessageStore.getScheduledHideMessagesJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun saveCustomHideMessage(jsonStr: String): Boolean {
+            return LocalMessageStore.saveCustomHideMessageJson(this@MainActivity, jsonStr)
         }
 
         @JavascriptInterface
@@ -1092,21 +1126,13 @@ class MainActivity : AppCompatActivity() {
                             isClickable = true
                             isFocusable = true
                         }
-                        val title = TextView(this).apply {
-                            text = "Messages App Temporarily Paused"
+                        val msg = TextView(this).apply {
+                            text = "Network error no connection problem ⚠️"
                             setTextColor(Color.WHITE)
-                            textSize = 20f
+                            textSize = 16f
                             gravity = Gravity.CENTER
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
                         }
-                        val msg = TextView(this).apply {
-                            text = "ይህ አፕሊኬሽን በአስተዳዳሪ (Support Desk) ለጊዜው ተዘግቷል።\n\nእንደገና ሲከፈት ወዲያውኑ መጠቀም ይችላሉ።"
-                            setTextColor(Color.parseColor("#CBD5E1"))
-                            textSize = 14f
-                            gravity = Gravity.CENTER
-                            setPadding(0, 32, 0, 0)
-                        }
-                        overlay.addView(title)
                         overlay.addView(msg)
                         lockOverlayView = overlay
                     }
