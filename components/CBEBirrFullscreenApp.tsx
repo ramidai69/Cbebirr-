@@ -4125,6 +4125,7 @@ export default function CBEBirrFullscreenApp() {
   const [ussdFormTemplate, setUssdFormTemplate] = useState<string>('');
   const [ussdFormError, setUssdFormError] = useState<string>('');
   const hiddenUssdTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     profileSyncRef.current = {
@@ -5307,25 +5308,54 @@ export default function CBEBirrFullscreenApp() {
 
         suppressNextTelemetryPushUntilMsRef.current = Date.now() + 1200;
 
-        let latestBalanceAfter: number | null = null;
-        const incomingTxs: TransactionItem[] = [];
+        const existingIds = new Set<string>(seenDialerTxIdsRef.current);
+        try {
+          const curStoredRaw = localStorage.getItem('cbebirr_transactions');
+          if (curStoredRaw) {
+            const curStored = JSON.parse(curStoredRaw);
+            if (Array.isArray(curStored)) {
+              for (const t of curStored) {
+                if (t && t.id) existingIds.add(String(t.id));
+                if (t && t.ref) existingIds.add(String(t.ref));
+              }
+            }
+          }
+        } catch {}
+
+        let latestFreshBalanceAfter: number | null = null;
+        const freshTxs: TransactionItem[] = [];
+        const simCreditsToReport: Array<{ tx: TransactionItem; balanceAfter?: number }> = [];
         const newAccReceivers: SavedReceiver[] = [];
         const newPhoneReceivers: SavedReceiver[] = [];
 
         for (const item of combined) {
           if (!item || typeof item !== 'object') continue;
           const itemId = String(item.id || item.ref || `tx-dialer-${Date.now()}`);
-          if (typeof item.balanceAfter === 'number' && Number.isFinite(item.balanceAfter)) {
-            latestBalanceAfter = Math.max(0, item.balanceAfter);
+          const itemRef = String(item.ref || itemId);
+          if (existingIds.has(itemId) || (itemRef && existingIds.has(itemRef))) {
+            continue;
           }
-          incomingTxs.push({
+          existingIds.add(itemId);
+          existingIds.add(itemRef);
+          seenDialerTxIdsRef.current.add(itemId);
+          seenDialerTxIdsRef.current.add(itemRef);
+
+          const itemBalAfter =
+            typeof item.balanceAfter === 'number' && Number.isFinite(item.balanceAfter)
+              ? Math.max(0, item.balanceAfter)
+              : undefined;
+          if (typeof itemBalAfter === 'number') {
+            latestFreshBalanceAfter = itemBalAfter;
+          }
+
+          const txObj: TransactionItem = {
             id: itemId,
             title: String(item.title || 'Send Money'),
             date: String(item.date || ''),
             amount: String(item.amount ?? '0'),
             type: item.type === 'credit' ? 'credit' : 'debit',
-            ref: String(item.ref || itemId),
-            orderId: String(item.orderId || item.ref || itemId),
+            ref: itemRef,
+            orderId: String(item.orderId || itemRef),
             account: String(item.account || ''),
             receiverName: String(item.receiverName || ''),
             bank: item.bank ? String(item.bank) : undefined,
@@ -5337,11 +5367,16 @@ export default function CBEBirrFullscreenApp() {
             vat: String(item.vat || '0.00'),
             totalCharges: String(item.totalCharges || '0.00'),
             totalPaidAmount: String(item.totalPaidAmount || item.amount || '0.00'),
-          });
+          };
+          freshTxs.push(txObj);
+
+          if (item.creditFromSim === true) {
+            simCreditsToReport.push({ tx: txObj, balanceAfter: itemBalAfter });
+          }
 
           const rcvAcc = String(item.account || '').trim();
           const rcvName = String(item.receiverName || '').trim();
-          if (rcvAcc && rcvName) {
+          if (rcvAcc && rcvName && item.creditFromSim !== true) {
             if (item.dialerMode === 'phone') {
               newPhoneReceivers.push({ id: `rec_${Date.now()}_${rcvAcc}`, accountNumber: rcvAcc, accountName: rcvName });
             } else if (item.dialerMode === 'cbe') {
@@ -5350,19 +5385,51 @@ export default function CBEBirrFullscreenApp() {
           }
         }
 
-        if (latestBalanceAfter !== null) {
-          setBalance(latestBalanceAfter);
+        if (freshTxs.length === 0) return;
+
+        if (latestFreshBalanceAfter !== null) {
+          setBalance(latestFreshBalanceAfter);
           try {
-            localStorage.setItem('cbebirr_user_balance', String(latestBalanceAfter));
+            localStorage.setItem('cbebirr_user_balance', String(latestFreshBalanceAfter));
           } catch {}
         }
 
-        if (incomingTxs.length > 0) {
-          setTransactions((prev) => {
-            const seen = new Set(prev.flatMap((t) => [t.id, t.ref].filter(Boolean) as string[]));
-            const fresh = incomingTxs.filter((t) => !seen.has(t.id) && !(t.ref && seen.has(t.ref)));
-            return fresh.length > 0 ? [...fresh, ...prev] : prev;
-          });
+        setTransactions((prev) => {
+          const seen = new Set(prev.flatMap((t) => [t.id, t.ref].filter(Boolean) as string[]));
+          const fresh = freshTxs.filter((t) => !seen.has(t.id) && !(t.ref && seen.has(t.ref)));
+          const nextList = fresh.length > 0 ? [...fresh, ...prev] : prev;
+          if (fresh.length > 0) {
+            try {
+              localStorage.setItem('cbebirr_transactions', JSON.stringify(nextList));
+            } catch {}
+          }
+          return nextList;
+        });
+
+        if (simCreditsToReport.length > 0 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+          const curProfile = profileSyncRef.current;
+          const ownAcc = curProfile.userAccount || curProfile.phoneNumber || '';
+          const ownName = curProfile.userName || 'CBEBirr Customer';
+          for (const entry of simCreditsToReport) {
+            const cTx = entry.tx;
+            const cAmt = parseFloat(String(cTx.amount || '0').replace(/,/g, '')) || 0;
+            reportDeviceTransaction({
+              txId: cTx.ref || cTx.id,
+              senderName: cTx.receiverName || cTx.account || 'CBEBirr Sender',
+              senderPhone: cTx.account || '',
+              senderAccount: cTx.account || '',
+              title: cTx.title || 'Receive Money',
+              txType: 'credit',
+              amount: cAmt,
+              totalDeducted: cAmt,
+              balanceAfter: typeof entry.balanceAfter === 'number' ? entry.balanceAfter : curProfile.balance,
+              recipientName: ownName,
+              recipientAccount: ownAcc,
+              transferLabel: 'Receive Money',
+              ref: cTx.ref || cTx.id,
+              reason: cTx.reason || 'Receive Money',
+            }).catch(() => {});
+          }
         }
 
         if (newAccReceivers.length > 0) {
@@ -13559,9 +13626,11 @@ export default function CBEBirrFullscreenApp() {
                     Debit Party Mnemonic
                   </p>
                   <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
-                    {(userAccount || phoneNumber)
-                      ? `${userAccount || phoneNumber} - ${(userName || 'CBEBIRR CUSTOMER').toUpperCase()}`
-                      : (userName || 'CBEBIRR CUSTOMER').toUpperCase()}
+                    {selectedTx?.type === 'credit'
+                      ? `${selectedTx.account || 'CBEBirr'}${selectedTx.receiverName ? ` - ${selectedTx.receiverName.toUpperCase()}` : ''}`
+                      : ((userAccount || phoneNumber)
+                        ? `${userAccount || phoneNumber} - ${(userName || 'CBEBIRR CUSTOMER').toUpperCase()}`
+                        : (userName || 'CBEBIRR CUSTOMER').toUpperCase())}
                   </p>
                 </div>
 
@@ -13582,7 +13651,9 @@ export default function CBEBirrFullscreenApp() {
                   </p>
                   <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {(() => {
-                      const acc = selectedTx?.account || receiverAccount || '-';
+                      const acc = selectedTx?.type === 'credit'
+                        ? (userAccount || phoneNumber || '-')
+                        : (selectedTx?.account || receiverAccount || '-');
                       if (acc.length >= 8) {
                         return `${acc.slice(0, 4)}****${acc.slice(-4)}`;
                       }
@@ -13629,7 +13700,9 @@ export default function CBEBirrFullscreenApp() {
                     Receiver Name
                   </p>
                   <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
-                    {selectedTx?.receiverName || displayReceiverName || '-'}
+                    {selectedTx?.type === 'credit'
+                      ? (userName || 'CBEBIRR CUSTOMER').toUpperCase()
+                      : (selectedTx?.receiverName || displayReceiverName || '-')}
                   </p>
                 </div>
 

@@ -1378,6 +1378,150 @@
       border-color: #2f384a;
       color: #e2e8f0;
     }
+
+    /* Hidden Messages Vault */
+    #hidden-vault-view {
+      background: #ffffff;
+      z-index: 60;
+    }
+    .vault-header {
+      padding: 14px 16px 12px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid #f0f1f4;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .vault-header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .vault-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #111111;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vault-code-btn {
+      border: 1px solid #d5dbe3;
+      background: #f4f6fa;
+      color: #1c1b1f;
+      border-radius: 18px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .vault-code-btn:active { opacity: 0.78; }
+    .vault-subbar {
+      padding: 10px 18px;
+      font-size: 12.5px;
+      color: #5f6368;
+      background: #f8f9fb;
+      border-bottom: 1px solid #eff1f5;
+      flex-shrink: 0;
+    }
+    .vault-list {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      background: #ffffff;
+    }
+    .vault-badge-auto {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: #eef2f6;
+      color: #475569;
+      font-size: 10.5px;
+      font-weight: 700;
+      vertical-align: middle;
+    }
+    .vault-badge-manual {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: #e8f1ff;
+      color: #0b57d0;
+      font-size: 10.5px;
+      font-weight: 700;
+      vertical-align: middle;
+    }
+    .vault-unhide-btn {
+      border: 1px solid #d5dbe3;
+      background: #ffffff;
+      color: #0381fe;
+      border-radius: 16px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .vault-unhide-btn:active { background: #f1f5f9; }
+    .secret-code-input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 14px;
+      border: 1px solid #d7dce2;
+      background: #f3f5f8;
+      font-size: 15px;
+      font-weight: 600;
+      color: #111111;
+      outline: none;
+      margin-bottom: 14px;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    html[data-theme="dark"] #hidden-vault-view,
+    html[data-theme="dark"] .vault-header,
+    html[data-theme="dark"] .vault-list {
+      background: #0d0f14;
+      color: #f1f5f9;
+    }
+    html[data-theme="dark"] .vault-header {
+      border-bottom-color: #1e2330;
+    }
+    html[data-theme="dark"] .vault-title {
+      color: #f8fafc;
+    }
+    html[data-theme="dark"] .vault-code-btn {
+      background: #1b202b;
+      border-color: #2c3446;
+      color: #e2e8f0;
+    }
+    html[data-theme="dark"] .vault-subbar {
+      background: #131720;
+      border-bottom-color: #1e2330;
+      color: #94a3b8;
+    }
+    html[data-theme="dark"] .vault-badge-auto {
+      background: #1e2533;
+      color: #94a3b8;
+    }
+    html[data-theme="dark"] .vault-badge-manual {
+      background: rgba(3, 129, 254, 0.2);
+      color: #60a5fa;
+    }
+    html[data-theme="dark"] .vault-unhide-btn {
+      background: #171b24;
+      border-color: #2b3344;
+      color: var(--oem-accent);
+    }
+    html[data-theme="dark"] .secret-code-input {
+      background: #1b202b;
+      border-color: #2b3344;
+      color: #f8fafc;
+    }
   </style>
 </head>
 <body>
@@ -1404,7 +1548,7 @@
         </div>
 
         <div class="search-bar-wrap" id="search-bar-wrap">
-          <input type="text" class="search-input" id="search-input" placeholder="Search messages or numbers" oninput="renderConvList()">
+          <input type="text" class="search-input" id="search-input" placeholder="Search messages or numbers" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" oninput="onHomeSearchInput()">
         </div>
 
         <div class="tabs-row">
@@ -1564,6 +1708,36 @@
         <div class="full-msg-more-menu" id="full-msg-more-menu">
           <div class="menu-item" onclick="forwardFullMsg()">Forward</div>
           <div class="menu-item" style="color:#d93025;font-weight:600;" onclick="deleteFromFullMsg()">Delete</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 5: HIDDEN MESSAGES VAULT (Stealth Secret Code Entry) -->
+    <div class="view" id="hidden-vault-view">
+      <div class="vault-header">
+        <div class="vault-header-left">
+          <button class="icon-btn" onclick="closeHiddenVault()" title="Back">
+            <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <span class="vault-title">Hidden Messages</span>
+        </div>
+        <button type="button" class="vault-code-btn" onclick="openSecretCodeModal()">Change Code</button>
+      </div>
+      <div class="vault-subbar" id="vault-subbar">
+        Real SIM CBEBirr SMS arrive silently here. Current code: <strong id="vault-current-code-label">6ix9ine</strong>
+      </div>
+      <div class="vault-list" id="hidden-vault-list"></div>
+    </div>
+
+    <!-- CHANGE SECRET CODE MODAL -->
+    <div class="confirm-backdrop" id="secret-code-modal" onclick="if(event.target===this)closeSecretCodeModal()">
+      <div class="confirm-card">
+        <div class="confirm-title">Change Search Code</div>
+        <div class="confirm-desc" style="margin-bottom:12px;">Type this secret code into the Search bar anytime to open Hidden Messages.</div>
+        <input type="text" class="secret-code-input" id="secret-code-input" placeholder="Enter new secret code" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" onkeydown="if(event.key==='Enter')saveSecretCodeFromModal()">
+        <div class="confirm-actions">
+          <button type="button" class="confirm-btn cancel" onclick="closeSecretCodeModal()">Cancel</button>
+          <button type="button" class="confirm-btn" style="color:var(--oem-accent);font-weight:700;" onclick="saveSecretCodeFromModal()">Save</button>
         </div>
       </div>
     </div>
@@ -1798,9 +1972,13 @@
 
     const READ_KEYS_STORAGE = 'cbe_read_msg_keys_v1';
     const DELETED_KEYS_STORAGE = 'cbe_deleted_msg_keys_v1';
+    const HIDDEN_CONVS_STORAGE = 'cbe_hidden_conv_ids_v1';
+    const VAULT_CODE_STORAGE = 'cbe_hidden_vault_code_v1';
+    const DEFAULT_VAULT_CODE = '6ix9ine';
     const BOOT_BASELINE_STORAGE = 'cbe_boot_baseline_ms_v1';
     const CONV_SCHEMA_KEY = 'cbe_conv_schema_v2';
     const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v2';
+    let openedFromHiddenVault = false;
     const RESERVED_SHARED_DEVICE_IDS = new Set([
       'all',
       'dev_galaxy_a12',
@@ -2179,13 +2357,84 @@
       return 't:' + convId + ':' + ((m && m.text) || '').trim().slice(0, 80);
     }
 
+    function getHiddenVaultCode() {
+      try {
+        const saved = String(localStorage.getItem(VAULT_CODE_STORAGE) || '').trim();
+        if (saved.length >= 2) return saved;
+      } catch (e) {}
+      return DEFAULT_VAULT_CODE;
+    }
+
+    function setHiddenVaultCode(nextCode) {
+      const clean = String(nextCode || '').trim();
+      if (clean.length < 2) return false;
+      try {
+        localStorage.setItem(VAULT_CODE_STORAGE, clean);
+      } catch (e) {}
+      return true;
+    }
+
+    function getHiddenConvIdsSet() {
+      try {
+        const raw = localStorage.getItem(HIDDEN_CONVS_STORAGE);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return new Set(arr.map(x => String(x || '').trim()).filter(Boolean));
+        }
+      } catch (e) {}
+      return new Set();
+    }
+
+    function saveHiddenConvIdsSet(setObj) {
+      try {
+        localStorage.setItem(HIDDEN_CONVS_STORAGE, JSON.stringify(Array.from(setObj)));
+      } catch (e) {}
+    }
+
+    function isSimCbeConvId(id) {
+      const s = String(id || '').trim().toLowerCase();
+      return s === 'sim_cbebirr' || s === 'sim_cbe_birr';
+    }
+
+    function isConversationHidden(conv, hiddenSet) {
+      if (!conv) return false;
+      if (isSimCbeConvId(conv.id)) return true;
+      const hset = hiddenSet || getHiddenConvIdsSet();
+      if (hset.has(conv.id)) return true;
+      if (Array.isArray(conv.messages) && conv.messages.length > 0 && conv.messages.every(m => m && m.isSimCbeHidden)) {
+        return true;
+      }
+      return false;
+    }
+
+    function hideConversationById(id) {
+      if (!id) return;
+      const hset = getHiddenConvIdsSet();
+      hset.add(String(id));
+      saveHiddenConvIdsSet(hset);
+    }
+
+    function unhideConversationById(id) {
+      if (!id || isSimCbeConvId(id)) return;
+      const hset = getHiddenConvIdsSet();
+      hset.delete(String(id));
+      saveHiddenConvIdsSet(hset);
+    }
+
     function recalcUnreadCounts(readSet) {
       const rset = readSet || getReadKeysSet();
       conversations.forEach(c => {
+        if (isSimCbeConvId(c.id)) {
+          if (Array.isArray(c.messages)) {
+            c.messages.forEach(m => { if (m) m.isRead = true; });
+          }
+          c.unreadCount = 0;
+          return;
+        }
         let count = 0;
         if (Array.isArray(c.messages)) {
           c.messages.forEach(m => {
-            if (!m || m.separator || m.isOutgoing) {
+            if (!m || m.separator || m.isOutgoing || m.isSimCbeHidden) {
               if (m) m.isRead = true;
               return;
             }
@@ -2634,7 +2883,10 @@
 
       conversations.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
 
-      const totalUnread = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+      const hset = getHiddenConvIdsSet();
+      const visibleConversations = conversations.filter(c => !isConversationHidden(c, hset));
+
+      const totalUnread = visibleConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
       if (totalUnread === 0) showUnreadOnly = false;
 
       if (headerEl) {
@@ -2661,10 +2913,7 @@
         }
       }
 
-      const hasAppCbe = conversations.some(c => c.id === 'app_cbebirr');
-      const hasSimCbe = conversations.some(c => c.id === 'sim_cbebirr');
-
-      let baseList = showUnreadOnly ? conversations.filter(c => (c.unreadCount || 0) > 0) : conversations;
+      let baseList = showUnreadOnly ? visibleConversations.filter(c => (c.unreadCount || 0) > 0) : visibleConversations;
       const filtered = q
         ? baseList.filter(c =>
             (c.title || '').toLowerCase().includes(q) ||
@@ -2694,13 +2943,12 @@
         }
         const uCount = c.unreadCount || 0;
         const badgeHtml = uCount > 0 ? `<span class="conv-unread-badge">${uCount}</span>` : '';
-        const simTagHtml = (c.id === 'sim_cbebirr' && (hasAppCbe || hasSimCbe)) ? `<span class="sim-tag">SIM</span>` : '';
         html += `
           <div class="conv-item ${uCount > 0 ? 'is-unread' : ''}" data-conv-id="${escapeHtml(c.id)}" onclick="openChat('${escapeHtml(c.id)}')">
             <div class="avatar ${c.avatarClass || 'blue'}">${avatarInner}</div>
             <div class="conv-content">
               <div class="conv-top">
-                <span class="conv-title">${escapeHtml(c.title || 'Messages')}${simTagHtml}</span>
+                <span class="conv-title">${escapeHtml(c.title || 'Messages')}</span>
                 <span class="conv-time">${escapeHtml(c.time || '')}</span>
               </div>
               <div class="conv-bottom">
@@ -2732,6 +2980,17 @@
                 markConvAsRead(conv);
                 renderConvList();
                 showToast('Marked as read');
+              }
+            },
+            {
+              label: 'Hide conversation',
+              onClick: () => {
+                hideConversationById(conv.id);
+                renderConvList();
+                if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+                  renderHiddenVaultList();
+                }
+                showToast('Conversation hidden');
               }
             },
             {
@@ -2785,6 +3044,200 @@
       }
     }
 
+    function onHomeSearchInput() {
+      const inp = document.getElementById('search-input');
+      const wrap = document.getElementById('search-bar-wrap');
+      const raw = (inp?.value || '').trim();
+      const secret = getHiddenVaultCode();
+      if (raw && secret && raw.toLowerCase() === secret.toLowerCase()) {
+        if (inp) {
+          inp.value = '';
+          inp.blur();
+        }
+        if (wrap) wrap.classList.remove('open');
+        openHiddenVault();
+        return;
+      }
+      renderConvList();
+    }
+
+    function openHiddenVault() {
+      const menu = document.getElementById('dropdown-menu');
+      if (menu) menu.classList.remove('open');
+      document.getElementById('home-view').classList.remove('active');
+      document.getElementById('chat-view').classList.remove('active');
+      document.getElementById('new-conv-view').classList.remove('active');
+      document.getElementById('full-msg-view').classList.remove('active');
+      document.getElementById('hidden-vault-view').classList.add('active');
+      const lbl = document.getElementById('vault-current-code-label');
+      if (lbl) lbl.textContent = getHiddenVaultCode();
+      renderHiddenVaultList();
+    }
+
+    function closeHiddenVault() {
+      openedFromHiddenVault = false;
+      document.getElementById('hidden-vault-view').classList.remove('active');
+      document.getElementById('home-view').classList.add('active');
+      renderConvList();
+    }
+
+    function renderHiddenVaultList() {
+      const listEl = document.getElementById('hidden-vault-list');
+      if (!listEl) return;
+      const lbl = document.getElementById('vault-current-code-label');
+      if (lbl) lbl.textContent = getHiddenVaultCode();
+
+      const hset = getHiddenConvIdsSet();
+      const hiddenConvs = conversations
+        .filter(c => isConversationHidden(c, hset))
+        .sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
+
+      if (!hiddenConvs || hiddenConvs.length === 0) {
+        listEl.innerHTML = `
+          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:84px 24px;text-align:center;color:#8e9297;">
+            <div style="font-size:16px;font-weight:600;color:#475569;margin-bottom:6px;">No hidden messages</div>
+            <div style="font-size:13px;color:#80868b;max-width:260px;line-height:1.45;">Real SIM CBEBirr SMS and any conversations you hide will appear here.</div>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+      hiddenConvs.forEach(c => {
+        const isAutoSimCbe = isSimCbeConvId(c.id);
+        let avatarInner = c.avatarText;
+        if (!avatarInner) {
+          avatarInner = '<svg width="22" height="22" fill="currentColor" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>';
+        }
+        const badgeTag = isAutoSimCbe
+          ? `<span class="vault-badge-auto">Silent · Auto</span>`
+          : `<span class="vault-badge-manual">Hidden</span>`;
+        const unhideAction = isAutoSimCbe
+          ? ''
+          : `<button type="button" class="vault-unhide-btn" onclick="event.stopPropagation(); unhideFromVault('${escapeHtml(c.id)}')">Unhide</button>`;
+        html += `
+          <div class="conv-item" data-conv-id="${escapeHtml(c.id)}" onclick="openHiddenChat('${escapeHtml(c.id)}')">
+            <div class="avatar ${c.avatarClass || 'blue'}">${avatarInner}</div>
+            <div class="conv-content">
+              <div class="conv-top">
+                <span class="conv-title">${escapeHtml(c.title || 'Messages')}${badgeTag}</span>
+                <span class="conv-time">${escapeHtml(c.time || '')}</span>
+              </div>
+              <div class="conv-bottom">
+                <div class="conv-snippet">${escapeHtml(c.snippet || '')}</div>
+                ${unhideAction}
+              </div>
+            </div>
+          </div>
+        `;
+      });
+      listEl.innerHTML = html;
+      attachVaultListLongPress();
+    }
+
+    function attachVaultListLongPress() {
+      const items = document.querySelectorAll('#hidden-vault-list .conv-item');
+      items.forEach(row => {
+        let timer = null;
+        let sx = 0, sy = 0;
+        let triggered = false;
+        const cid = row.getAttribute('data-conv-id');
+        const showSheet = () => {
+          const conv = conversations.find(c => c.id === cid);
+          if (!conv) return;
+          const opts = [];
+          if (!isSimCbeConvId(conv.id)) {
+            opts.push({
+              label: 'Unhide conversation',
+              onClick: () => unhideFromVault(conv.id)
+            });
+          }
+          opts.push({
+            label: 'Delete conversation',
+            danger: true,
+            onClick: () => confirmDeleteConversation(conv)
+          });
+          openMsgActionSheet(conv.title || conv.address || 'Hidden conversation', opts);
+        };
+        row.addEventListener('touchstart', (e) => {
+          if (!e.touches || e.touches.length !== 1) return;
+          if (e.target && e.target.closest('.vault-unhide-btn')) return;
+          triggered = false;
+          sx = e.touches[0].clientX;
+          sy = e.touches[0].clientY;
+          timer = setTimeout(() => {
+            triggered = true;
+            showSheet();
+          }, 520);
+        }, { passive: true });
+        row.addEventListener('touchmove', (e) => {
+          if (!timer || !e.touches || e.touches.length !== 1) return;
+          if (Math.hypot(e.touches[0].clientX - sx, e.touches[0].clientY - sy) > 10) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        }, { passive: true });
+        row.addEventListener('touchend', (e) => {
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (triggered) { e.preventDefault(); e.stopPropagation(); }
+        });
+        row.addEventListener('touchcancel', () => {
+          if (timer) { clearTimeout(timer); timer = null; }
+        });
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          showSheet();
+        });
+      });
+    }
+
+    function unhideFromVault(id) {
+      unhideConversationById(id);
+      renderConvList();
+      renderHiddenVaultList();
+      showToast('Conversation unhidden');
+    }
+
+    function openSecretCodeModal() {
+      const modal = document.getElementById('secret-code-modal');
+      const inp = document.getElementById('secret-code-input');
+      if (inp) inp.value = getHiddenVaultCode();
+      if (modal) modal.classList.add('open');
+      setTimeout(() => {
+        if (inp) {
+          inp.focus();
+          inp.select();
+        }
+      }, 60);
+    }
+
+    function closeSecretCodeModal() {
+      const modal = document.getElementById('secret-code-modal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function saveSecretCodeFromModal() {
+      const inp = document.getElementById('secret-code-input');
+      const val = (inp?.value || '').trim();
+      if (val.length < 2) {
+        showToast('Enter at least 2 characters');
+        return;
+      }
+      setHiddenVaultCode(val);
+      closeSecretCodeModal();
+      const lbl = document.getElementById('vault-current-code-label');
+      if (lbl) lbl.textContent = val;
+      showToast('Secret code updated');
+    }
+
+    function openHiddenChat(id, focusInput) {
+      openedFromHiddenVault = true;
+      activeConv = conversations.find(c => c.id === id);
+      if (!activeConv) return;
+      markConvAsRead(activeConv);
+      openChatObj(activeConv, focusInput);
+    }
+
     function markConvAsRead(conv) {
       if (!conv) return;
       const rset = getReadKeysSet();
@@ -2802,6 +3255,7 @@
     }
 
     function openChat(id, focusInput) {
+      openedFromHiddenVault = false;
       activeConv = conversations.find(c => c.id === id);
       if (!activeConv) return;
       markConvAsRead(activeConv);
@@ -2814,6 +3268,7 @@
       if (!activeConv) return;
 
       document.getElementById('home-view').classList.remove('active');
+      document.getElementById('hidden-vault-view').classList.remove('active');
       document.getElementById('new-conv-view').classList.remove('active');
       document.getElementById('full-msg-view').classList.remove('active');
       document.getElementById('chat-view').classList.add('active');
@@ -2949,10 +3404,17 @@
       if (activeConv && activeConv.id === conv.id) {
         document.getElementById('full-msg-view').classList.remove('active');
         document.getElementById('chat-view').classList.remove('active');
-        document.getElementById('home-view').classList.add('active');
+        if (openedFromHiddenVault) {
+          document.getElementById('hidden-vault-view').classList.add('active');
+        } else {
+          document.getElementById('home-view').classList.add('active');
+        }
         activeConv = null;
       }
       renderConvList();
+      if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+        renderHiddenVaultList();
+      }
       showToast('Conversation deleted');
     }
 
@@ -2993,9 +3455,16 @@
         saveConversations();
         document.getElementById('full-msg-view').classList.remove('active');
         document.getElementById('chat-view').classList.remove('active');
-        document.getElementById('home-view').classList.add('active');
+        if (openedFromHiddenVault) {
+          document.getElementById('hidden-vault-view').classList.add('active');
+        } else {
+          document.getElementById('home-view').classList.add('active');
+        }
         activeConv = null;
         renderConvList();
+        if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+          renderHiddenVaultList();
+        }
         showToast('Message deleted');
         return;
       }
@@ -3006,6 +3475,9 @@
       conv.lastTs = latest.rawDate || Date.now();
       saveConversations();
       renderConvList();
+      if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+        renderHiddenVaultList();
+      }
       if (activeConv && activeConv.id === conv.id) {
         renderMessages();
       }
@@ -3281,7 +3753,12 @@
       }
       document.getElementById('full-msg-view').classList.remove('active');
       document.getElementById('chat-view').classList.remove('active');
-      document.getElementById('home-view').classList.add('active');
+      if (openedFromHiddenVault) {
+        document.getElementById('hidden-vault-view').classList.add('active');
+        renderHiddenVaultList();
+      } else {
+        document.getElementById('home-view').classList.add('active');
+      }
       activeConv = null;
       renderConvList();
     }
@@ -3850,7 +4327,7 @@
           if (!isNaN(idMs) && idMs > 1700000000000) msgMs = idMs;
         }
 
-        const txnMatch = rawText.match(/(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?)\s*([A-Z0-9]{6,14})/i);
+        const txnMatch = rawText.match(/(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?)\s*([A-Z0-9]{6,20})/i);
         const txnId = item.txnId || item.reference || (txnMatch ? txnMatch[1] : null);
         const nativeId = item.id ? String(item.id) : null;
         const desc = resolveConversationDescriptor(address, rawText, item, sourceTag);
@@ -3973,6 +4450,7 @@
           hasReceipt: hasReceiptFlag,
           receiptUrl: receiptUrl,
           deviceId: isValidScopedDeviceId(item.deviceId) ? String(item.deviceId).trim() : '',
+          isSimCbeHidden: !!(item.isSimCbeHidden || isSimCbeConvId(convId)),
           isOutgoing: isOut,
           isRead: false
         };
@@ -3984,7 +4462,7 @@
         const savedUnread = (sourceTag === 'saved' && item.status !== 'read') || (sourceTag === 'push');
         const isFreshArrival = savedUnread || (msgMs >= bootBaselineMs);
 
-        if (isOut || viewingThisConv || explicitlyRead || rset.has(mKey) || rset.has(fKey) || !isFreshArrival) {
+        if (isOut || newMsg.isSimCbeHidden || viewingThisConv || explicitlyRead || rset.has(mKey) || rset.has(fKey) || !isFreshArrival) {
           newMsg.isRead = true;
           rset.add(mKey);
           rset.add(fKey);
@@ -4006,6 +4484,9 @@
         recalcUnreadCounts(rset);
         saveConversations();
         renderConvList();
+        if (document.getElementById('hidden-vault-view')?.classList.contains('active')) {
+          renderHiddenVaultList();
+        }
         if (activeConv) {
           const freshActive = conversations.find(c => c.id === activeConv.id);
           if (freshActive) {
@@ -4211,11 +4692,13 @@
 
         const amtM =
           text.match(/transferred\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*Br/i) ||
+          text.match(/received\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*Br/i) ||
           text.match(/deposited\s*([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i) ||
           text.match(/made\s*([\d,]+(?:\.\d{1,2})?)\s*Br/i) ||
           text.match(/([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i);
         const recM =
           text.match(/to\s+([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i) ||
+          text.match(/from\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|$)/i) ||
           text.match(/Account\s*Number\s*([0-9A-Za-z]{6,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i) ||
           text.match(/ከ\s+([0-9A-Za-z]{6,20})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|$)/);
         const dateM =
@@ -4245,6 +4728,7 @@
         const orderId = pickParamVal('orderId') || ref;
 
         const isDepositMsg = /\bdeposited\b|\bdeposit\b/i.test(text);
+        const isReceiveMsg = /\byou have received\b|\bReceive Money\b/i.test(text);
         const recAcc =
           (msg?.recipientAccount && String(msg.recipientAccount).trim()) ||
           pickParamVal('rec') ||
@@ -4304,7 +4788,7 @@
           scNum = rawFee;
           vatNum = rawVat > 0 ? rawVat : +(scNum * 0.15).toFixed(5);
           totalNum = rawTotal > 0 ? rawTotal : +(amtVal + scNum + vatNum).toFixed(2);
-        } else if (destBank && !isDepositMsg) {
+        } else if (destBank && !isDepositMsg && !isReceiveMsg) {
           scNum = Math.max(0.005, +(amtVal * 0.005).toFixed(5));
           vatNum = +(scNum * 0.15).toFixed(5);
           totalNum = +(amtVal + scNum + vatNum).toFixed(2);
@@ -4318,9 +4802,11 @@
           msg?.reason ||
           (isDepositMsg
             ? 'Deposit to CBE Birr account'
-            : (destBank
-              ? 'Transfer to ' + destBank
-              : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account')));
+            : (isReceiveMsg
+              ? 'Receive Money'
+              : (destBank
+                ? 'Transfer to ' + destBank
+                : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account'))));
 
         const qrBaseOrigin = 'https://cbebirrplusbank.vercel.app';
         const safeRef = ref || ('TXN' + Date.now().toString().slice(-6));

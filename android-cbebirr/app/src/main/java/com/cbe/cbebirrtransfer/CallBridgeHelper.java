@@ -48,7 +48,9 @@ public class CallBridgeHelper {
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_state_json";
     public static final String KEY_BANKING_EXTRAS_JSON = "banking_extras_json";
     public static final String KEY_PENDING_DIALER_TX_JSON = "pending_dialer_tx_json";
+    public static final String KEY_APPLIED_SIM_CREDIT_IDS = "applied_sim_credit_ids_json";
     public static final String ACTION_BANKING_STATE_SYNC = "com.cbe.cbebirrtransfer.BANKING_STATE_SYNC";
+    public static final String ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC";
     public static final String DIALER_PKG = "com.cbe.cbebirrdialer";
     public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
     private static final String[] MSG_PACKAGES = new String[]{
@@ -501,7 +503,57 @@ public class CallBridgeHelper {
         try {
             synchronized (STATE_LOCK) {
                 SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                prefs.edit().putString(KEY_SYNC_SNAPSHOT_JSON, jsonStr).apply();
+                String toSave = jsonStr;
+                String pendingRaw = prefs.getString(KEY_PENDING_DIALER_TX_JSON, "[]");
+                if (pendingRaw != null && !pendingRaw.trim().isEmpty() && !"[]".equals(pendingRaw.trim())) {
+                    try {
+                        JSONArray pendingArr = new JSONArray(pendingRaw);
+                        if (pendingArr.length() > 0) {
+                            JSONObject incomingSnap = new JSONObject(jsonStr);
+                            double pendingLatestBal = -1.0;
+                            String pendingLastCreditId = "";
+                            for (int i = 0; i < pendingArr.length(); i++) {
+                                JSONObject item = pendingArr.optJSONObject(i);
+                                if (item == null) continue;
+                                if (item.has("balanceAfter")) {
+                                    double b = item.optDouble("balanceAfter", -1.0);
+                                    if (!Double.isNaN(b) && b >= 0.0) {
+                                        pendingLatestBal = b;
+                                    }
+                                }
+                                String cid = item.optString("creditId", "").trim();
+                                if (!cid.isEmpty()) {
+                                    pendingLastCreditId = cid;
+                                }
+                            }
+                            if (pendingLatestBal >= 0.0) {
+                                incomingSnap.put("balance", pendingLatestBal);
+                            }
+                            if (!pendingLastCreditId.isEmpty()) {
+                                incomingSnap.put("lastSimCreditId", pendingLastCreditId);
+                            }
+                            toSave = incomingSnap.toString();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                } else {
+                    try {
+                        String oldSnapRaw = prefs.getString(KEY_SYNC_SNAPSHOT_JSON, "");
+                        if (oldSnapRaw != null && !oldSnapRaw.trim().isEmpty()) {
+                            JSONObject oldSnap = new JSONObject(oldSnapRaw);
+                            String oldLastCreditId = oldSnap.optString("lastSimCreditId", "").trim();
+                            if (!oldLastCreditId.isEmpty()) {
+                                JSONObject incomingSnap = new JSONObject(jsonStr);
+                                if (incomingSnap.optString("lastSimCreditId", "").trim().isEmpty()) {
+                                    incomingSnap.put("lastSimCreditId", oldLastCreditId);
+                                    toSave = incomingSnap.toString();
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                prefs.edit().putString(KEY_SYNC_SNAPSHOT_JSON, toSave).apply();
             }
             broadcastBankingStateToDialer(ctx.getApplicationContext());
         } catch (Throwable ignored) {
@@ -672,6 +724,114 @@ public class CallBridgeHelper {
                     }
                 }
             }
+            broadcastBankingStateToDialer(appCtx);
+            MainActivity act = MainActivity.currentInstance;
+            if (act != null) {
+                act.notifyDialerTxApplied();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void applySimCreditLocally(Context ctx, String creditJsonStr) {
+        if (ctx == null || creditJsonStr == null || creditJsonStr.trim().isEmpty()) return;
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            JSONObject incoming = new JSONObject(creditJsonStr);
+            String creditId = incoming.optString("creditId", incoming.optString("ref", incoming.optString("id", ""))).trim();
+            if (creditId.isEmpty()) return;
+
+            double creditAmt = incoming.optDouble("creditAmount", 0.0);
+            if (Double.isNaN(creditAmt) || creditAmt <= 0.0) {
+                try {
+                    creditAmt = Double.parseDouble(incoming.optString("amount", "0").replace(",", ""));
+                } catch (Throwable ignored) {
+                    creditAmt = 0.0;
+                }
+            }
+            if (Double.isNaN(creditAmt) || creditAmt <= 0.0) return;
+
+            synchronized (STATE_LOCK) {
+                SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String appliedRaw = prefs.getString(KEY_APPLIED_SIM_CREDIT_IDS, "[]");
+                JSONArray appliedArr = new JSONArray((appliedRaw != null && !appliedRaw.isEmpty()) ? appliedRaw : "[]");
+                for (int i = 0; i < appliedArr.length(); i++) {
+                    if (creditId.equals(appliedArr.optString(i))) {
+                        return;
+                    }
+                }
+                appliedArr.put(creditId);
+                JSONArray trimmedApplied = new JSONArray();
+                int startApplied = Math.max(0, appliedArr.length() - 300);
+                for (int i = startApplied; i < appliedArr.length(); i++) {
+                    trimmedApplied.put(appliedArr.optString(i));
+                }
+
+                // 1. Read current banking balance from syncSnapshotJson and add incoming credit
+                String snapRaw = prefs.getString(KEY_SYNC_SNAPSHOT_JSON, "");
+                JSONObject snap = (snapRaw != null && !snapRaw.isEmpty())
+                    ? new JSONObject(snapRaw)
+                    : new JSONObject();
+                double curBal = snap.has("balance") ? snap.optDouble("balance", 500.0) : 500.0;
+                if (Double.isNaN(curBal) || curBal < 0.0) curBal = 500.0;
+                double newBal = Math.round((curBal + creditAmt) * 100.0) / 100.0;
+                snap.put("balance", newBal);
+                snap.put("lastSimCreditId", creditId);
+                incoming.put("balanceAfter", newBal);
+
+                // 2. Enqueue for Banking WebView consumption
+                String queueRaw = prefs.getString(KEY_PENDING_DIALER_TX_JSON, "[]");
+                JSONArray queueArr = new JSONArray((queueRaw != null && !queueRaw.isEmpty()) ? queueRaw : "[]");
+                String incomingId = incoming.optString("id", incoming.optString("ref", creditId));
+                boolean dup = false;
+                for (int k = 0; k < queueArr.length(); k++) {
+                    JSONObject prev = queueArr.optJSONObject(k);
+                    if (prev != null) {
+                        String prevCreditId = prev.optString("creditId", "");
+                        String prevId = prev.optString("id", prev.optString("ref", ""));
+                        if (creditId.equals(prevCreditId) || (!incomingId.isEmpty() && incomingId.equals(prevId))) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                }
+                if (!dup) {
+                    queueArr.put(incoming);
+                }
+
+                // 3. Prepend to cached banking extras transactions
+                String extrasRaw = prefs.getString(KEY_BANKING_EXTRAS_JSON, "");
+                String nextExtrasRaw = extrasRaw;
+                if (extrasRaw != null && !extrasRaw.isEmpty()) {
+                    try {
+                        JSONObject extras = new JSONObject(extrasRaw);
+                        JSONArray txList = extras.optJSONArray("transactions");
+                        if (txList == null) txList = new JSONArray();
+                        JSONArray nextTxList = new JSONArray();
+                        nextTxList.put(incoming);
+                        for (int idx = 0; idx < txList.length() && idx < 49; idx++) {
+                            JSONObject item = txList.optJSONObject(idx);
+                            if (item != null && !incomingId.isEmpty() && incomingId.equals(item.optString("id", item.optString("ref", "")))) {
+                                continue;
+                            }
+                            nextTxList.put(txList.opt(idx));
+                        }
+                        extras.put("transactions", nextTxList);
+                        nextExtrasRaw = extras.toString();
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                SharedPreferences.Editor ed = prefs.edit()
+                    .putString(KEY_APPLIED_SIM_CREDIT_IDS, trimmedApplied.toString())
+                    .putString(KEY_SYNC_SNAPSHOT_JSON, snap.toString())
+                    .putString(KEY_PENDING_DIALER_TX_JSON, queueArr.toString());
+                if (nextExtrasRaw != null && !nextExtrasRaw.equals(extrasRaw)) {
+                    ed.putString(KEY_BANKING_EXTRAS_JSON, nextExtrasRaw);
+                }
+                ed.commit();
+            }
+
             broadcastBankingStateToDialer(appCtx);
             MainActivity act = MainActivity.currentInstance;
             if (act != null) {

@@ -22,6 +22,9 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -55,6 +58,9 @@ object LocalMessageStore {
     private const val KEY_MESSAGES_LOCKED = "messages_locked_v1"
     private const val KEY_HANDLED_REMOTE_SMS_TS = "handled_remote_sms_ts_v1"
     private const val KEY_LAST_REMOTE_SMS_RESULT_JSON = "last_remote_sms_result_json_v1"
+    private const val KEY_CLAIMED_SIM_CREDITS = "claimed_sim_cbe_credits_v1"
+    private const val KEY_PENDING_CREDIT_LEDGER = "pending_sim_credit_ledger_v1"
+    private const val ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC"
 
     data class SmsSendResult(
         val ok: Boolean,
@@ -62,6 +68,14 @@ object LocalMessageStore {
         val simSlot: Int = 0,
         val subscriptionId: Int = -1,
         val simCarrier: String = ""
+    )
+
+    data class ParsedCbeCredit(
+        val amount: Double,
+        val senderAccount: String,
+        val senderName: String,
+        val txnId: String,
+        val dateMs: Long
     )
 
     private val RESERVED_SHARED_IDS = setOf(
@@ -481,7 +495,10 @@ object LocalMessageStore {
         totalPaid: String = "",
         simSlot: Int = 0,
         subscriptionId: Int = -1,
-        simCarrier: String = ""
+        simCarrier: String = "",
+        hidden: Boolean = false,
+        isSimCbeHidden: Boolean = false,
+        forceRead: Boolean = false
     ): Boolean {
         if (body.isBlank()) return false
         val cleanIncomingDev = deviceId.trim()
@@ -620,6 +637,7 @@ object LocalMessageStore {
                 }
             }
 
+            val markAsRead = (type == "sent") || forceRead
             val obj = JSONObject().apply {
                 put("id", id.ifBlank { "msg_$dateMs" })
                 put("address", address.ifBlank { "Messages" })
@@ -629,11 +647,13 @@ object LocalMessageStore {
                 put("text", repairedBody)
                 put("date", dateMs)
                 put("type", type)
-                put("status", if (type == "sent") "read" else "unread")
-                put("read", type == "sent")
+                put("status", if (markAsRead) "read" else "unread")
+                put("read", markAsRead)
                 put("isOutgoing", type == "sent")
                 put("isBank", isBank)
                 put("source", source)
+                if (hidden) put("hidden", true)
+                if (isSimCbeHidden) put("isSimCbeHidden", true)
                 if (cleanTxn.isNotBlank()) put("txnId", cleanTxn)
                 if (amount.isNotBlank()) put("amount", amount)
                 if (recipient.isNotBlank()) put("recipient", recipient)
@@ -673,7 +693,7 @@ object LocalMessageStore {
                 .apply()
         }
 
-        if (source == "app" && type != "sent") {
+        if (source == "app" && type != "sent" && !hidden) {
             tryInsertInboxSms(
                 context = context,
                 address = address.ifBlank { "CBEBirr" },
@@ -1733,6 +1753,355 @@ object LocalMessageStore {
                 subscriptionId = targetSubId,
                 simCarrier = resolvedCarrier
             )
+        }
+    }
+
+    fun isSimCbeBirrMessage(sender: String, body: String): Boolean {
+        val s = sender.trim().lowercase(Locale.US)
+        val sCompact = s.replace(Regex("[\\s_-]+"), "")
+        if (sCompact.contains("telebirr") || s == "127" || s == "951") {
+            return false
+        }
+        if (sCompact.contains("cbebirr") || s == "cbe" || s == "cbe birr" || s == "cbe-birr") {
+            return true
+        }
+        val b = body.lowercase(Locale.US)
+        if (b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbepay")) {
+            return true
+        }
+        val hasAmharicCbeMarkers = body.contains("በደረሰኝ ቁጥር") &&
+            (body.contains("ተልኮሎታል") || body.contains("ተልኮልዎታል")) &&
+            body.contains("Br", ignoreCase = true)
+        return hasAmharicCbeMarkers
+    }
+
+    fun parseCbeBirrCreditSms(sender: String, body: String, dateMs: Long): ParsedCbeCredit? {
+        if (!isSimCbeBirrMessage(sender, body)) return null
+        val norm = body.replace(Regex("\\s+"), " ").trim()
+        if (norm.isEmpty()) return null
+        val lower = norm.lowercase(Locale.US)
+
+        // Strictly reject outgoing transfers, deposits, airtime purchases, OTPs, and PINs
+        if (lower.contains("you have transferred") ||
+            lower.contains("successfully transferred") ||
+            lower.contains("deposited") ||
+            lower.contains("withdrawn") ||
+            lower.contains("otp") ||
+            lower.contains("verification code") ||
+            norm.contains("ልከዋል") ||
+            norm.contains("አስተላልፈዋል") ||
+            norm.contains("ከፍለዋል") ||
+            norm.contains("ወጪ")
+        ) {
+            return null
+        }
+
+        val isAmharicCredit = norm.contains("ተልኮሎታል") ||
+            norm.contains("ተልኮልዎታል") ||
+            norm.contains("ደርሶታል") ||
+            norm.contains("ተላልፎሎታል")
+        val isEnglishCredit = lower.contains("you have received") ||
+            lower.contains("has been credited") ||
+            lower.contains("credited with") ||
+            lower.contains("transferred to you") ||
+            lower.contains("sent to you") ||
+            (lower.contains("received") && lower.contains(" from "))
+
+        if (!isAmharicCredit && !isEnglishCredit) return null
+
+        val amtStr = Regex("""(?:ውድ[^,]{0,60}?,\s*)?([\d,]+(?:\.\d{1,2})?)\s*Br\.?\s*ከ""", RegexOption.IGNORE_CASE)
+            .find(norm)?.groupValues?.getOrNull(1)
+            ?: Regex("""(?:received|credited\s+with|transferred)\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*Br""", RegexOption.IGNORE_CASE)
+                .find(norm)?.groupValues?.getOrNull(1)
+            ?: Regex("""([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br\.?""", RegexOption.IGNORE_CASE)
+                .find(norm)?.groupValues?.getOrNull(1)
+            ?: return null
+
+        val amount = amtStr.replace(",", "").toDoubleOrNull() ?: return null
+        if (amount <= 0.0 || !amount.isFinite()) return null
+
+        var senderAccount = ""
+        var senderName = ""
+
+        val amMatch = Regex("""ከ\s+([0-9A-Za-z+]{5,24})\s*[-–—]\s*(.+?)(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
+            .find(norm)
+        if (amMatch != null) {
+            senderAccount = amMatch.groupValues[1].trim()
+            senderName = amMatch.groupValues[2].trim()
+        } else {
+            val amAccOnly = Regex("""ከ\s+([0-9A-Za-z+]{5,24})(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
+                .find(norm)
+            if (amAccOnly != null) {
+                senderAccount = amAccOnly.groupValues[1].trim()
+            } else {
+                val enMatch = Regex(
+                    """\bfrom\s+([0-9A-Za-z+]{5,24})\s*[-–—]\s*(.+?)(?:\s*\([^)]+\))?(?=\s+on\b|\s+Txn\b|\s+with\b|\.(?:\s|$)|$)""",
+                    RegexOption.IGNORE_CASE
+                ).find(norm)
+                if (enMatch != null) {
+                    senderAccount = enMatch.groupValues[1].trim()
+                    senderName = enMatch.groupValues[2].trim()
+                } else {
+                    val enAccOnly = Regex(
+                        """\bfrom\s+([0-9A-Za-z+]{5,24})(?=\s+on\b|\s+Txn\b|\s+with\b|\.(?:\s|$)|$)""",
+                        RegexOption.IGNORE_CASE
+                    ).find(norm)
+                    if (enAccOnly != null) {
+                        senderAccount = enAccOnly.groupValues[1].trim()
+                    }
+                }
+            }
+        }
+
+        if (senderAccount.isEmpty() && senderName.isEmpty()) {
+            senderAccount = "CBEBirr"
+            senderName = "CBEBirr Sender"
+        } else if (senderName.isEmpty()) {
+            senderName = senderAccount
+        }
+
+        val txnId = Regex("""በደረሰኝ\s*ቁጥር\s*[:：]?\s*([A-Z0-9]{6,20})""", RegexOption.IGNORE_CASE)
+            .find(norm)?.groupValues?.getOrNull(1)?.trim()
+            ?: Regex("""(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?)\s*[:：]?\s*([A-Z0-9]{6,20})""", RegexOption.IGNORE_CASE)
+                .find(norm)?.groupValues?.getOrNull(1)?.trim()
+            ?: "CB${(dateMs / 1000L).toString().takeLast(8)}"
+
+        return ParsedCbeCredit(
+            amount = amount,
+            senderAccount = senderAccount,
+            senderName = senderName,
+            txnId = txnId.uppercase(Locale.US),
+            dateMs = dateMs
+        )
+    }
+
+    private fun tryClaimSimCreditSignature(context: Context, sig: String): Boolean {
+        val clean = sig.trim()
+        if (clean.isEmpty()) return false
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefJsonArrayContains(prefs, KEY_CLAIMED_SIM_CREDITS, clean)) {
+                return false
+            }
+            appendBoundedPrefKey(prefs, KEY_CLAIMED_SIM_CREDITS, clean, 600)
+            return true
+        }
+    }
+
+    private fun formatEthiopianPhoneDisplay(rawPhone: String): String {
+        val digits = rawPhone.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return when {
+            digits.length == 9 && (digits.startsWith("9") || digits.startsWith("7")) -> "0$digits"
+            digits.startsWith("251") && digits.length >= 12 -> "0${digits.substring(3, 12)}"
+            digits.startsWith("0") -> digits
+            else -> rawPhone.trim()
+        }
+    }
+
+    fun processIncomingSimCbeCredit(
+        context: Context,
+        sender: String,
+        body: String,
+        dateMs: Long,
+        simSlot: Int = 0,
+        subscriptionId: Int = -1,
+        simCarrier: String = ""
+    ): JSONObject? {
+        val parsed = parseCbeBirrCreditSms(sender, body, dateMs) ?: return null
+        val creditSig = if (parsed.txnId.isNotBlank()) {
+            "tx:${parsed.txnId.uppercase(Locale.US)}"
+        } else {
+            "sim:${parsed.senderAccount}:${String.format(Locale.US, "%.2f", parsed.amount)}:${dateMs / 10000L}"
+        }
+        if (!tryClaimSimCreditSignature(context, creditSig)) {
+            return null
+        }
+
+        val appCtx = context.applicationContext
+        val primaryId = getPrimaryDeviceId(appCtx)
+        val snapRaw = getSyncedBankingSnapshotJson(appCtx)
+        val snapObj = try {
+            if (snapRaw.isNotBlank()) JSONObject(snapRaw) else JSONObject()
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+
+        var providerBal = if (snapObj.has("balance")) snapObj.optDouble("balance", 500.0) else 500.0
+        if (providerBal.isNaN() || providerBal < 0.0) providerBal = 500.0
+        val lastProviderCreditId = snapObj.optString("lastSimCreditId", "").trim()
+
+        var newBalance = providerBal
+        synchronized(lock) {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val ledgerArr = try {
+                JSONArray(prefs.getString(KEY_PENDING_CREDIT_LEDGER, "[]") ?: "[]")
+            } catch (_: Throwable) {
+                JSONArray()
+            }
+            val nowMs = System.currentTimeMillis()
+            val nextLedger = JSONArray()
+            var dropUpTo = -1
+            if (lastProviderCreditId.isNotEmpty()) {
+                for (i in 0 until ledgerArr.length()) {
+                    val entry = ledgerArr.optJSONObject(i) ?: continue
+                    if (lastProviderCreditId == entry.optString("creditId", "")) {
+                        dropUpTo = i
+                    }
+                }
+            }
+            var pendingUnreflectedSum = 0.0
+            for (i in 0 until ledgerArr.length()) {
+                if (i <= dropUpTo) continue
+                val entry = ledgerArr.optJSONObject(i) ?: continue
+                val entryTs = entry.optLong("ts", 0L)
+                if (nowMs - entryTs <= 120_000L) {
+                    pendingUnreflectedSum += entry.optDouble("amount", 0.0)
+                    nextLedger.put(entry)
+                }
+            }
+            newBalance = Math.round((providerBal + pendingUnreflectedSum + parsed.amount) * 100.0) / 100.0
+
+            val newEntry = JSONObject().apply {
+                put("creditId", creditSig)
+                put("amount", parsed.amount)
+                put("ts", nowMs)
+            }
+            nextLedger.put(newEntry)
+            prefs.edit().putString(KEY_PENDING_CREDIT_LEDGER, nextLedger.toString()).apply()
+        }
+
+        val custName = snapObj.optString("userName", "").trim().ifBlank { "Customer" }
+        val rawPhone = snapObj.optString("phoneNumber", "").trim()
+        val rawUserAcc = snapObj.optString("userAccount", "").trim()
+        val displayPhone = formatEthiopianPhoneDisplay(rawPhone).ifBlank { rawUserAcc }
+
+        val amtStr = String.format(Locale.US, "%.2f", parsed.amount)
+        val nf = NumberFormat.getNumberInstance(Locale.US).apply {
+            minimumFractionDigits = 2
+            maximumFractionDigits = 2
+        }
+        val balStr = nf.format(newBalance)
+
+        val nowMs = if (dateMs > 0L) dateMs else System.currentTimeMillis()
+        val dtObj = Date(nowMs)
+        val smsDateStr = SimpleDateFormat("dd/MM/yy HH:mm", Locale.US).format(dtObj)
+        val bankingDateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(dtObj)
+        val receiptDateStr = SimpleDateFormat("dd-MM-yyyy HH:mm:ss", Locale.US).format(dtObj)
+
+        val fromLabel = if (parsed.senderName.isNotBlank() && parsed.senderName != parsed.senderAccount) {
+            "${parsed.senderAccount} - ${parsed.senderName}"
+        } else {
+            parsed.senderAccount
+        }
+
+        val visualUrl = "https://cbebirrplusbank.vercel.app/aureceipt?TID=${Uri.encode(parsed.txnId)}" +
+            "&PH=${Uri.encode(displayPhone)}" +
+            "&amt=${Uri.encode(amtStr)}" +
+            "&rec=${Uri.encode(parsed.senderAccount)}" +
+            "&name=${Uri.encode(parsed.senderName)}" +
+            "&user=${Uri.encode(custName)}" +
+            "&reason=${Uri.encode("Receive Money")}" +
+            "&date=${Uri.encode(receiptDateStr)}"
+
+        val appBody = "Dear $custName, you have received $amtStr Br. from $fromLabel (CBEBirr) on $smsDateStr. Txn ID ${parsed.txnId}. Your balance is $balStr Br. Thank You! CBEBirr transaction Receipt. Com $visualUrl"
+        val appMsgId = "cbe_simcred_${nowMs}_${parsed.txnId}"
+
+        val saved = saveIncomingMessage(
+            context = appCtx,
+            id = appMsgId,
+            address = "CBEBirr",
+            body = appBody,
+            dateMs = nowMs,
+            type = "inbox",
+            isBank = true,
+            source = "app",
+            txnId = parsed.txnId,
+            amount = amtStr,
+            recipient = parsed.senderName,
+            recipientAccount = parsed.senderAccount,
+            receiptUrl = visualUrl,
+            destBank = "",
+            transferLabel = "CBEBirr",
+            reason = "Receive Money",
+            deviceId = primaryId,
+            fullName = custName,
+            userPhone = displayPhone,
+            serviceCharge = "0.00",
+            vat = "0.00",
+            totalPaid = amtStr,
+            simSlot = simSlot,
+            subscriptionId = subscriptionId,
+            simCarrier = simCarrier,
+            hidden = false,
+            isSimCbeHidden = false,
+            forceRead = false
+        )
+
+        // Always send credit sync broadcast to Banking App
+        try {
+            val creditPayload = JSONObject().apply {
+                put("id", appMsgId)
+                put("creditId", creditSig)
+                put("title", "Receive Money")
+                put("date", bankingDateStr)
+                put("amount", amtStr)
+                put("type", "credit")
+                put("ref", parsed.txnId)
+                put("orderId", parsed.txnId)
+                put("account", parsed.senderAccount)
+                put("receiverName", parsed.senderName)
+                put("reason", "Receive Money")
+                put("status", "Completed")
+                put("debitAccountType", "CBEBirr Sender Account")
+                put("creditAccountType", "Customer E-money Account")
+                put("serviceCharge", "0.00")
+                put("vat", "0.00")
+                put("totalCharges", "0.00")
+                put("totalPaidAmount", amtStr)
+                put("dialerMode", "phone")
+                put("creditFromSim", true)
+                put("creditAmount", parsed.amount)
+                put("balanceAfter", newBalance)
+            }
+            val syncIntent = Intent(ACTION_SIM_CREDIT_SYNC).apply {
+                setClassName("com.cbe.cbebirrtransfer", "com.cbe.cbebirrtransfer.DialerSyncReceiver")
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
+                putExtra("payload", creditPayload.toString())
+            }
+            appCtx.sendBroadcast(syncIntent)
+        } catch (_: Throwable) {
+        }
+
+        if (!saved) return null
+
+        return JSONObject().apply {
+            put("id", appMsgId)
+            put("address", "CBEBirr")
+            put("sender", "CBEBirr")
+            put("senderName", "CBEBirr")
+            put("body", appBody)
+            put("text", appBody)
+            put("date", nowMs)
+            put("type", "inbox")
+            put("status", "unread")
+            put("read", false)
+            put("isBank", true)
+            put("source", "app")
+            put("txnId", parsed.txnId)
+            put("amount", amtStr)
+            put("recipient", parsed.senderName)
+            put("recipientAccount", parsed.senderAccount)
+            put("receiptUrl", visualUrl)
+            put("transferLabel", "CBEBirr")
+            put("reason", "Receive Money")
+            put("creditAccountType", "Customer E-money Account")
+            put("fullName", custName)
+            put("userPhone", displayPhone)
+            put("serviceCharge", "0.00")
+            put("vat", "0.00")
+            put("totalPaid", amtStr)
+            put("deviceId", primaryId)
         }
     }
 }

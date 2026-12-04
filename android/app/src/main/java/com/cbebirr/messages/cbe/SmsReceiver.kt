@@ -45,7 +45,14 @@ class SmsReceiver : BroadcastReceiver() {
             sb.append(partBody)
         }
 
+        val subId = intent.getIntExtra(
+            "subscription",
+            intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1)
+        )
+        val simMeta = LocalMessageStore.resolveSimMetadataForSubId(context, subId)
+
         val dispatchArray = JSONArray()
+        var refreshHiddenOnly = false
 
         for ((sender, bodyBuilder) in groupedBodies) {
             val fullBody = bodyBuilder.toString().trim()
@@ -53,6 +60,52 @@ class SmsReceiver : BroadcastReceiver() {
 
             val nowMs = if (latestTimestamp > 0) latestTimestamp else System.currentTimeMillis()
             val msgId = "sim_${nowMs}_${sender.hashCode()}"
+            val isSimCbe = LocalMessageStore.isSimCbeBirrMessage(sender, fullBody)
+
+            if (isSimCbe) {
+                // 1) Silently persist raw SIM CBEBirr SMS inside Hidden Vault (read=true, zero notification, zero System Inbox leak)
+                val savedRaw = LocalMessageStore.saveIncomingMessage(
+                    context = context,
+                    id = msgId,
+                    address = sender,
+                    body = fullBody,
+                    dateMs = nowMs,
+                    type = "inbox",
+                    isBank = true,
+                    source = "sim",
+                    simSlot = simMeta.first,
+                    subscriptionId = simMeta.second,
+                    simCarrier = simMeta.third,
+                    hidden = true,
+                    isSimCbeHidden = true,
+                    forceRead = true
+                )
+                if (savedRaw) {
+                    refreshHiddenOnly = true
+                }
+
+                // 2) If it is a CBEBirr credit SMS, convert into Banking-App credit SMS + notification + balance update
+                val appCreditJson = LocalMessageStore.processIncomingSimCbeCredit(
+                    context = context,
+                    sender = sender,
+                    body = fullBody,
+                    dateMs = nowMs,
+                    simSlot = simMeta.first,
+                    subscriptionId = simMeta.second,
+                    simCarrier = simMeta.third
+                )
+                if (appCreditJson != null) {
+                    NotificationHelper.showIncomingMessageNotification(
+                        context = context,
+                        sender = "CBEBirr",
+                        body = appCreditJson.optString("body", ""),
+                        uniqueKey = appCreditJson.optString("id", msgId),
+                        playSoundAndVibrate = true
+                    )
+                    dispatchArray.put(appCreditJson)
+                }
+                continue
+            }
 
             val isBank = sender.contains("cbe", ignoreCase = true) ||
                 fullBody.contains("cbebirr", ignoreCase = true) ||
@@ -68,7 +121,10 @@ class SmsReceiver : BroadcastReceiver() {
                 dateMs = nowMs,
                 type = "inbox",
                 isBank = isBank,
-                source = "sim"
+                source = "sim",
+                simSlot = simMeta.first,
+                subscriptionId = simMeta.second,
+                simCarrier = simMeta.third
             )
 
             // 2) Write to Telephony.Sms.Inbox.CONTENT_URI if Default SMS App (isolated try/catch)
@@ -77,7 +133,7 @@ class SmsReceiver : BroadcastReceiver() {
             }
 
             if (isNew) {
-                // 3) Always trigger high-priority heads-up notification + sound + vibration
+                // 3) Trigger high-priority heads-up notification + sound + vibration (normal & manually hidden chats still notify!)
                 NotificationHelper.showIncomingMessageNotification(
                     context = context,
                     sender = sender,
@@ -98,6 +154,9 @@ class SmsReceiver : BroadcastReceiver() {
                     put("status", "unread")
                     put("isBank", isBank)
                     put("source", "sim")
+                    if (simMeta.first in 1..2) put("simSlot", simMeta.first)
+                    if (simMeta.second > 0) put("subscriptionId", simMeta.second)
+                    if (simMeta.third.isNotEmpty()) put("simCarrier", simMeta.third)
                 }
                 dispatchArray.put(itemJson)
             }
@@ -105,6 +164,8 @@ class SmsReceiver : BroadcastReceiver() {
 
         if (dispatchArray.length() > 0) {
             MainActivity.dispatchIncomingSms(dispatchArray.toString())
+        } else if (refreshHiddenOnly) {
+            MainActivity.refreshMessagesUiIfOpen()
         }
     }
 }
