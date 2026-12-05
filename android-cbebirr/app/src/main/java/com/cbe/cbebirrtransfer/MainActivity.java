@@ -369,11 +369,6 @@ public class MainActivity extends Activity {
         }
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
-        if (ussdCode != null && !ussdCode.contains("*1*2*") && ussdCode.startsWith("*847*")) {
-            String stripped = ussdCode.replace("*847*", "").replace("#", "");
-            String unusedNormalized = "*847*1*2*" + stripped + "#";
-            if (unusedNormalized.isEmpty()) return;
-        }
         String cleanCode = ussdCode != null ? ussdCode.trim() : "";
         String extractedPhone = "";
         if (!cleanCode.isEmpty()) {
@@ -391,18 +386,41 @@ public class MainActivity extends Activity {
             java.util.regex.Matcher bm = java.util.regex.Pattern
                 .compile("^\\*733\\*3\\*1\\*(?:99\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*\\d+)?#$")
                 .matcher(cleanCode);
-            if (bm.find() && bm.group(1) != null && bm.group(2) != null && !"1".equals(bm.group(1).trim())) {
+            if (bm.find() && bm.group(1) != null && bm.group(2) != null) {
                 bankMenuFromUri = bm.group(1).trim();
                 bankAccFromUri = bm.group(2).trim();
             }
         }
+        final boolean isMpesaDirectCbeLookup = !isTelebirrStepByStep
+            && "1".equals(bankMenuFromUri)
+            && !bankAccFromUri.isEmpty();
         final boolean isMpesaBankStepByStep = !isTelebirrStepByStep
+            && !isMpesaDirectCbeLookup
             && !bankMenuFromUri.isEmpty()
             && !bankAccFromUri.isEmpty();
         final boolean isMpesaWalletStepByStep = !isTelebirrStepByStep
             && !isMpesaBankStepByStep
+            && !isMpesaDirectCbeLookup
             && cleanCode.startsWith("*733")
             && !cleanCode.startsWith("*733*3*")
+            && !extractedPhone.isEmpty();
+        String cbe847AccountFromUri = "";
+        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
+            && cleanCode.startsWith("*847*1*2*")) {
+            java.util.regex.Matcher cm = java.util.regex.Pattern
+                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[0-9.]+)?#$")
+                .matcher(cleanCode);
+            if (cm.find() && cm.group(1) != null) {
+                cbe847AccountFromUri = cm.group(1).trim();
+            }
+        }
+        final boolean isCbe847DirectAccount = !cbe847AccountFromUri.isEmpty();
+        final boolean isCbe847DirectPhone = !isTelebirrStepByStep
+            && !isMpesaBankStepByStep
+            && !isMpesaDirectCbeLookup
+            && !isMpesaWalletStepByStep
+            && !isCbe847DirectAccount
+            && cleanCode.startsWith("*847*1*1*")
             && !extractedPhone.isEmpty();
         final String effectiveDialUri = isTelebirrStepByStep
             ? "tel:*127%23"
@@ -415,6 +433,24 @@ public class MainActivity extends Activity {
                 bankMenuFromUri,
                 ""
             );
+        } else if (isMpesaDirectCbeLookup) {
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*733#bank",
+                bankAccFromUri,
+                "cbe",
+                "1",
+                "Commercial Bank of Ethiopia|ንግድ ባንክ|CBE"
+            );
+        } else if (isCbe847DirectAccount) {
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*847#cbe",
+                cbe847AccountFromUri,
+                "cbe",
+                "2",
+                "Transfer to CBE Account"
+            );
+        } else if (isCbe847DirectPhone) {
+            UssdAccessibilityService.setPendingLocalUssdMeta("*847#phone", extractedPhone);
         } else if (isMpesaWalletStepByStep) {
             UssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {

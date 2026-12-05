@@ -124,6 +124,36 @@ import {
 
 type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
 
+function sanitizeResolvedReceiverName(raw: string): string {
+  let s = (raw || '')
+    .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
+    .replace(/\s*ይላኩ.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  s = s
+    .replace(
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*(?:to|ወደ|ለ))\s*[:\-–—]?\s*/i,
+      ''
+    )
+    .trim();
+  const lower = s.toLowerCase();
+  if (
+    !s ||
+    s === 'ወደ' ||
+    s === 'ለ' ||
+    lower === 'to' ||
+    lower === 'for' ||
+    lower === 'cbe' ||
+    lower.includes('bank account') ||
+    lower.includes('accountname') ||
+    lower.includes('account name')
+  ) {
+    return '';
+  }
+  return s;
+}
+
 interface SavedReceiver {
   id: string;
   accountNumber: string;
@@ -6266,8 +6296,11 @@ export default function CBEBirrFullscreenApp() {
   const matchedSavedReceiver = savedAccountReceivers.find(
     (r) => r.accountNumber.replace(/\D/g, '') === cleanAccount
   );
-  const activeReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
-  const displayReceiverName = customVerifiedReceiverName || (matchedSavedReceiver ? matchedSavedReceiver.accountName : '');
+  const matchedSavedReceiverName = sanitizeResolvedReceiverName(
+    matchedSavedReceiver ? matchedSavedReceiver.accountName : ''
+  );
+  const activeReceiverName = sanitizeResolvedReceiverName(customVerifiedReceiverName) || matchedSavedReceiverName;
+  const displayReceiverName = activeReceiverName;
 
   const dismissRecentAccount = useCallback((channel: 'cbe' | 'phone' | 'bank' | 'wallet', accountNumber: string) => {
     const norm = accountNumber.replace(/\s+/g, '').trim();
@@ -6290,7 +6323,7 @@ export default function CBEBirrFullscreenApp() {
       seen.add(key);
       out.push({
         id: tx.id || key,
-        name: tx.receiverName || 'CBE CUSTOMER',
+        name: sanitizeResolvedReceiverName(tx.receiverName || '') || 'CBE CUSTOMER',
         accountNumber: digits,
       });
     }
@@ -6409,8 +6442,9 @@ export default function CBEBirrFullscreenApp() {
   // Complete Step 6 (CBE Send Money) USSD resolution ONLY after receiver name is placed AND carrier USSD runner has cancelled & vanished
   const completeUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (ussdCancelledRef.current) return;
-    const cleanName = (resolvedName || '').trim();
-    if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
+    if ((resolvedName || '').trim() === '__CBE_USSD_CANCELLED__') return;
+    const cleanName = sanitizeResolvedReceiverName(resolvedName);
+    if (!cleanName) return;
 
     if (ussdTimeoutTimerRef.current) {
       clearTimeout(ussdTimeoutTimerRef.current);
@@ -6451,8 +6485,9 @@ export default function CBEBirrFullscreenApp() {
   // Complete Step 15 (Send Money Phone) USSD resolution independently
   const completePhoneUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (phoneUssdCancelledRef.current) return;
-    const cleanName = (resolvedName || '').trim();
-    if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
+    if ((resolvedName || '').trim() === '__CBE_USSD_CANCELLED__') return;
+    const cleanName = sanitizeResolvedReceiverName(resolvedName);
+    if (!cleanName) return;
 
     if (phoneUssdTimeoutTimerRef.current) {
       clearTimeout(phoneUssdTimeoutTimerRef.current);
@@ -6491,8 +6526,9 @@ export default function CBEBirrFullscreenApp() {
   // Complete Step 17 (Other Wallets & Micro Finance) USSD resolution independently
   const completeWalletUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (walletUssdCancelledRef.current) return;
-    const cleanName = (resolvedName || '').trim();
-    if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
+    if ((resolvedName || '').trim() === '__CBE_USSD_CANCELLED__') return;
+    const cleanName = sanitizeResolvedReceiverName(resolvedName);
+    if (!cleanName) return;
 
     if (walletUssdTimeoutTimerRef.current) {
       clearTimeout(walletUssdTimeoutTimerRef.current);
@@ -6531,8 +6567,9 @@ export default function CBEBirrFullscreenApp() {
   // Complete Step 16 (Transfer Other Bank) USSD resolution independently
   const completeBankUssdResolution = useCallback((resolvedName: string, cancelSettleMs = 850) => {
     if (bankUssdCancelledRef.current) return;
-    const cleanName = (resolvedName || '').trim();
-    if (!cleanName || cleanName === '__CBE_USSD_CANCELLED__') return;
+    if ((resolvedName || '').trim() === '__CBE_USSD_CANCELLED__') return;
+    const cleanName = sanitizeResolvedReceiverName(resolvedName);
+    if (!cleanName) return;
 
     if (bankUssdTimeoutTimerRef.current) {
       clearTimeout(bankUssdTimeoutTimerRef.current);
@@ -6948,11 +6985,14 @@ export default function CBEBirrFullscreenApp() {
     const cleanAcc = receiverAccount.replace(/\D/g, '');
     if (hasTriggeredUssdForAccountRef.current) return;
 
-    // Check if account is saved
-    const isSaved = savedAccountReceivers.some(
+    // Check if account is saved with a valid non-prefix name
+    const matchedSaved = savedAccountReceivers.find(
       (r) => r.accountNumber.replace(/\D/g, '') === cleanAcc
     );
-    if (isSaved) {
+    const hasValidSavedName = Boolean(
+      matchedSaved && sanitizeResolvedReceiverName(matchedSaved.accountName)
+    );
+    if (hasValidSavedName) {
       // Never run USSD for saved account
       hasTriggeredUssdForAccountRef.current = true;
       return;
@@ -6967,6 +7007,29 @@ export default function CBEBirrFullscreenApp() {
       if (!hasAndroidUssdBridge && isOffline) {
         setIsResolvingUssdReceiver(false);
         return;
+      }
+
+      if (ussdTimeoutTimerRef.current) {
+        clearTimeout(ussdTimeoutTimerRef.current);
+        ussdTimeoutTimerRef.current = null;
+      }
+      if (ussdDialDelayTimerRef.current) {
+        clearTimeout(ussdDialDelayTimerRef.current);
+        ussdDialDelayTimerRef.current = null;
+      }
+      if (ussdPollTimerRef.current) {
+        clearInterval(ussdPollTimerRef.current);
+        ussdPollTimerRef.current = null;
+      }
+      if (ussdDismissTimerRef.current) {
+        clearTimeout(ussdDismissTimerRef.current);
+        ussdDismissTimerRef.current = null;
+      }
+      if (ussdAbortControllerRef.current) {
+        try {
+          ussdAbortControllerRef.current.abort();
+        } catch {}
+        ussdAbortControllerRef.current = null;
       }
 
       hasTriggeredUssdForAccountRef.current = true;
@@ -12436,8 +12499,11 @@ export default function CBEBirrFullscreenApp() {
                         const matched = savedAccountReceivers.find(
                           (r) => r.accountNumber.replace(/\D/g, '') === raw
                         );
-                        if (matched) {
-                          setCustomVerifiedReceiverName(matched.accountName);
+                        const cleanMatchedName = matched
+                          ? sanitizeResolvedReceiverName(matched.accountName)
+                          : '';
+                        if (cleanMatchedName) {
+                          setCustomVerifiedReceiverName(cleanMatchedName);
                           // Mark USSD as handled so it never triggers for saved accounts!
                           hasTriggeredUssdForAccountRef.current = true;
                           hasResolvedUssdNameRef.current = true;

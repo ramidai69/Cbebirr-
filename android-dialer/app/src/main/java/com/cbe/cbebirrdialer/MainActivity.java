@@ -750,22 +750,27 @@ public class MainActivity extends Activity {
             java.util.regex.Matcher bm = java.util.regex.Pattern
                 .compile("^\\*733\\*3\\*1\\*(?:99\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*\\d+)?#$")
                 .matcher(cleanCode);
-            if (bm.find() && bm.group(1) != null && bm.group(2) != null && !"1".equals(bm.group(1).trim())) {
+            if (bm.find() && bm.group(1) != null && bm.group(2) != null) {
                 bankMenuFromUri = bm.group(1).trim();
                 bankAccFromUri = bm.group(2).trim();
             }
         }
+        final boolean isMpesaDirectCbeLookup = !isTelebirrStepByStep
+            && "1".equals(bankMenuFromUri)
+            && !bankAccFromUri.isEmpty();
         final boolean isMpesaBankStepByStep = !isTelebirrStepByStep
+            && !isMpesaDirectCbeLookup
             && !bankMenuFromUri.isEmpty()
             && !bankAccFromUri.isEmpty();
         final boolean isMpesaWalletStepByStep = !isTelebirrStepByStep
             && !isMpesaBankStepByStep
+            && !isMpesaDirectCbeLookup
             && cleanCode.startsWith("*733")
             && !cleanCode.startsWith("*733*3*")
             && !extractedPhone.isEmpty();
         String cbeBankMenuFromUri = "";
         String cbeBankAccFromUri = "";
-        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaWalletStepByStep && cleanCode.startsWith("*847*1*4*")) {
+        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep && cleanCode.startsWith("*847*1*4*")) {
             java.util.regex.Matcher cm = java.util.regex.Pattern
                 .compile("^\\*847\\*1\\*4\\*(?:[78]\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})#$")
                 .matcher(cleanCode);
@@ -775,6 +780,25 @@ public class MainActivity extends Activity {
             }
         }
         final boolean isCbe847BankStepByStep = !cbeBankMenuFromUri.isEmpty() && !cbeBankAccFromUri.isEmpty();
+        String cbe847DirectAccount = "";
+        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep && !isCbe847BankStepByStep
+            && cleanCode.startsWith("*847*1*2*")) {
+            java.util.regex.Matcher cam = java.util.regex.Pattern
+                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[0-9.]+)?#$")
+                .matcher(cleanCode);
+            if (cam.find() && cam.group(1) != null) {
+                cbe847DirectAccount = cam.group(1).trim();
+            }
+        }
+        final boolean isCbe847DirectAccount = !cbe847DirectAccount.isEmpty();
+        final boolean isCbe847DirectPhone = !isTelebirrStepByStep
+            && !isMpesaBankStepByStep
+            && !isMpesaDirectCbeLookup
+            && !isMpesaWalletStepByStep
+            && !isCbe847BankStepByStep
+            && !isCbe847DirectAccount
+            && cleanCode.startsWith("*847*1*1*")
+            && !extractedPhone.isEmpty();
         final String effectiveDialUri = isTelebirrStepByStep
             ? "tel:*127%23"
             : ((isMpesaBankStepByStep || isMpesaWalletStepByStep)
@@ -789,6 +813,14 @@ public class MainActivity extends Activity {
                 bankMenuFromUri,
                 ""
             );
+        } else if (isMpesaDirectCbeLookup) {
+            DialerUssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*733#bank",
+                bankAccFromUri,
+                "cbe",
+                "1",
+                "Commercial Bank of Ethiopia|ንግድ ባንክ|CBE"
+            );
         } else if (isCbe847BankStepByStep) {
             DialerUssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*847#bank",
@@ -797,6 +829,16 @@ public class MainActivity extends Activity {
                 cbeBankMenuFromUri,
                 ""
             );
+        } else if (isCbe847DirectAccount) {
+            DialerUssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*847#cbe",
+                cbe847DirectAccount,
+                "cbe",
+                "2",
+                "Transfer to CBE Account"
+            );
+        } else if (isCbe847DirectPhone) {
+            DialerUssdAccessibilityService.setPendingLocalUssdMeta("*847#phone", extractedPhone);
         } else if (isMpesaWalletStepByStep) {
             DialerUssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {

@@ -95,6 +95,36 @@ interface SavedReceiver {
 
 type UssdProfile = UssdProfileItem;
 
+function sanitizeResolvedReceiverName(raw: string): string {
+  let s = (raw || '')
+    .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
+    .replace(/\s*ይላኩ.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  s = s
+    .replace(
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*(?:to|ወደ|ለ))\s*[:\-–—]?\s*/i,
+      ''
+    )
+    .trim();
+  const lower = s.toLowerCase();
+  if (
+    !s ||
+    s === 'ወደ' ||
+    s === 'ለ' ||
+    lower === 'to' ||
+    lower === 'for' ||
+    lower === 'cbe' ||
+    lower.includes('bank account') ||
+    lower.includes('accountname') ||
+    lower.includes('account name')
+  ) {
+    return '';
+  }
+  return s;
+}
+
 interface ContactEntry {
   name: string;
   phone: string;
@@ -2546,14 +2576,16 @@ export default function SamsungDialerApp() {
           const acc = r.accountNumber.replace(/\D/g, '');
           return acc === cleanDigits || (cleanDigits.length >= 9 && acc.endsWith(cleanDigits.slice(-9)));
         });
-        if (hit?.accountName) return hit.accountName;
+        const cleanHit = hit?.accountName ? sanitizeResolvedReceiverName(hit.accountName) : '';
+        if (cleanHit) return cleanHit;
       } else if (mode === 'bank') {
         const hit = savedBankReceivers.find((r) => {
           if (entityId && r.bankId && r.bankId !== entityId) return false;
           const acc = r.accountNumber.replace(/[^0-9a-zA-Z]/g, '');
           return acc === clean || (cleanDigits.length >= 6 && r.accountNumber.replace(/\D/g, '') === cleanDigits);
         });
-        if (hit?.accountName) return hit.accountName;
+        const cleanHit = hit?.accountName ? sanitizeResolvedReceiverName(hit.accountName) : '';
+        if (cleanHit) return cleanHit;
       } else if (mode === 'wallet') {
         const norm = normalizeEthPhone(cleanDigits);
         const hit = savedWalletReceivers.find((r) => {
@@ -2565,14 +2597,16 @@ export default function SamsungDialerApp() {
             (cleanDigits.length >= 9 && r.accountNumber.replace(/\D/g, '').endsWith(cleanDigits.slice(-9)))
           );
         });
-        if (hit?.accountName) return hit.accountName;
+        const cleanHit = hit?.accountName ? sanitizeResolvedReceiverName(hit.accountName) : '';
+        if (cleanHit) return cleanHit;
       } else {
         const norm = normalizeEthPhone(cleanDigits);
         const hit = savedPhoneReceivers.find((r) => {
           const acc = normalizeEthPhone(r.accountNumber);
           return acc === norm || (cleanDigits.length >= 9 && r.accountNumber.replace(/\D/g, '').endsWith(cleanDigits.slice(-9)));
         });
-        if (hit?.accountName) return hit.accountName;
+        const cleanHit = hit?.accountName ? sanitizeResolvedReceiverName(hit.accountName) : '';
+        if (cleanHit) return cleanHit;
         const cHit = allContacts.find((c) => normalizeEthPhone(c.phone) === norm);
         if (cHit?.name) return cHit.name;
       }
@@ -2669,12 +2703,14 @@ export default function SamsungDialerApp() {
 
       const finishWithResolvedName = (cleanName: string) => {
         if (cancelled) return;
+        const sanitized = sanitizeResolvedReceiverName(cleanName);
+        if (!sanitized) return;
         cleanup();
         lookupOverlaySettlingRef.current = Boolean(canNative && bridge);
         lookupAbortRef.current = null;
 
         // 1. Place receiver name into the Dialer UI FIRST (still behind the frozen Dialer snapshot)
-        opts.onResolved(cleanName);
+        opts.onResolved(sanitized);
 
         // 2. Keep Dialer snapshot up until React paints the name AND Telecom USSD finishes closing
         if (canNative && bridge) {
@@ -2699,11 +2735,13 @@ export default function SamsungDialerApp() {
 
       winAny.onDialerReceiverNameReceived = (name: string) => {
         if (cancelled) return;
-        const clean = String(name || '').trim();
-        if (!clean || clean === '__CBE_USSD_CANCELLED__') {
+        const raw = String(name || '').trim();
+        if (!raw || raw === '__CBE_USSD_CANCELLED__') {
           resetIdleFromNativeCancel();
           return;
         }
+        const clean = sanitizeResolvedReceiverName(raw);
+        if (!clean) return;
         finishWithResolvedName(clean);
       };
 
@@ -2744,9 +2782,9 @@ export default function SamsungDialerApp() {
           );
           if (!res.ok || cancelled) return;
           const data = await res.json();
-          const recName = data?.event?.name;
-          if (recName && String(recName).trim().length > 1) {
-            finishWithResolvedName(String(recName).trim());
+          const recName = sanitizeResolvedReceiverName(String(data?.event?.name || ''));
+          if (recName && recName.length > 1) {
+            finishWithResolvedName(recName);
           }
         } catch {}
       };

@@ -14,6 +14,37 @@ interface ReceiverEvent {
 const receiverStore: Map<string, ReceiverEvent> = new Map();
 let latestEvent: ReceiverEvent | null = null;
 
+function sanitizeAccountNamePrefix(raw: string): string {
+  let s = raw
+    .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
+    .replace(/\s*ይላኩ.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  s = s
+    .replace(
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*(?:to|ወደ|ለ))\s*[:\-–—]?\s*/i,
+      ''
+    )
+    .trim();
+  const lower = s.toLowerCase();
+  if (
+    !s ||
+    s === 'ወደ' ||
+    s === 'ለ' ||
+    lower === 'to' ||
+    lower === 'for' ||
+    lower === 'cbe' ||
+    lower.includes('bank account') ||
+    lower.includes('accountname') ||
+    lower.includes('account name') ||
+    lower.includes('account number')
+  ) {
+    return '';
+  }
+  return s;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -49,7 +80,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Extract receiver name from CBEBirr (*847#), Safaricom M-PESA (*733#), or Telebirr (*127#) USSD text
-    let resolvedName = name;
+    let resolvedName = sanitizeAccountNamePrefix(name);
     if (!resolvedName && rawText) {
       const isTelebirrMenuScreen =
         /2\s*\.?\s*ገንዘብ\s*መላክ/i.test(rawText) ||
@@ -75,25 +106,19 @@ export async function POST(req: NextRequest) {
         );
 
       const match =
-        rawText.match(/Account\s*Name\s*:\s*([A-Za-z\u1200-\u137F\s]+?)(?:\r?\n|Bank\s*Account|1\s*OK|0\s*Cancel|$)/i) ||
+        rawText.match(
+          /Account\s*Name\s*:\s*([A-Za-z\u1200-\u137F\s.'-]+?)(?=\s*(?:Bank\s*Account|Account\s*(?:Number|No)|Mobile\s*(?:No|Number)|1\s*OK|0\s*Cancel|1\.?\s*አዎ|0\.?\s*ሰርዝ|$))/i
+        ) ||
         telebirrMatch ||
         mpesaMatch ||
         (!isTelebirrMenuScreen
-          ? rawText.match(/(?:Transfer\s+to|ወደ|ለ)\s+([A-Za-z\u1200-\u137F\s]+?)(?:\?|\.|\r?\n|\s*\d:|$)/i)
+          ? rawText.match(/(?:Transfer\s+to|ወደ|ለ)\s+([A-Za-z\u1200-\u137F\s.'-]+?)(?:\?|\.|\r?\n|\s*\d:|$)/i)
           : null) ||
         rawText.match(/\b([A-Z]{3,15}\s+[A-Z]{3,15}(?:\s+[A-Z]{3,15})?)\b/);
 
       if (match && match[1]) {
-        const candidate = match[1]
-          .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
-          .replace(/\s*ይላኩ.*$/i, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (
-          candidate &&
-          !candidate.toLowerCase().includes('bank account') &&
-          !candidate.toLowerCase().includes('accountname')
-        ) {
+        const candidate = sanitizeAccountNamePrefix(match[1]);
+        if (candidate) {
           resolvedName = candidate;
         }
       }
@@ -155,8 +180,16 @@ export async function GET(req: NextRequest) {
     }
   }
   if (!found && latestEvent && Date.now() - latestEvent.timestamp < 300000) {
-    found = latestEvent;
-    if (clear) latestEvent = null;
+    const latestAcc = (latestEvent.account || '').replace(/\D/g, '');
+    const accountMatches =
+      !account ||
+      !latestAcc ||
+      latestAcc === account ||
+      (account.length >= 9 && latestAcc.length >= 9 && latestAcc.slice(-9) === account.slice(-9));
+    if (accountMatches) {
+      found = latestEvent;
+      if (clear) latestEvent = null;
+    }
   }
 
   return NextResponse.json({
