@@ -160,6 +160,46 @@ class SmsSyncService : Service() {
         return Pair(repairedText, cleanDestBank)
     }
 
+    private fun parseRemoteDateMs(obj: JSONObject): Long {
+        val createdAtNum = obj.optLong("createdAt", obj.optLong("createdAtMs", 0L))
+        if (createdAtNum > 1_500_000_000_000L) return createdAtNum
+
+        val rawDateNum = obj.optLong("date", obj.optLong("dateMs", 0L))
+        if (rawDateNum > 1_500_000_000_000L) return rawDateNum
+
+        val dateStr = obj.optString("date", "").trim()
+        if (dateStr.isNotEmpty()) {
+            dateStr.toLongOrNull()?.let {
+                if (it > 1_500_000_000_000L) return it
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    return java.time.Instant.parse(dateStr).toEpochMilli()
+                } catch (_: Throwable) {
+                }
+            }
+            val patterns = arrayOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd HH:mm:ss",
+                "dd-MM-yyyy HH:mm:ss",
+                "dd/MM/yy HH:mm"
+            )
+            for (pat in patterns) {
+                try {
+                    val sdf = java.text.SimpleDateFormat(pat, java.util.Locale.US)
+                    if (pat.endsWith("'Z'")) {
+                        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }
+                    val parsed = sdf.parse(dateStr)
+                    if (parsed != null && parsed.time > 0L) return parsed.time
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        return System.currentTimeMillis()
+    }
+
     private fun pollRemoteMessages() {
         try {
             LocalMessageStore.processDueScheduledHideMessages(this)
@@ -172,12 +212,14 @@ class SmsSyncService : Service() {
         if (allowedIds.isEmpty()) return
         val allowedSet = allowedIds.toSet()
         val ownDeviceId = LocalMessageStore.getOrCreateDeviceId(this)
+        val initialSyncDone = LocalMessageStore.isInitialRemoteSyncDone(this)
+        val initialBaselineMs = LocalMessageStore.getOrInitInitialRemoteSyncBaselineMs(this)
 
         val dispatchArray = JSONArray()
 
         try {
             val encodedIds = URLEncoder.encode(allowedIds.joinToString(","), "UTF-8")
-            val url = URL("$baseApiUrl?deviceIds=$encodedIds")
+            val url = URL("$baseApiUrl?deviceIds=$encodedIds&excludeSimEcho=1")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 2200
@@ -200,19 +242,30 @@ class SmsSyncService : Service() {
                             continue
                         }
 
+                        val rawServerId = obj.optString("id", "").trim()
+                        val rawServerIdLower = rawServerId.lowercase(java.util.Locale.US)
+                        if (rawServerIdLower.startsWith("sim_") || rawServerIdLower.startsWith("out_")) {
+                            continue
+                        }
+                        if (obj.optBoolean("deletedOnDevice", false)) {
+                            continue
+                        }
+                        if (obj.optBoolean("isOutgoing", false) || obj.optString("type", "").equals("sent", true)) {
+                            continue
+                        }
+
                         val rawText = obj.optString("body", obj.optString("text", obj.optString("message", ""))).trim()
                         if (rawText.isEmpty()) continue
 
                         val sender = obj.optString("address", obj.optString("senderName", obj.optString("sender", "CBEBirr")))
                             .ifBlank { "CBEBirr" }
-                        val dateMs = obj.optLong("date", System.currentTimeMillis()).let {
-                            if (it > 0L) it else System.currentTimeMillis()
-                        }
+                        val dateMs = parseRemoteDateMs(obj)
+                        val isHistoricalFirstSync = !initialSyncDone && dateMs < initialBaselineMs
                         val txnId = obj.optString("txnId", obj.optString("reference", ""))
                         val recAcc = obj.optString("recipientAccount", obj.optString("receiverAccount", ""))
                         val receiptUrl = obj.optString("receiptUrl", "")
                         val (text, cleanDestBank) = resolveRemoteTransferLabel(obj, rawText, receiptUrl, recAcc)
-                        val id = obj.optString("id", "").ifBlank { "remote_${dateMs}_${txnId.ifBlank { text.hashCode().toString() }}" }
+                        val id = rawServerId.ifBlank { "remote_${dateMs}_${txnId.ifBlank { text.hashCode().toString() }}" }
                         val isCbeMsg = sender.contains("cbe", ignoreCase = true) || rawText.contains("CBEBirr", ignoreCase = true)
 
                         val isNew = LocalMessageStore.saveIncomingMessage(
@@ -237,24 +290,29 @@ class SmsSyncService : Service() {
                             userPhone = obj.optString("userPhone", obj.optString("senderAccount", "")),
                             serviceCharge = obj.optString("serviceCharge", obj.optString("fee", "")),
                             vat = obj.optString("vat", ""),
-                            totalPaid = obj.optString("totalPaid", obj.optString("totalPaidAmount", ""))
+                            totalPaid = obj.optString("totalPaid", obj.optString("totalPaidAmount", "")),
+                            forceRead = isHistoricalFirstSync
                         )
 
                         if (isNew) {
-                            NotificationHelper.showIncomingMessageNotification(
-                                context = this,
-                                sender = sender,
-                                body = text,
-                                uniqueKey = id,
-                                playSoundAndVibrate = true
-                            )
+                            if (!isHistoricalFirstSync) {
+                                NotificationHelper.showIncomingMessageNotification(
+                                    context = this,
+                                    sender = sender,
+                                    body = text,
+                                    uniqueKey = id,
+                                    playSoundAndVibrate = true
+                                )
+                            }
                             dispatchArray.put(JSONObject(obj.toString()).apply {
                                 put("id", id)
                                 put("address", sender)
                                 put("body", text)
                                 put("text", text)
                                 put("date", dateMs)
-                                put("status", "unread")
+                                put("createdAt", dateMs)
+                                put("status", if (isHistoricalFirstSync) "read" else "unread")
+                                put("read", isHistoricalFirstSync)
                                 put("isBank", isCbeMsg)
                                 put("source", "app")
                                 put("deviceId", itemDeviceId)
@@ -262,6 +320,10 @@ class SmsSyncService : Service() {
                             })
                         }
                     }
+                }
+
+                if (!initialSyncDone) {
+                    LocalMessageStore.markInitialRemoteSyncDone(this)
                 }
 
                 val ownerNotifs = root.optJSONArray("ownerNotifications")

@@ -39,6 +39,9 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const allowedIds = extractRequestedDeviceIds(req);
   const unsyncedOnly = url.searchParams.get('unsynced') === 'true';
+  const excludeSimEcho =
+    url.searchParams.get('excludeSimEcho') === '1' ||
+    url.searchParams.get('excludeSimEcho') === 'true';
   const conversationId = url.searchParams.get('conversationId');
 
   // Strict per-device isolation: never expose unscoped or 'all' messages
@@ -60,6 +63,16 @@ export async function GET(req: NextRequest) {
     smsStore.getAllMessagesAsync(allowedIds, unsyncedOnly),
     getActiveNotificationsForDevices(allowedIds).catch(() => []),
   ]);
+
+  if (excludeSimEcho) {
+    messages = messages.filter((m) => {
+      const id = String(m.id || '').trim().toLowerCase();
+      if (id.startsWith('sim_') || id.startsWith('out_')) return false;
+      if (m.deletedOnDevice) return false;
+      if (m.isOutgoing) return false;
+      return true;
+    });
+  }
 
   if (conversationId) {
     messages = messages.filter(

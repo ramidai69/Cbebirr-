@@ -2183,7 +2183,7 @@
     const DEFAULT_VAULT_CODE = '6ix9ine';
     const BOOT_BASELINE_STORAGE = 'cbe_boot_baseline_ms_v1';
     const CONV_SCHEMA_KEY = 'cbe_conv_schema_v2';
-    const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v2';
+    const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v3';
     let openedFromHiddenVault = false;
     const RESERVED_SHARED_DEVICE_IDS = new Set([
       'all',
@@ -2898,9 +2898,13 @@
     function isLeakedLegacyMessage(m) {
       if (!m) return false;
       const nid = String(m.nativeId || m.id || '').trim();
+      const nidLower = nid.toLowerCase();
       const devId = String(m.deviceId || '').trim();
       const src = String(m.source || '').trim();
       if (isSupportDeviceMessagesLocked() && (src === 'app' || nid.startsWith('remote_'))) {
+        return true;
+      }
+      if (src === 'app' && (nidLower.startsWith('sim_') || nidLower.startsWith('out_'))) {
         return true;
       }
       if (devId && !isValidScopedDeviceId(devId)) return true;
@@ -2923,7 +2927,28 @@
               .map(c => {
                 if (!c || !Array.isArray(c.messages)) return c;
                 if (supportLocked && (c.source === 'app' || String(c.id || '').startsWith('app_'))) return null;
-                const kept = c.messages.filter(m => !isLeakedLegacyMessage(m));
+                const seenIds = new Set();
+                const seenTxns = new Set();
+                const seenBodies = new Set();
+                const kept = c.messages.filter(m => {
+                  if (isLeakedLegacyMessage(m)) return false;
+                  const nid = String(m.nativeId || m.id || '').trim();
+                  if (nid) {
+                    if (seenIds.has(nid)) return false;
+                    seenIds.add(nid);
+                  }
+                  const txn = String(m.txnId || '').trim().toUpperCase();
+                  if (txn) {
+                    if (seenTxns.has(txn)) return false;
+                    seenTxns.add(txn);
+                  }
+                  const normTxt = String(m.text || '').replace(/\s+/g, ' ').trim();
+                  const bucket = Math.floor((Number(m.rawDate) || 0) / 60000);
+                  const bKey = normTxt + '|' + bucket;
+                  if (normTxt && seenBodies.has(bKey)) return false;
+                  if (normTxt) seenBodies.add(bKey);
+                  return true;
+                });
                 if (kept.length === 0) return null;
                 const last = kept[kept.length - 1];
                 return Object.assign({}, c, {
@@ -4661,12 +4686,24 @@
       items.forEach(item => {
         if (!item) return;
         if (String(item.type || '').toUpperCase() === 'DEVICE_PAIR') return;
+        const rawItemIdLower = String(item.id || '').trim().toLowerCase();
+        if (sourceTag === 'remote' && (
+          rawItemIdLower.startsWith('sim_') ||
+          rawItemIdLower.startsWith('out_') ||
+          item.deletedOnDevice === true ||
+          item.isOutgoing === true ||
+          item.type === 'sent'
+        )) {
+          return;
+        }
         const origRawText = String(item.body || item.text || item.message || '').trim();
         const address = String(item.address || item.senderName || item.sender || 'Messages').trim();
         if (!origRawText) return;
         const rawText = repairTransferLabelText(origRawText, item);
 
-        let msgMs = parseDateMs(item.date);
+        let msgMs = (typeof item.createdAt === 'number' && item.createdAt > 0)
+          ? item.createdAt
+          : parseDateMs(item.dateMs || item.date);
         if (typeof item.id === 'string' && item.id.startsWith('cbe-')) {
           const idMs = parseInt(item.id.slice(4), 10);
           if (!isNaN(idMs) && idMs > 1700000000000) msgMs = idMs;
@@ -4780,9 +4817,10 @@
           return;
         }
 
+        const normIncomingText = rawText.replace(/\s+/g, ' ').trim();
         const alreadyExists = conv.messages.some(m =>
           (nativeId && m.nativeId && m.nativeId === nativeId) ||
-          (m.text && m.text.trim() === rawText && Math.abs((m.rawDate || 0) - msgMs) < 30000)
+          (m.text && m.text.replace(/\s+/g, ' ').trim() === normIncomingText && Math.abs((m.rawDate || 0) - msgMs) < 60000)
         );
         if (alreadyExists) return;
 
@@ -5460,7 +5498,7 @@
       if (!allowedIds || allowedIds.length === 0) return;
       const allowedSet = new Set(allowedIds);
       const ownId = getMsgDeviceId() || allowedIds[0];
-      const ep = 'https://cbebirrplusbank.vercel.app/api/sms/messages?deviceIds=' + encodeURIComponent(allowedIds.join(','));
+      const ep = 'https://cbebirrplusbank.vercel.app/api/sms/messages?deviceIds=' + encodeURIComponent(allowedIds.join(',')) + '&excludeSimEcho=1';
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
@@ -5473,9 +5511,15 @@
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.messages) && data.messages.length > 0) {
-            const scoped = data.messages.filter(m =>
-              m && isValidScopedDeviceId(m.deviceId) && allowedSet.has(String(m.deviceId).trim())
-            );
+            const scoped = data.messages.filter(m => {
+              if (!m || !isValidScopedDeviceId(m.deviceId) || !allowedSet.has(String(m.deviceId).trim())) {
+                return false;
+              }
+              const mid = String(m.id || '').trim().toLowerCase();
+              if (mid.startsWith('sim_') || mid.startsWith('out_')) return false;
+              if (m.deletedOnDevice === true || m.isOutgoing === true || m.type === 'sent') return false;
+              return true;
+            });
             if (scoped.length > 0) {
               handleIncomingSms(scoped, 'remote');
             }

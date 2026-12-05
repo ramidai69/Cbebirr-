@@ -171,13 +171,19 @@ const createNextConfig = (phase: string): NextConfig => ({
   output: 'standalone',
   serverExternalPackages: ['sharp'],
   transpilePackages: ['motion'],
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'motion'],
+  },
   webpack: (config, {dev}) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.
-    if (dev && process.env.DISABLE_HMR === 'true') {
-      config.watchOptions = {
-        ignored: /.*/,
-      };
+    if (dev) {
+      config.devtool = 'eval-cheap-module-source-map';
+      if (process.env.DISABLE_HMR === 'true') {
+        config.watchOptions = {
+          ignored: /.*/,
+        };
+      }
     }
     return config;
   },

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
@@ -28,10 +29,15 @@ import {
 import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
 import { amountToWords as formatAmountInWords } from '@/lib/receipt-format';
 import OfficialReceiptDocumentSvg from './OfficialReceiptDocumentSvg';
-import SamsungMessagesApp from './SamsungMessagesApp';
 import PinchZoomContainer from './PinchZoomContainer';
-import OwnerControlDashboard from './OwnerControlDashboard';
 import { PngSlice, sliceTopPct, sliceHeightPct } from './PngSlice';
+
+const SamsungMessagesApp = dynamic(() => import('./SamsungMessagesApp'), {
+  ssr: false,
+});
+const OwnerControlDashboard = dynamic(() => import('./OwnerControlDashboard'), {
+  ssr: false,
+});
 import { CBE_UI_TEXT, CbeLang } from '@/lib/cbe-ui-i18n';
 import {
   CallSession,

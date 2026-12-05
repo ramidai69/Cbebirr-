@@ -43,9 +43,12 @@ object LocalMessageStore {
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
     private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
     private const val KEY_ISOLATION_MIGRATED_V3 = "isolation_v3_migrated"
+    private const val KEY_ISOLATION_MIGRATED_V4 = "isolation_v4_migrated"
     private const val SUPPORT_PACKAGE_NAME = "com.cbe.supportdesk"
     private const val KEY_LIVE_PRIMARY_ID = "live_primary_device_id"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
+    private const val KEY_INITIAL_REMOTE_SYNC_BASELINE_MS = "initial_remote_sync_baseline_ms_v1"
+    private const val KEY_INITIAL_REMOTE_SYNC_DONE = "initial_remote_sync_done_v1"
     private const val KEY_SYS_SYNCED_KEYS = "sys_sms_synced_keys"
     private const val KEY_MIRRORED_SYS_IDS = "sys_sms_mirrored_ids"
     private const val KEY_APP_MIRRORED_SIGS = "sys_sms_app_mirrored_sigs"
@@ -319,11 +322,41 @@ object LocalMessageStore {
         migrateDeviceIsolationV3(context)
     }
 
+    fun getOrInitInitialRemoteSyncBaselineMs(context: Context): Long {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getLong(KEY_INITIAL_REMOTE_SYNC_BASELINE_MS, 0L)
+            if (existing > 0L) return existing
+            val baseline = System.currentTimeMillis() - 120_000L
+            prefs.edit().putLong(KEY_INITIAL_REMOTE_SYNC_BASELINE_MS, baseline).apply()
+            return baseline
+        }
+    }
+
+    fun isInitialRemoteSyncDone(context: Context): Boolean {
+        synchronized(lock) {
+            return context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_INITIAL_REMOTE_SYNC_DONE, false)
+        }
+    }
+
+    fun markInitialRemoteSyncDone(context: Context) {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_INITIAL_REMOTE_SYNC_DONE, false)) {
+                prefs.edit().putBoolean(KEY_INITIAL_REMOTE_SYNC_DONE, true).apply()
+            }
+        }
+    }
+
     fun migrateDeviceIsolationV3(context: Context) {
         val primaryId = getPrimaryDeviceId(context)
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)) return
+            val v3Done = prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)
+            val v4Done = prefs.getBoolean(KEY_ISOLATION_MIGRATED_V4, false)
+            if (v3Done && v4Done) return
 
             val savedArr = try {
                 JSONArray(prefs.getString(KEY_SAVED_MESSAGES, "[]") ?: "[]")
@@ -331,10 +364,13 @@ object LocalMessageStore {
                 JSONArray()
             }
             val nextArr = JSONArray()
+            val seenTxns = hashSetOf<String>()
+            val seenBodySigs = hashSetOf<String>()
             var changed = false
             for (i in 0 until savedArr.length()) {
                 val obj = savedArr.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "")
+                val idLower = id.trim().lowercase(Locale.US)
                 val source = obj.optString("source", if (id.startsWith("cbe") || id.startsWith("remote_")) "app" else "sim")
                 val devId = obj.optString("deviceId", "").trim()
                 val isLeakedShared = devId.equals("all", true) || devId.equals("dev_galaxy_a12", true)
@@ -350,15 +386,37 @@ object LocalMessageStore {
                     changed = true
                     continue
                 }
+                // V4: Strip previously echoed SIM/outgoing server records saved as source=app & deduplicate
+                if (idLower.startsWith("sim_") && source == "app") {
+                    changed = true
+                    continue
+                }
+                if (idLower.startsWith("out_") && source == "app") {
+                    changed = true
+                    continue
+                }
+                val txn = obj.optString("txnId", "").trim().uppercase(Locale.US)
+                if (txn.isNotEmpty() && !seenTxns.add("$source:$txn")) {
+                    changed = true
+                    continue
+                }
+                val bodyNorm = normalizeBodyForSig(obj.optString("body", obj.optString("text", "")))
+                val dateBucket = obj.optLong("date", 0L) / 60_000L
+                val addrNorm = obj.optString("address", obj.optString("sender", "")).trim().lowercase(Locale.US)
+                if (bodyNorm.isNotEmpty() && !seenBodySigs.add("$source|$addrNorm|${bodyNorm.hashCode()}|$dateBucket")) {
+                    changed = true
+                    continue
+                }
                 nextArr.put(obj)
             }
-            if (changed || !prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)) {
+            if (changed || !v3Done || !v4Done) {
                 prefs.edit()
                     .remove(KEY_PAIRED_DEVICE_IDS)
                     .putString(KEY_SAVED_MESSAGES, nextArr.toString())
                     .putBoolean(KEY_ISOLATION_MIGRATED, true)
                     .putBoolean(KEY_ISOLATION_MIGRATED_V2, true)
                     .putBoolean(KEY_ISOLATION_MIGRATED_V3, true)
+                    .putBoolean(KEY_ISOLATION_MIGRATED_V4, true)
                     .apply()
             }
         }
@@ -503,6 +561,10 @@ object LocalMessageStore {
         allowReply: Boolean = false
     ): Boolean {
         if (body.isBlank()) return false
+        val cleanIncomingIdLower = id.trim().lowercase(Locale.US)
+        if (source == "app" && (cleanIncomingIdLower.startsWith("sim_") || cleanIncomingIdLower.startsWith("out_"))) {
+            return false
+        }
         val cleanIncomingDev = deviceId.trim()
         if (source == "app") {
             val primaryId = getPrimaryDeviceId(context)
@@ -628,13 +690,14 @@ object LocalMessageStore {
                 }
             }
 
-            // Secondary check in savedArr for identical text+source within 15s
+            // Secondary check in savedArr for normalized identical text+source within 60s
+            val normIncomingBody = normalizeBodyForSig(repairedBody)
             for (i in 0 until savedArr.length()) {
                 val existing = savedArr.optJSONObject(i) ?: continue
-                val existingText = existing.optString("body", existing.optString("text", ""))
+                val existingText = normalizeBodyForSig(existing.optString("body", existing.optString("text", "")))
                 val existingDate = existing.optLong("date", 0L)
                 val existingSource = existing.optString("source", "sim")
-                if (existingSource == source && existingText == repairedBody && kotlin.math.abs(existingDate - dateMs) < 15000L) {
+                if (existingSource == source && existingText == normIncomingBody && kotlin.math.abs(existingDate - dateMs) < 60_000L) {
                     return false
                 }
             }
@@ -702,7 +765,7 @@ object LocalMessageStore {
                 address = address.ifBlank { "CBEBirr" },
                 body = repairedBody,
                 dateMs = dateMs,
-                isRead = false,
+                isRead = forceRead,
                 isAppMirror = true
             )
         }

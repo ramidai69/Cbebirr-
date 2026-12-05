@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { generateMatchedSquareQrDataUrl } from './styled-qr';
 import { getShortQrBaseUrl } from './sms-webhook';
 import { amountToWords, wrapReceiptLines } from './receipt-format';
@@ -263,6 +262,7 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         } catch {}
 
         const pngDataUrl = canvas.toDataURL('image/png', 0.95);
+        const { jsPDF } = await import('jspdf');
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
         doc.addImage(pngDataUrl, 'PNG', 0, 0, 210, 288, undefined, 'FAST');
 
