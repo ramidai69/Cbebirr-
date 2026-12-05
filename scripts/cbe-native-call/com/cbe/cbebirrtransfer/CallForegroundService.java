@@ -478,15 +478,6 @@ public class CallForegroundService extends Service {
             CallBridgeHelper.saveNativeSyncResultState(this, syncResp);
 
             boolean nowLocked = syncResp.optBoolean("effectiveLocked", false);
-            String lockMessage = syncResp.optString("lockMessage", "");
-            if (nowLocked && !lastKnownLockedState && !lockMessage.isEmpty()) {
-                postSimpleAlertNotification(
-                    NOTIF_LOCK_ALERT_ID,
-                    "CBEBirr Account Status",
-                    lockMessage,
-                    20000L
-                );
-            }
             lastKnownLockedState = nowLocked;
 
             long serverTimeMs = syncResp.optLong("serverTimeMs", System.currentTimeMillis());
@@ -607,16 +598,8 @@ public class CallForegroundService extends Service {
         }
 
         if ("queued".equals(status) && !CallBridgeHelper.isRemoteUssdHandled(this, requestId)) {
-            long taskCreatedAtMs = task.optLong("createdAtMs", 0L);
-            if (taskCreatedAtMs > 0L && (System.currentTimeMillis() - taskCreatedAtMs) < 4500L) {
-                try {
-                    PackageManager pm = getPackageManager();
-                    pm.getPackageInfo("com.cbe.cbebirrdialer", 0);
-                    if (pm.checkPermission("android.permission.CALL_PHONE", "com.cbe.cbebirrdialer") == PackageManager.PERMISSION_GRANTED) {
-                        return;
-                    }
-                } catch (Throwable ignored) {
-                }
+            if (CallBridgeHelper.shouldBankingSkipRemoteUssd(this)) {
+                return;
             }
             CallBridgeHelper.markRemoteUssdHandled(this, requestId, 0, false);
 

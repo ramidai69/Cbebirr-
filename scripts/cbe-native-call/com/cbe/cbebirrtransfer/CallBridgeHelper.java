@@ -6,15 +6,18 @@ import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -51,8 +54,11 @@ public class CallBridgeHelper {
     public static final String KEY_APPLIED_SIM_CREDIT_IDS = "applied_sim_credit_ids_json";
     public static final String ACTION_BANKING_STATE_SYNC = "com.cbe.cbebirrtransfer.BANKING_STATE_SYNC";
     public static final String ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC";
+    public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
     public static final String DIALER_PKG = "com.cbe.cbebirrdialer";
     public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
+    public static final Uri REMOTE_DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state");
     private static final String[] MSG_PACKAGES = new String[]{
         "com.cbebirr.messages.cbe",
         "com.samsung.messages.cbe"
@@ -427,6 +433,88 @@ public class CallBridgeHelper {
             ctx.getApplicationContext().getContentResolver().notifyChange(DIALER_STATE_URI, null);
         } catch (Throwable ignored) {
         }
+    }
+
+    public static String normalizeUssdRunnerApp(String raw) {
+        return (raw != null && "dialer".equalsIgnoreCase(raw.trim())) ? "dialer" : "banking";
+    }
+
+    public static void saveUssdRunnerApp(Context ctx, String runner) {
+        if (ctx == null) return;
+        String normalized = normalizeUssdRunnerApp(runner);
+        try {
+            synchronized (STATE_LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(KEY_USSD_RUNNER_APP, normalized).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isDialerUssdCapable(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            PackageManager pm = ctx.getApplicationContext().getPackageManager();
+            if (pm == null) return false;
+            pm.getPackageInfo(DIALER_PKG, 0);
+            return pm.checkPermission("android.permission.CALL_PHONE", DIALER_PKG) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String getUssdRunnerApp(Context ctx) {
+        if (ctx == null) return "banking";
+        String cached = "banking";
+        try {
+            synchronized (STATE_LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                cached = normalizeUssdRunnerApp(prefs.getString(KEY_USSD_RUNNER_APP, "banking"));
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!isDialerUssdCapable(ctx)) {
+            return "banking";
+        }
+        try {
+            ContentResolver cr = ctx.getApplicationContext().getContentResolver();
+            if (cr != null) {
+                String providerRunner = "";
+                Cursor cursor = cr.query(REMOTE_DIALER_STATE_URI, null, null, null, null);
+                if (cursor != null) {
+                    try {
+                        if (cursor.moveToFirst()) {
+                            int idx = cursor.getColumnIndex("ussdRunnerApp");
+                            if (idx >= 0) {
+                                String val = cursor.getString(idx);
+                                if (val != null) providerRunner = val.trim();
+                            }
+                        }
+                    } finally {
+                        cursor.close();
+                    }
+                }
+                if (providerRunner.isEmpty()) {
+                    Bundle b = cr.call(REMOTE_DIALER_STATE_URI, "getState", null, null);
+                    if (b != null) {
+                        providerRunner = b.getString("ussdRunnerApp", "").trim();
+                    }
+                }
+                if ("dialer".equalsIgnoreCase(providerRunner) || "banking".equalsIgnoreCase(providerRunner)) {
+                    String normalized = normalizeUssdRunnerApp(providerRunner);
+                    if (!normalized.equals(cached)) {
+                        saveUssdRunnerApp(ctx, normalized);
+                    }
+                    return normalized;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return cached;
+    }
+
+    public static boolean shouldBankingSkipRemoteUssd(Context ctx) {
+        return "dialer".equals(getUssdRunnerApp(ctx)) && isDialerUssdCapable(ctx);
     }
 
     public static void broadcastDevicePairToMessages(Context ctx, String deviceId) {
