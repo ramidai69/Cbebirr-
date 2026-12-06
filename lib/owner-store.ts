@@ -42,6 +42,10 @@ import {
   isFirestoreQuotaCoolingDown,
   isFirestoreServerConfigured,
 } from './firestore-admin';
+import {
+  formatIsoToReceiptDate,
+  saveReceiptIfMissingOrEnrichAsync,
+} from './receipt-store';
 
 const LOCAL_STORE_FILE = '/tmp/.owner_control_store.json';
 const SYSTEM_OWNER_ID = 'system_owner';
@@ -2072,6 +2076,31 @@ export async function logDeviceTransaction(input: {
       createdAtMs: tx.createdAtMs,
       createdAt: new Date(nowMs),
     }),
+    ...(tx.txType === 'debit' && tx.status === 'Completed' && tx.ref && tx.amount > 0
+      ? [
+          (() => {
+            const extra = Math.max(0, tx.totalDeducted - tx.amount);
+            const sc = extra > 0 ? +(extra / 1.15).toFixed(2) : 0;
+            const vatVal = extra > 0 ? +(extra - sc).toFixed(2) : 0;
+            return saveReceiptIfMissingOrEnrichAsync({
+              ref: tx.ref,
+              orderId: tx.ref || tx.txId,
+              amt: tx.amount.toFixed(2),
+              date: formatIsoToReceiptDate(tx.createdAtMs),
+              rec: tx.recipientAccount || '',
+              name: tx.recipientName || '',
+              user: tx.senderName || 'CBEBirr Customer',
+              acc: tx.senderPhone || tx.senderAccount || '',
+              reason: tx.reason || 'Wallet Transfer',
+              bank: tx.destBank,
+              status: 'Completed',
+              serviceCharge: sc > 0 ? sc.toFixed(2) : undefined,
+              vat: vatVal > 0 ? vatVal.toFixed(2) : undefined,
+              totalPaidAmount: tx.totalDeducted > 0 ? tx.totalDeducted.toFixed(2) : tx.amount.toFixed(2),
+            });
+          })(),
+        ]
+      : []),
   ]).catch(() => {});
 
   return { tx, device: updatedDevice };

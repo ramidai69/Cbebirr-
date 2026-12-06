@@ -1,6 +1,11 @@
 import fs from 'fs';
 import path from 'path';
-import { getReceipt, saveReceipt, StoredReceipt } from './receipt-store';
+import {
+  getReceipt,
+  saveReceipt,
+  saveReceiptIfMissingOrEnrichAsync,
+  StoredReceipt,
+} from './receipt-store';
 import { formatCbeDateTime, repairTransferLabelInSmsText, resolveDestBankName } from './sms-webhook';
 import {
   fsDeleteDocument,
@@ -733,7 +738,49 @@ class SmsStore {
   public async addMessageAsync(msgInput: Partial<SmsMessage>): Promise<SmsMessage> {
     await this.syncFromFirestoreIfAvailable();
     const created = this.addMessage(msgInput);
-    await this.saveToFirestore(created);
+
+    let receiptPromise: Promise<unknown> = Promise.resolve();
+    if (created.txnId && created.isBank) {
+      let parsedAcc = created.userPhone || '';
+      if (!parsedAcc && created.receiptUrl) {
+        try {
+          const u = new URL(created.receiptUrl);
+          parsedAcc = u.searchParams.get('PH') || u.searchParams.get('acc') || '';
+        } catch {}
+      }
+      const formattedReceiptDate = /^\d{2}[-/]\d{2}[-/]\d{4}\s+\d{2}:\d{2}/.test(created.date)
+        ? created.date
+        : formatCbeDateTime(created.date);
+      const isPhoneRec =
+        (created.recipientAccount || '').startsWith('09') ||
+        (created.recipientAccount || '').startsWith('07');
+      const extractedDestBank = created.destBank || resolveDestBankName(created.bankName);
+      receiptPromise = saveReceiptIfMissingOrEnrichAsync({
+        ref: created.reference || created.txnId,
+        amt: created.amount || '0.00',
+        date: formattedReceiptDate,
+        rec: created.recipientAccount || '',
+        name: created.recipient || 'CBE Customer',
+        user: created.fullName || 'CBEBirr Customer',
+        acc: parsedAcc,
+        bank: extractedDestBank,
+        reason: created.isDeposit
+          ? 'Deposit to CBE Birr'
+          : created.reason ||
+            (extractedDestBank
+              ? `Transfer to ${extractedDestBank}`
+              : isPhoneRec
+              ? 'Wallet Transfer'
+              : 'Customer transfer to CBE account'),
+        serviceCharge: created.serviceCharge,
+        vat: created.vat,
+        totalPaidAmount: created.totalPaid,
+        status: 'Completed',
+        orderId: created.txnId,
+      }).catch(() => false);
+    }
+
+    await Promise.all([this.saveToFirestore(created), receiptPromise]);
     return created;
   }
 

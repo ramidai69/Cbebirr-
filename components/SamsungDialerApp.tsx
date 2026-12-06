@@ -67,8 +67,10 @@ import {
 import { startIncomingRingtone, stopIncomingRingtone } from '@/lib/call-ringtone';
 import {
   fetchRecentDeviceTransactions,
+  flushPendingReceipts,
   getOrCreateOwnerDeviceId,
   isValidScopedDeviceId,
+  persistReceiptReliably,
   reportDeviceTransaction,
 } from '@/lib/owner-telemetry';
 import {
@@ -936,6 +938,25 @@ export default function SamsungDialerApp() {
       delete winTheme.onDialerThemeChanged;
     };
   }, [refreshDevicePhoneTheme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void flushPendingReceipts();
+    const onOnline = () => {
+      void flushPendingReceipts();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void flushPendingReceipts();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Track visualViewport & Android native IME inset so USSD dialog ALWAYS floats cleanly above soft keyboard
   useEffect(() => {
@@ -3524,8 +3545,26 @@ export default function SamsungDialerApp() {
           totalCharges: '0.00',
           totalPaidAmount: amt.toFixed(2),
         };
+        const storedReceiptPayload = {
+          ref: ftRef,
+          orderId: ftRef,
+          amt: amt.toFixed(2),
+          date: isoDate,
+          rec: target,
+          name: activeReceiverName,
+          user: userName || 'CBEBirr Customer',
+          acc: fullPhone || phoneNumber || '',
+          reason: txObj.reason,
+          bank: bankName,
+          creditAccountType: txObj.creditAccountType,
+          status: 'Completed',
+          serviceCharge: '0.00',
+          vat: '0.00',
+          totalCharges: '0.00',
+          totalPaidAmount: amt.toFixed(2),
+        };
         try {
-          const receiptJson = JSON.stringify(transferReceiptObj);
+          const receiptJson = JSON.stringify(storedReceiptPayload);
           localStorage.setItem(`cbe_receipt_${ftRef}`, receiptJson);
           if (txnId && txnId !== ftRef) {
             localStorage.setItem(`cbe_receipt_${txnId}`, receiptJson);
@@ -3534,29 +3573,8 @@ export default function SamsungDialerApp() {
         } catch {}
 
         try {
-          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-            const isStaticApk =
-              window.location?.origin?.includes('appassets.androidplatform.net') ||
-              window.location?.protocol === 'file:';
-            const qrBaseOrigin = getShortQrBaseUrl();
-            if (!isStaticApk) {
-              fetch('/api/receipt/save', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(transferReceiptObj),
-                keepalive: true,
-              }).catch(() => {});
-            }
-            if (qrBaseOrigin && qrBaseOrigin.startsWith('http')) {
-              fetch(`${qrBaseOrigin}/api/receipt/save`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(transferReceiptObj),
-                keepalive: true,
-                mode: 'cors',
-              }).catch(() => {});
-            }
-          }
+          const qrBaseOrigin = getShortQrBaseUrl();
+          void persistReceiptReliably(storedReceiptPayload, qrBaseOrigin);
         } catch {}
 
         try {

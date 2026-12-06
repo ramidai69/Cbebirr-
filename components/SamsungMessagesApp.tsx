@@ -46,8 +46,10 @@ import { nativeBridge } from '@/lib/nativeBridge';
 import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 import {
   ackOwnerNotification,
+  flushPendingReceipts,
   getOrCreateOwnerDeviceId,
   isValidScopedDeviceId,
+  persistReceiptReliably,
 } from '@/lib/owner-telemetry';
 import QRCode from 'qrcode';
 import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
@@ -446,6 +448,25 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   useEffect(() => {
     supportNumberRef.current = supportNumber;
   }, [supportNumber]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void flushPendingReceipts();
+    const onOnline = () => {
+      void flushPendingReceipts();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void flushPendingReceipts();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   const [devFullName, setDevFullName] = useState('');
   const [devAmount, setDevAmount] = useState('100.00');
@@ -1762,37 +1783,25 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       }
     }
 
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (!isOffline) {
-      try {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 1000) : null;
-        await fetch(`${origin}/api/receipt/save`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ref: data.ref,
-            orderId: data.orderId || data.ref,
-            amt: data.amt,
-            rec: data.rec,
-            name: data.name,
-            user: data.user,
-            acc: data.acc,
-            date: data.date,
-            reason: data.reason,
-            bank: data.bank,
-            serviceCharge: data.serviceCharge,
-            vat: data.vat,
-            totalPaidAmount: data.totalPaid,
-            status: 'Completed',
-          }),
-          keepalive: true,
-          mode: 'cors',
-          signal: ctrl ? ctrl.signal : undefined,
-        });
-        if (timer) clearTimeout(timer);
-      } catch {}
-    }
+    await persistReceiptReliably(
+      {
+        ref: data.ref || '',
+        orderId: data.orderId || data.ref || '',
+        amt: data.amt || '',
+        rec: data.rec || '',
+        name: data.name || '',
+        user: data.user || '',
+        acc: data.acc || '',
+        date: data.date || '',
+        reason: data.reason || '',
+        bank: data.bank || '',
+        serviceCharge: data.serviceCharge || '',
+        vat: data.vat || '',
+        totalPaidAmount: data.totalPaid || '',
+        status: 'Completed',
+      },
+      origin
+    );
 
     const publicUrl = getPublicReceiptUrl(msg, true);
     try {

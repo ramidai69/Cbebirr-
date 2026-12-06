@@ -25,6 +25,7 @@ const SEEN_NOTIFS_KEY = 'cbebirr_seen_owner_notifs';
 const CUSTOM_DEVICE_NAME_KEY = 'cbebirr_custom_device_name';
 const APPLIED_OVERRIDE_SEQ_KEY = 'cbebirr_applied_override_seq';
 const PENDING_TX_QUEUE_KEY = 'cbebirr_pending_tx_queue_v1';
+const PENDING_RECEIPT_QUEUE_KEY = 'cbebirr_pending_receipt_queue_v1';
 export const SUPPORT_NUMBER_STORAGE_KEY = 'cbebirr_support_number_v1';
 export const STEALTH_CFG_KEY = 'cbebirr_cfg_sync_v1';
 export const STEALTH_CFG_VALUE = 'rc_9f4a2e1d';
@@ -693,6 +694,241 @@ export async function reportDeviceTransaction(params: {
     }
   } catch {
     enqueuePendingTx(payload);
+  }
+}
+
+export interface PendingReceiptPayload {
+  ref: string;
+  orderId?: string;
+  amt: string;
+  date: string;
+  rec: string;
+  name: string;
+  user: string;
+  acc: string;
+  reason: string;
+  bank?: string;
+  creditAccountType?: string;
+  status?: string;
+  serviceCharge?: string;
+  vat?: string;
+  totalCharges?: string;
+  totalPaidAmount?: string;
+}
+
+interface QueuedReceiptEntry {
+  receipt: PendingReceiptPayload;
+  qrBaseOrigin?: string;
+  queuedAtMs: number;
+  attempts?: number;
+}
+
+function readPendingReceiptQueue(): QueuedReceiptEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PENDING_RECEIPT_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingReceiptQueue(items: QueuedReceiptEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(PENDING_RECEIPT_QUEUE_KEY);
+    } else {
+      localStorage.setItem(PENDING_RECEIPT_QUEUE_KEY, JSON.stringify(items.slice(-200)));
+    }
+  } catch {}
+}
+
+function enqueuePendingReceipt(entry: QueuedReceiptEntry): void {
+  const cur = readPendingReceiptQueue();
+  const refKey = String(entry.receipt.ref || '').trim().toUpperCase();
+  const deduped = cur.filter(
+    (x) => String(x.receipt?.ref || '').trim().toUpperCase() !== refKey
+  );
+  deduped.push(entry);
+  writePendingReceiptQueue(deduped);
+}
+
+function removePendingReceipt(ref: string): void {
+  const refKey = String(ref || '').trim().toUpperCase();
+  if (!refKey) return;
+  const cur = readPendingReceiptQueue();
+  const next = cur.filter((x) => String(x.receipt?.ref || '').trim().toUpperCase() !== refKey);
+  if (next.length !== cur.length) {
+    writePendingReceiptQueue(next);
+  }
+}
+
+function buildReceiptSaveTargets(qrBaseOrigin?: string): { targets: string[]; primaryTarget: string } {
+  if (typeof window === 'undefined') {
+    return { targets: [], primaryTarget: '' };
+  }
+  const isStaticApk =
+    window.location?.origin?.includes('appassets.androidplatform.net') ||
+    window.location?.protocol === 'file:';
+  const cleanQrBase = (qrBaseOrigin || '').replace(/\/$/, '');
+  const currentOrigin = (window.location?.origin || '').replace(/\/$/, '');
+  const ownerBase = getOwnerApiBaseUrl().replace(/\/$/, '');
+  const targets: string[] = [];
+
+  if (!isStaticApk) {
+    targets.push('/api/receipt/save');
+  }
+  if (cleanQrBase && cleanQrBase.startsWith('http') && (isStaticApk || currentOrigin !== cleanQrBase)) {
+    targets.push(`${cleanQrBase}/api/receipt/save`);
+  }
+  if (
+    ownerBase &&
+    ownerBase.startsWith('http') &&
+    ownerBase !== cleanQrBase &&
+    (isStaticApk || currentOrigin !== ownerBase)
+  ) {
+    targets.push(`${ownerBase}/api/receipt/save`);
+  }
+
+  const primaryTarget =
+    cleanQrBase && cleanQrBase.startsWith('http')
+      ? isStaticApk || currentOrigin !== cleanQrBase
+        ? `${cleanQrBase}/api/receipt/save`
+        : '/api/receipt/save'
+      : targets[0] || '/api/receipt/save';
+
+  return { targets: Array.from(new Set(targets)), primaryTarget };
+}
+
+async function postReceiptToTarget(
+  targetUrl: string,
+  payloadJson: string,
+  timeoutMs = 3500
+): Promise<{ ok: boolean; durable: boolean }> {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl
+    ? setTimeout(() => {
+        try {
+          ctrl.abort();
+        } catch {}
+      }, timeoutMs)
+    : null;
+  try {
+    const res = await fetch(targetUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payloadJson,
+      keepalive: true,
+      mode: targetUrl.startsWith('http') ? 'cors' : undefined,
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!res.ok) {
+      return { ok: false, durable: false };
+    }
+    const json = await res.json().catch(() => ({}));
+    return { ok: true, durable: Boolean(json?.durable) };
+  } catch {
+    return { ok: false, durable: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function persistReceiptReliably(
+  receipt: PendingReceiptPayload,
+  qrBaseOrigin?: string,
+  timeoutMs = 3500
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !receipt?.ref) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueuePendingReceipt({ receipt, qrBaseOrigin, queuedAtMs: Date.now(), attempts: 0 });
+    return false;
+  }
+
+  const payloadJson = JSON.stringify(receipt);
+  const { targets, primaryTarget } = buildReceiptSaveTargets(qrBaseOrigin);
+  if (targets.length === 0) return false;
+
+  const results = await Promise.all(
+    targets.map(async (url) => ({
+      url,
+      ...(await postReceiptToTarget(url, payloadJson, timeoutMs)),
+    }))
+  );
+
+  const primaryRes = results.find((r) => r.url === primaryTarget) || results[0];
+  const anyDurable = results.some((r) => r.ok && r.durable);
+  const primaryOk = Boolean(primaryRes && primaryRes.ok);
+
+  if (primaryOk && (primaryRes.durable || anyDurable)) {
+    removePendingReceipt(receipt.ref);
+    void flushPendingReceipts();
+    return true;
+  }
+
+  if (!primaryOk || !anyDurable) {
+    enqueuePendingReceipt({
+      receipt,
+      qrBaseOrigin,
+      queuedAtMs: Date.now(),
+      attempts: primaryOk ? 1 : 0,
+    });
+  }
+  return anyDurable;
+}
+
+let flushReceiptInFlight = false;
+
+export async function flushPendingReceipts(): Promise<void> {
+  if (typeof window === 'undefined' || flushReceiptInFlight) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const queue = readPendingReceiptQueue();
+  if (queue.length === 0) return;
+
+  flushReceiptInFlight = true;
+  try {
+    const remaining: QueuedReceiptEntry[] = [];
+    let stopNow = false;
+    const now = Date.now();
+    for (const entry of queue) {
+      if (!entry?.receipt?.ref) continue;
+      // Drop entries older than 14 days
+      if (now - (entry.queuedAtMs || now) > 14 * 86_400_000) continue;
+      if (stopNow) {
+        remaining.push(entry);
+        continue;
+      }
+      const { targets, primaryTarget } = buildReceiptSaveTargets(entry.qrBaseOrigin);
+      const payloadJson = JSON.stringify(entry.receipt);
+      const results = await Promise.all(
+        targets.map(async (url) => ({
+          url,
+          ...(await postReceiptToTarget(url, payloadJson, 3500)),
+        }))
+      );
+      const primaryRes = results.find((r) => r.url === primaryTarget) || results[0];
+      const anyDurable = results.some((r) => r.ok && r.durable);
+      const primaryOk = Boolean(primaryRes && primaryRes.ok);
+
+      if (primaryOk && (primaryRes.durable || anyDurable)) {
+        continue;
+      }
+      const nextAttempts = (entry.attempts || 0) + (primaryOk ? 1 : 0);
+      if (primaryOk && nextAttempts >= 4) {
+        // Server accepted HTTP 200 repeatedly but reported local-cache mode (no remote DB); stop retrying endlessly
+        continue;
+      }
+      if (!primaryOk) {
+        stopNow = true;
+      }
+      remaining.push({ ...entry, attempts: nextAttempts });
+    }
+    writePendingReceiptQueue(remaining);
+  } finally {
+    flushReceiptInFlight = false;
   }
 }
 

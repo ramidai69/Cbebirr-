@@ -59,6 +59,17 @@ export function formatCbeDateTime(dateInput?: Date | string): string {
     d = isNaN(parsed.getTime()) ? new Date() : parsed;
   }
 
+  if (typeof window === 'undefined') {
+    const eth = new Date(d.getTime() + 3 * 3600_000);
+    const DD = String(eth.getUTCDate()).padStart(2, '0');
+    const MM = String(eth.getUTCMonth() + 1).padStart(2, '0');
+    const YYYY = eth.getUTCFullYear();
+    const HH = String(eth.getUTCHours()).padStart(2, '0');
+    const mm = String(eth.getUTCMinutes()).padStart(2, '0');
+    const ss = String(eth.getUTCSeconds()).padStart(2, '0');
+    return `${DD}-${MM}-${YYYY} ${HH}:${mm}:${ss}`;
+  }
+
   const DD = String(d.getDate()).padStart(2, '0');
   const MM = String(d.getMonth() + 1).padStart(2, '0');
   const YYYY = d.getFullYear();

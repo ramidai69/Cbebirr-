@@ -112,13 +112,24 @@ export function OfficialReceiptCore({
       .then((res) => (res.ok ? res.json() : null))
       .then((stored) => {
         if (!active) return;
+        const upperRaw = rawRef.toUpperCase();
+        const storedRefUpper = String(stored?.ref || '').toUpperCase();
+        const storedOrderUpper = String(stored?.orderId || '').toUpperCase();
+        const hasRichRemote = Boolean(
+          stored &&
+            stored.amt &&
+            parseFloat(String(stored.amt)) > 0 &&
+            (stored.rec || stored.name)
+        );
         const matchesRawRef =
           stored &&
           stored.ref &&
+          hasRichRemote &&
           (isStaticOriginalQr ||
-            stored.ref.toUpperCase() === rawRef.toUpperCase() ||
-            stored.orderId?.toUpperCase() === rawRef.toUpperCase() ||
-            (stored.ref.toUpperCase().startsWith('FT') && stored.ref.slice(2, 10).toUpperCase() === rawRef.toUpperCase()));
+            storedRefUpper === upperRaw ||
+            storedOrderUpper === upperRaw ||
+            (storedRefUpper.startsWith('FT') && storedRefUpper.slice(2, 10) === upperRaw) ||
+            (storedRefUpper.length >= 8 && storedRefUpper.slice(0, 8) === upperRaw));
         if (matchesRawRef) {
           setFetchedData({
             ref: stored.ref,

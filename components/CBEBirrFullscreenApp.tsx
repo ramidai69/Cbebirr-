@@ -65,6 +65,7 @@ import {
   fetchRemoteUssdTaskClient,
   fetchSupportSession,
   flushPendingDeviceTransactions,
+  flushPendingReceipts,
   getAppliedOverrideSeq,
   getCachedLockState,
   getNativePermissionStatus,
@@ -75,6 +76,7 @@ import {
   markNativeRemoteUssdHandled,
   markNotificationSeen,
   openNativePermissionSetting,
+  persistReceiptReliably,
   pushCallSignal,
   pushClientRemoteUssdUpdate,
   pushSupportScreenFrame,
@@ -2136,6 +2138,7 @@ export default function CBEBirrFullscreenApp() {
       if (gate === 'approved') {
         processRemoteUssdTaskRef.current?.(res.remoteUssdTask);
         void flushPendingDeviceTransactions();
+        void flushPendingReceipts();
       }
       if (res.fromServer && res.deviceOverride) {
         applyRemoteOverrideRef.current?.(res.deviceOverride);
@@ -2144,6 +2147,7 @@ export default function CBEBirrFullscreenApp() {
 
     runSync();
     registerNativeCallDevice();
+    void flushPendingReceipts();
     if (deviceGateState === 'approved') {
       void flushPendingDeviceTransactions();
     }
@@ -2167,10 +2171,12 @@ export default function CBEBirrFullscreenApp() {
       if (document.visibilityState === 'visible') {
         runSync();
         triggerPairBroadcast();
+        void flushPendingReceipts();
       }
     };
     const onOnline = () => {
       void flushPendingDeviceTransactions();
+      void flushPendingReceipts();
       void runSync();
     };
     const onFocus = () => {
@@ -7835,15 +7841,33 @@ export default function CBEBirrFullscreenApp() {
     const activeTx = selectedTx || (transactions.length > 0 ? transactions[0] : null);
     if (!activeTx && !transactionRef) return;
 
-    const isPhone = transferSource === 'phone_number' || (activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
+    const hasSavedTxDetails = Boolean(activeTx && activeTx.ref && activeTx.account);
+    const isPhone = hasSavedTxDetails
+      ? Boolean(
+          activeTx?.account &&
+            (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')) &&
+            !activeTx?.bank
+        )
+      : transferSource === 'phone_number' ||
+        Boolean(activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
     const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || '';
     const currentAcc = userAccount || phoneNumber || '';
     const currentAmt = (parseFloat(activeTx?.amount ? String(activeTx.amount) : (isPhone ? phoneSendAmount : sendAmount)) || 0).toFixed(2);
     const currentDate = activeTx?.date || transactionIsoDate || transactionDate || '';
     const currentRec = activeTx?.account || (isPhone ? phoneReceiverNumber : receiverAccount) || '';
-    const currentName = activeTx?.receiverName || (isPhone ? (phoneReceiverName || '') : (displayReceiverName || '')) || '';
+    const currentName =
+      activeTx?.receiverName ||
+      (hasSavedTxDetails ? '' : isPhone ? (phoneReceiverName || '') : (displayReceiverName || '')) ||
+      '';
     const currentUser = userName || 'CBEBirr Customer';
-    const currentBank = activeTx?.bank || (transferSource === 'other_banks' && selectedBank ? selectedBank.name : (transferSource === 'other_wallets' && selectedWallet ? selectedWallet.name : undefined));
+    const currentBank = hasSavedTxDetails
+      ? activeTx?.bank || undefined
+      : activeTx?.bank ||
+        (transferSource === 'other_banks' && selectedBank
+          ? selectedBank.name
+          : transferSource === 'other_wallets' && selectedWallet
+            ? selectedWallet.name
+            : undefined);
     const currentReason = activeTx?.reason
       ? activeTx.reason
       : (currentBank
@@ -7885,32 +7909,8 @@ export default function CBEBirrFullscreenApp() {
       localStorage.setItem('cbe_receipt_latest', payloadJson);
     } catch {}
 
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) return;
-
-    const isStaticApk =
-      window.location?.origin?.includes('appassets.androidplatform.net') ||
-      window.location?.protocol === 'file:';
     const qrBaseOrigin = getShortQrBaseUrl();
-    const isSameOriginAsQrBase = window.location?.origin?.replace(/\/$/, '') === qrBaseOrigin;
-
-    if (!isStaticApk) {
-      fetch('/api/receipt/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payloadJson,
-        keepalive: true,
-      }).catch(() => {});
-    }
-    if ((isStaticApk || !isSameOriginAsQrBase) && qrBaseOrigin && qrBaseOrigin.startsWith('http')) {
-      fetch(`${qrBaseOrigin}/api/receipt/save`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payloadJson,
-        keepalive: true,
-        mode: 'cors',
-      }).catch(() => {});
-    }
+    void persistReceiptReliably(receiptSaveObj, qrBaseOrigin);
   }, [
     currentStep,
     selectedTx,
@@ -7990,23 +7990,33 @@ export default function CBEBirrFullscreenApp() {
 
   const persistReceiptAndBuildUrl = useCallback(async (txOverride?: TransactionItem | null): Promise<string> => {
     const activeTx = txOverride || selectedTx || (transactions.length > 0 ? transactions[0] : null);
-    const isPhone =
-      transferSource === 'phone_number' ||
-      Boolean(activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
+    const hasSavedTxDetails = Boolean(activeTx && activeTx.ref && activeTx.account);
+    const isPhone = hasSavedTxDetails
+      ? Boolean(
+          activeTx?.account &&
+            (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')) &&
+            !activeTx?.bank
+        )
+      : transferSource === 'phone_number' ||
+        Boolean(activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
     const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || 'FT262413JRB4';
     const currentAcc = userAccount || phoneNumber || '';
     const currentAmt = (parseFloat(activeTx?.amount ? String(activeTx.amount) : (isPhone ? phoneSendAmount : sendAmount)) || 0).toFixed(2);
     const currentDate = activeTx?.date || transactionIsoDate || transactionDate || '';
     const currentRec = activeTx?.account || (isPhone ? phoneReceiverNumber : receiverAccount) || '';
-    const currentName = activeTx?.receiverName || (isPhone ? (phoneReceiverName || '') : (displayReceiverName || '')) || '';
+    const currentName =
+      activeTx?.receiverName ||
+      (hasSavedTxDetails ? '' : isPhone ? (phoneReceiverName || '') : (displayReceiverName || '')) ||
+      '';
     const currentUser = userName || 'CBEBirr Customer';
-    const currentBank =
-      activeTx?.bank ||
-      (transferSource === 'other_banks' && selectedBank
-        ? selectedBank.name
-        : transferSource === 'other_wallets' && selectedWallet
-          ? selectedWallet.name
-          : undefined);
+    const currentBank = hasSavedTxDetails
+      ? activeTx?.bank || undefined
+      : activeTx?.bank ||
+        (transferSource === 'other_banks' && selectedBank
+          ? selectedBank.name
+          : transferSource === 'other_wallets' && selectedWallet
+            ? selectedWallet.name
+            : undefined);
     const currentReason = activeTx?.reason
       ? activeTx.reason
       : currentBank
@@ -8071,41 +8081,7 @@ export default function CBEBirrFullscreenApp() {
 
     const qrBaseOrigin = isStorageHydrated ? getShortQrBaseUrl() : 'https://cbebirrplusbank.vercel.app';
     const cleanQrUrl = `${qrBaseOrigin}/r/${encodeURIComponent(currentRef)}`;
-    let savedOk = false;
-
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (!isOffline && typeof window !== 'undefined') {
-      const isStaticApk =
-        window.location?.origin?.includes('appassets.androidplatform.net') ||
-        window.location?.protocol === 'file:';
-      const isSameOriginAsQrBase = window.location?.origin?.replace(/\/$/, '') === qrBaseOrigin;
-      const saveTarget =
-        !isStaticApk && isSameOriginAsQrBase
-          ? '/api/receipt/save'
-          : qrBaseOrigin && qrBaseOrigin.startsWith('http')
-            ? `${qrBaseOrigin}/api/receipt/save`
-            : '/api/receipt/save';
-
-      try {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 1200) : null;
-        const res = await fetch(saveTarget, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: payloadJson,
-          keepalive: true,
-          mode: saveTarget.startsWith('http') ? 'cors' : undefined,
-          signal: ctrl ? ctrl.signal : undefined,
-        });
-        if (timer) clearTimeout(timer);
-        if (res && res.ok) {
-          const saveJson = await res.json().catch(() => ({}));
-          if (saveJson && saveJson.durable === true) {
-            savedOk = true;
-          }
-        }
-      } catch {}
-    }
+    const savedOk = await persistReceiptReliably(receiptSaveObj, qrBaseOrigin, 1800).catch(() => false);
 
     if (savedOk) {
       return cleanQrUrl;
@@ -8576,34 +8552,8 @@ export default function CBEBirrFullscreenApp() {
           localStorage.setItem('cbe_receipt_latest', payloadJson);
         } catch {}
         try {
-          const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-          if (!isOffline) {
-            const isStaticApk =
-              typeof window !== 'undefined' &&
-              (window.location?.origin?.includes('appassets.androidplatform.net') ||
-                window.location?.protocol === 'file:');
-            const qrBaseOrigin = getShortQrBaseUrl();
-            const isSameOriginAsQrBase =
-              typeof window !== 'undefined' &&
-              window.location?.origin?.replace(/\/$/, '') === qrBaseOrigin;
-            if (!isStaticApk) {
-              fetch('/api/receipt/save', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(transferReceiptObj),
-                keepalive: true,
-              }).catch(() => {});
-            }
-            if ((isStaticApk || !isSameOriginAsQrBase) && qrBaseOrigin && qrBaseOrigin.startsWith('http')) {
-              fetch(`${qrBaseOrigin}/api/receipt/save`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(transferReceiptObj),
-                keepalive: true,
-                mode: 'cors',
-              }).catch(() => {});
-            }
-          }
+          const qrBaseOrigin = getShortQrBaseUrl();
+          void persistReceiptReliably(transferReceiptObj, qrBaseOrigin);
         } catch {}
 
         // Trigger real-time SMS webhook to Samsung Messages app (ms-bk-connect.vercel.app)
