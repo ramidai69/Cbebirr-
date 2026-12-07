@@ -9,19 +9,18 @@ export const dynamic = 'force-dynamic';
 import { getReceiptAsync } from '@/lib/receipt-store';
 import { generateMatchedSquareQrPngBuffer } from '@/lib/styled-qr';
 import { amountToWords, formatReceiptDateDisplay, wrapReceiptLines } from '@/lib/receipt-format';
+import { LIBERATION_SANS_BOLD_BASE64 } from '@/lib/receipt-font-data';
 
 let cachedReceiptFont: opentype.Font | null = null;
 function getReceiptFont(): opentype.Font | null {
   if (cachedReceiptFont) return cachedReceiptFont;
   try {
-    const fontPath = path.join(process.cwd(), 'public', 'fonts', 'LiberationSans-Bold.ttf');
-    if (!fs.existsSync(fontPath)) return null;
-    const buf = fs.readFileSync(fontPath);
+    const buf = Buffer.from(LIBERATION_SANS_BOLD_BASE64, 'base64');
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
     cachedReceiptFont = opentype.parse(ab);
     return cachedReceiptFont;
   } catch (err) {
-    console.warn('Failed to load bundled LiberationSans-Bold.ttf:', err);
+    console.warn('Failed to parse embedded LiberationSans-Bold font:', err);
     return null;
   }
 }
@@ -37,7 +36,7 @@ function svgText(
     anchor?: 'start' | 'middle' | 'end';
   }
 ): string {
-  const str = String(text ?? '');
+  const str = String(text ?? '').replace(/[\u00A0\u200B\r\n\t]+/g, ' ');
   if (!str) return '';
   const fontSize = options?.fontSize ?? 22.2;
   const fill = options?.fill ?? '#141414';
@@ -46,7 +45,7 @@ function svgText(
   if (font) {
     let allGlyphsSupported = true;
     for (const ch of str) {
-      if (ch === ' ' || ch === '\t') continue;
+      if (ch === ' ') continue;
       if (font.charToGlyphIndex(ch) === 0) {
         allGlyphsSupported = false;
         break;
@@ -351,7 +350,7 @@ export async function GET(req: NextRequest) {
         headers: {
           'Content-Type': 'image/png',
           'Content-Disposition': `attachment; filename="CBEBirr_Receipt_${ref}.png"`,
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
         },
       });
     }
@@ -368,7 +367,7 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `${dispositionType}; filename="CBEBirr_Receipt_${ref}.pdf"`,
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
       },
     });
   } catch (error) {

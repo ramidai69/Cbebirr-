@@ -531,9 +531,10 @@ export async function downloadReceiptPdfUniversally(
         fee: data.serviceCharge || '',
         vat: data.vat || '',
         totalPaid: data.totalPaid || '',
+        _v: '2',
       });
 
-      const res = await fetch(`/api/receipt/download?${query.toString()}`);
+      const res = await fetch(`/api/receipt/download?${query.toString()}`, { cache: 'no-store' });
       if (res.ok && res.headers.get('content-type')?.includes('application/pdf')) {
         pdfBlob = await res.blob();
         const reader = new FileReader();

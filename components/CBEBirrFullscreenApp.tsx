@@ -8727,9 +8727,9 @@ export default function CBEBirrFullscreenApp() {
         (window.location?.origin?.includes('appassets.androidplatform.net') ||
           window.location?.protocol === 'file:');
       const pngBase = isStaticApkHost ? getAppBaseUrl() : '';
-      const downloadUrl = `${pngBase}/api/receipt/download?format=png&ref=${encodeURIComponent(currentRef)}&amt=${encodeURIComponent(currentAmt)}&date=${encodeURIComponent(currentDate)}&rec=${encodeURIComponent(currentRec)}&name=${encodeURIComponent(currentName)}&user=${encodeURIComponent(currentUser)}&acc=${encodeURIComponent(currentAcc)}&reason=${encodeURIComponent(currentReason)}${currentBank ? `&bank=${encodeURIComponent(currentBank)}` : ''}`;
+      const downloadUrl = `${pngBase}/api/receipt/download?format=png&ref=${encodeURIComponent(currentRef)}&amt=${encodeURIComponent(currentAmt)}&date=${encodeURIComponent(currentDate)}&rec=${encodeURIComponent(currentRec)}&name=${encodeURIComponent(currentName)}&user=${encodeURIComponent(currentUser)}&acc=${encodeURIComponent(currentAcc)}&reason=${encodeURIComponent(currentReason)}${currentBank ? `&bank=${encodeURIComponent(currentBank)}` : ''}&_v=2`;
 
-      const res = await fetch(downloadUrl);
+      const res = await fetch(downloadUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
       const blob = await res.blob();
       const fileName = `CBEBirr_Official_Receipt_${currentRef}.png`;
