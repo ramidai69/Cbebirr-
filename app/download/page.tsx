@@ -24,6 +24,8 @@ interface ApkVersionMeta {
   cbeVersionCode?: number;
   cbeVersionName?: string;
   cbeApkSize?: number;
+  dashenVersionName?: string;
+  dashenApkSize?: number;
   msgApkSize?: number;
   ramControlVersionName?: string;
   ramControlApkSize?: number;
@@ -655,6 +657,87 @@ export default function DownloadPage() {
             {renderCardProgress('cbebirr-plus.apk')}
           </div>
 
+          {/* Dashen SuperApp Banking APK Card */}
+          <div className="rounded-2xl border-2 border-[#012169]/35 bg-[#eef2fb] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#012169] p-1 flex items-center justify-center shadow">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/dashen-assets/DashenLogo2.png"
+                    alt="Dashen SuperApp"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                    <span>Dashen SuperApp Banking APK</span>
+                    {currentRunNumber !== null && (
+                      <span className="text-[10px] bg-slate-900 text-emerald-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                        Update #{currentRunNumber}
+                      </span>
+                    )}
+                    {(apkMeta?.dashenVersionName || apkMeta?.cbeVersionName) && (
+                      <span className="text-[10px] bg-[#012169] text-white px-2 py-0.5 rounded-full font-bold">
+                        v{apkMeta?.dashenVersionName || apkMeta?.cbeVersionName}
+                      </span>
+                    )}
+                    <span className="text-[10px] bg-amber-600 text-white px-2 py-0.5 rounded-full font-bold">
+                      {activeTierInfo.label} Ready
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    Dashen Bank UI &bull; *847# USSD &bull; Audio/Video Call &bull; Official Receipts
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-[#012169] bg-blue-100 px-2 py-1 rounded-lg whitespace-nowrap">
+                {formatMb(apkMeta?.dashenApkSize, '7.5 MB .apk')}
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  triggerBlobDownload(
+                    '/download/dashen',
+                    'dashen-superapp.apk',
+                    `DashenSuperApp-Android-${selectedTier}.apk`
+                  )
+                }
+                disabled={downloadingFile !== null}
+                className="flex-1 py-3 px-4 bg-[#012169] hover:bg-[#081b4b] active:scale-[0.98] disabled:opacity-70 text-white font-bold rounded-xl shadow-md shadow-blue-950/20 flex items-center justify-center gap-2 transition-all text-xs sm:text-sm cursor-pointer"
+              >
+                {downloadingFile === 'dashen-superapp.apk' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      Downloading{' '}
+                      {progressByKey['dashen-superapp.apk']?.pct
+                        ? `${progressByKey['dashen-superapp.apk'].pct}%`
+                        : '...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Dashen ({activeTierInfo.label})</span>
+                  </>
+                )}
+              </button>
+              <a
+                href="/download/dashen"
+                download={`DashenSuperApp-Android-${selectedTier}.apk`}
+                className="py-3 px-3 bg-blue-100 hover:bg-blue-200 text-[#012169] text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap flex items-center justify-center"
+                title="Direct browser link"
+              >
+                Direct Link
+              </a>
+            </div>
+            {renderCardProgress('dashen-superapp.apk')}
+          </div>
+
           {/* Messages APK Card */}
           <div className="rounded-2xl border border-blue-500/30 bg-blue-50/50 p-4 space-y-3">
             <div className="flex items-start justify-between gap-3">
@@ -1072,6 +1155,14 @@ export default function DownloadPage() {
             >
               <Bell className="w-3.5 h-3.5 text-blue-600" />
               <span>Messages ክፈት</span>
+            </Link>
+
+            <Link
+              href="/dashen"
+              className="flex-1 py-2.5 px-3 bg-[#012169] hover:bg-[#081b4b] active:scale-[0.98] text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 text-xs text-center transition-all"
+            >
+              <span>Dashen Bank</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
 
             <Link

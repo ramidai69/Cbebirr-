@@ -22,6 +22,7 @@ export interface StoredReceipt {
   vat?: string;
   totalCharges?: string;
   totalPaidAmount?: string;
+  brand?: 'cbebirr' | 'dashen';
 }
 
 /**
@@ -159,6 +160,10 @@ function mergeReceiptFields(
     vat: pickStr(incoming.vat, existing.vat) || undefined,
     totalCharges: pickStr(incoming.totalCharges, existing.totalCharges) || undefined,
     totalPaidAmount: pickStr(incoming.totalPaidAmount, existing.totalPaidAmount) || undefined,
+    brand:
+      incoming.brand === 'dashen' || existing.brand === 'dashen'
+        ? incoming.brand || existing.brand
+        : undefined,
   };
 }
 
@@ -215,6 +220,7 @@ function buildFirestoreReceiptRecord(receiptId: string, normalized: StoredReceip
     vat: String(normalized.vat || '').slice(0, 32),
     totalCharges: String(normalized.totalCharges || '').slice(0, 32),
     totalPaidAmount: String(normalized.totalPaidAmount || '').slice(0, 32),
+    ...(normalized.brand ? { brand: normalized.brand } : {}),
     ownerId: SYSTEM_OWNER_ID,
     createdAt: now,
     updatedAt: now,
@@ -239,6 +245,7 @@ function parseFirestoreReceiptDoc(doc: Record<string, unknown> | null): StoredRe
     vat: doc.vat ? String(doc.vat) : undefined,
     totalCharges: doc.totalCharges ? String(doc.totalCharges) : undefined,
     totalPaidAmount: doc.totalPaidAmount ? String(doc.totalPaidAmount) : undefined,
+    brand: doc.brand === 'dashen' ? 'dashen' : doc.brand === 'cbebirr' ? 'cbebirr' : undefined,
   };
 }
 

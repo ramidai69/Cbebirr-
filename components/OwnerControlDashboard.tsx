@@ -1349,6 +1349,17 @@ export default function OwnerControlDashboard({
                             #{index + 1}
                           </span>
                           <span
+                            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                              dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
+                                ? 'bg-[#012169] text-amber-200 border-amber-400/40'
+                                : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
+                            }`}
+                          >
+                            {dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
+                              ? 'DASHEN'
+                              : 'CBEBIRR'}
+                          </span>
+                          <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
                               dev.isOnline
                                 ? 'bg-emerald-500/20 text-emerald-300'
@@ -1582,9 +1593,22 @@ export default function OwnerControlDashboard({
                   className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2b5278]/70 text-[#90cdf4] truncate">
-                      {tx.transferLabel} • {tx.title}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                          tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
+                            ? 'bg-[#012169] text-amber-200 border-amber-400/40'
+                            : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
+                        }`}
+                      >
+                        {tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
+                          ? 'DASHEN'
+                          : 'CBE'}
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2b5278]/70 text-[#90cdf4] truncate">
+                        {tx.transferLabel} • {tx.title}
+                      </span>
+                    </div>
                     <span
                       className={`text-[13px] font-bold font-mono shrink-0 ${
                         tx.txType === 'credit' ? 'text-emerald-400' : 'text-amber-300'
@@ -1633,13 +1657,24 @@ export default function OwnerControlDashboard({
                 </label>
                 <select
                   value={notifTarget}
-                  onChange={(e) => setNotifTarget(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setNotifTarget(nextId);
+                    const targetDev = devicesList.find((d) => d.deviceId === nextId);
+                    if (targetDev) {
+                      const isDashenTarget =
+                        targetDev.appBrand === 'dashen' || targetDev.deviceId.startsWith('dsh_');
+                      if (notifTitle === 'CBEBirr' || notifTitle === 'DashenBank') {
+                        setNotifTitle(isDashenTarget ? 'DashenBank' : 'CBEBirr');
+                      }
+                    }
+                  }}
                   className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-2 text-[12px] text-white outline-none"
                 >
                   <option value="all">📢 All Devices ({devicesList.length})</option>
                   {devicesList.map((d, idx) => (
                     <option key={d.deviceId} value={d.deviceId}>
-                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} {d.deviceName} ({d.userName})
+                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{d.appBrand === 'dashen' || d.deviceId.startsWith('dsh_') ? 'Dashen' : 'CBE'}] {d.deviceName} ({d.userName})
                     </option>
                   ))}
                 </select>

@@ -34,7 +34,7 @@ import {
 import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 
 interface StoreApkEntry {
-  key: 'cbebirr' | 'messages' | 'dialer' | 'support' | 'ram-control';
+  key: 'cbebirr' | 'dashen' | 'messages' | 'dialer' | 'support' | 'ram-control';
   name: string;
   subtitle: string;
   path: string;
@@ -53,6 +53,16 @@ const STORE_APKS: StoreApkEntry[] = [
     filename: 'CBEBirrPlus.apk',
     accentClass: 'bg-[#7a1c7d] text-white',
     btnClass: 'bg-[#7a1c7d] hover:bg-[#8d2391] text-white',
+    fallbackSize: '~5.7 MB',
+  },
+  {
+    key: 'dashen',
+    name: 'Dashen SuperApp Banking',
+    subtitle: 'Dashen Bank • Full Banking, Call & Official Receipts',
+    path: '/download/dashen',
+    filename: 'DashenSuperApp.apk',
+    accentClass: 'bg-[#012169] text-white border border-amber-400/40',
+    btnClass: 'bg-[#012169] hover:bg-[#0a3087] text-white border border-amber-400/30',
     fallbackSize: '~5.7 MB',
   },
   {
@@ -103,6 +113,16 @@ function formatBytes(bytes: number | undefined): string {
 }
 
 function renderAppIcon(key: StoreApkEntry['key']) {
+  if (key === 'dashen') {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src="/dashen-assets/DashenLogo2.png"
+        alt="Dashen"
+        className="w-7 h-7 object-contain rounded"
+      />
+    );
+  }
   if (key === 'messages') return <MessageSquare className="w-5 h-5" />;
   if (key === 'dialer') return <Phone className="w-5 h-5" />;
   if (key === 'support') return <Headphones className="w-5 h-5" />;
@@ -291,8 +311,9 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
         openSupportNativeInstallUnknownSettings();
         return;
       }
-      startSupportNativeApkInstall(app.key, app.path);
-      return;
+      if (startSupportNativeApkInstall(app.key, app.path)) {
+        return;
+      }
     }
     void handleWebStreamDownload(app);
   };
@@ -307,6 +328,7 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     const m = statusData?.meta;
     if (!m) return fallback;
     if (key === 'cbebirr') return formatBytes(m.cbeApkSize) || fallback;
+    if (key === 'dashen') return formatBytes(m.dashenApkSize) || fallback;
     if (key === 'messages') return formatBytes(m.msgApkSize) || fallback;
     if (key === 'dialer') return formatBytes(m.dialerApkSize) || fallback;
     if (key === 'support') return formatBytes(m.supportApkSize) || fallback;
@@ -318,6 +340,9 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     const m = statusData?.meta;
     if (!m) return '';
     if (key === 'cbebirr' && m.cbeVersionName) return `v${m.cbeVersionName}`;
+    if (key === 'dashen' && (m.dashenVersionName || m.cbeVersionName)) {
+      return `v${m.dashenVersionName || m.cbeVersionName}`;
+    }
     if (key === 'messages' && currentRun) return `v1.2.${currentRun}`;
     if (key === 'dialer' && m.dialerVersionName) return `v${m.dialerVersionName}`;
     if (key === 'support' && m.supportVersionName) return `v${m.supportVersionName}`;

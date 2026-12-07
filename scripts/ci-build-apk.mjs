@@ -197,6 +197,7 @@ for (const relPath of [
   path.join('public', 'manifest.json'),
   path.join('public', 'screens'),
   path.join('public', 'assets'),
+  path.join('public', 'dashen-assets'),
   path.join('scripts', 'cbe-native-call'),
   path.join('scripts', 'ci-build-apk.mjs'),
 ]) {
@@ -212,6 +213,12 @@ const cbeStampHasher = crypto.createHash('sha256');
 cbeStampHasher.update(expectedWebStamp);
 hashRecursive(cbeDir, cbeStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
 const expectedCbeStamp = cbeStampHasher.digest('hex');
+
+const dashenDir = path.join(rootDir, 'android-dashen');
+const dashenStampHasher = crypto.createHash('sha256');
+dashenStampHasher.update(expectedWebStamp);
+hashRecursive(dashenDir, dashenStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
+const expectedDashenStamp = dashenStampHasher.digest('hex');
 
 const ramControlDir = path.join(rootDir, 'android-ram-control');
 const ramKeyPk8 = path.join(ramControlDir, 'keystores', 'ram-control.pk8');
@@ -263,6 +270,7 @@ const ensureStaticWebExport = () => {
     path.join(webStageDir, 'app', 'r'),
     path.join(webStageDir, 'app', 'download', 'apk'),
     path.join(webStageDir, 'app', 'download', 'cbebirr'),
+    path.join(webStageDir, 'app', 'download', 'dashen'),
     path.join(webStageDir, 'app', 'download', 'messages'),
     path.join(webStageDir, 'app', 'download', 'ram-control'),
     path.join(webStageDir, 'app', 'download', 'dialer'),
@@ -273,6 +281,7 @@ const ensureStaticWebExport = () => {
   for (const dynPage of [
     path.join(webStageDir, 'app', 'aureceipt', 'page.tsx'),
     path.join(webStageDir, 'app', 'official-receipt', 'page.tsx'),
+    path.join(webStageDir, 'app', 'dashen-receipt', 'page.tsx'),
   ]) {
     if (fs.existsSync(dynPage)) {
       fs.writeFileSync(dynPage, fs.readFileSync(dynPage, 'utf8').replace(/force-dynamic/g, 'force-static'), 'utf8');
@@ -430,6 +439,16 @@ if (fs.existsSync(cbeDir) && fs.existsSync(logoPng512) && fs.existsSync(cleanWal
       'dialer.html',
       'dialer.txt',
       'dialer',
+      'dashen.html',
+      'dashen.txt',
+      'dashen',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-receipt',
+      'dashen-preview.html',
+      'dashen-preview.txt',
+      'dashen-preview',
+      'dashen-assets',
       'messages.html',
       'messages.txt',
       'messages',
@@ -611,6 +630,366 @@ if (fs.existsSync(cbeDir) && fs.existsSync(logoPng512) && fs.existsSync(cleanWal
   }
 }
 
+// 2b. Build & sign Dashen SuperApp APK directly from Gradle project android-dashen/
+console.log('[CI] Step 2b/4: Checking & building dashen-superapp.apk from android-dashen/...');
+const dashenApkPath = path.join(rootDir, 'public', 'dashen-superapp.apk');
+const dashenLogoPng = path.join(rootDir, 'public', 'dashen-assets', 'DashenLogo2.png');
+
+if (fs.existsSync(dashenDir) && fs.existsSync(dashenLogoPng)) {
+  let dashenUpToDate = false;
+  if (fs.existsSync(dashenApkPath)) {
+    try {
+      const existingDashenStamp = execSync(
+        `unzip -p "${dashenApkPath}" assets/web/build-stamp.txt 2>/dev/null || true`,
+        { encoding: 'utf8' }
+      ).trim();
+      const hasModernDashenManifest = execSync(
+        `python3 -c "import zipfile; z=zipfile.ZipFile('${dashenApkPath}'); names=set(z.namelist()); has_next=any(n.startswith('assets/web/next_bundle/static/') for n in names); no_sec_dex='classes2.dex' not in names; res_ok=z.getinfo('resources.arsc').compress_type==0; print(1 if (has_next and no_sec_dex and res_ok and 'assets/web/dashen.html' in names) else 0)"`,
+        { encoding: 'utf8' }
+      ).trim();
+      if (existingDashenStamp === expectedDashenStamp && hasModernDashenManifest === '1') {
+        dashenUpToDate = true;
+      }
+    } catch {
+      dashenUpToDate = false;
+    }
+  }
+
+  if (dashenUpToDate) {
+    console.log('dashen-superapp.apk already matches latest Gradle source & web bundle stamp. Skipping rebuild.');
+  } else {
+    console.log('Building dashen-superapp.apk from android-dashen/ with Gradle 8.5 + aapt2...');
+    const outWebDir = ensureStaticWebExport();
+    fs.writeFileSync(path.join(dashenDir, 'local.properties'), `sdk.dir=${sdkDir}\n`);
+
+    const dashenResDir = path.join(dashenDir, 'app', 'src', 'main', 'res');
+    const densitySizes = [
+      ['mipmap-mdpi', 48],
+      ['mipmap-hdpi', 72],
+      ['mipmap-xhdpi', 96],
+      ['mipmap-xxhdpi', 144],
+      ['mipmap-xxxhdpi', 192],
+      ['drawable', 192],
+    ];
+    for (const [dirName, pxSize] of densitySizes) {
+      const targetDir = path.join(dashenResDir, dirName);
+      fs.mkdirSync(targetDir, { recursive: true });
+      const outIcon = path.join(targetDir, 'ic_launcher.png');
+      const outRound = path.join(targetDir, 'ic_launcher_round.png');
+      if (sharedSharpMod) {
+        const resizedBuf = await sharedSharpMod(dashenLogoPng)
+          .resize(pxSize, pxSize, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
+          .png({ compressionLevel: 9, effort: 10, palette: true, quality: 92 })
+          .toBuffer();
+        fs.writeFileSync(outIcon, resizedBuf);
+        if (dirName !== 'drawable') {
+          fs.writeFileSync(outRound, resizedBuf);
+        }
+      } else {
+        fs.copyFileSync(dashenLogoPng, outIcon);
+        if (dirName !== 'drawable') {
+          fs.copyFileSync(dashenLogoPng, outRound);
+        }
+      }
+    }
+
+    const dashenAssetsWebDir = path.join(dashenDir, 'app', 'src', 'main', 'assets', 'web');
+    fs.rmSync(dashenAssetsWebDir, { recursive: true, force: true });
+    fs.cpSync(outWebDir, dashenAssetsWebDir, { recursive: true });
+
+    const rawDashenNextDir = path.join(dashenAssetsWebDir, '_next');
+    const safeDashenNextDir = path.join(dashenAssetsWebDir, 'next_bundle');
+    if (fs.existsSync(rawDashenNextDir)) {
+      fs.rmSync(safeDashenNextDir, { recursive: true, force: true });
+      fs.renameSync(rawDashenNextDir, safeDashenNextDir);
+    }
+
+    // Keep ONLY Dashen routes & runtime assets at root of assets/web/
+    const keepDashenWebRoots = new Set([
+      'dashen',
+      'dashen.html',
+      'dashen.txt',
+      'dashen-receipt',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-assets',
+      'assets',
+      'next_bundle',
+      '404',
+      '404.html',
+      '404.txt',
+      '_not-found',
+      '_not-found.html',
+      '_not-found.txt',
+      'manifest.json',
+      'sw.js',
+    ]);
+    for (const rootEntry of fs.readdirSync(dashenAssetsWebDir)) {
+      if (!keepDashenWebRoots.has(rootEntry)) {
+        fs.rmSync(path.join(dashenAssetsWebDir, rootEntry), { recursive: true, force: true });
+      }
+    }
+
+    // Keep ONLY bank/wallet icons + recent/notification badge actually referenced by Dashen inside assets/
+    const dashenAssetsSubDir = path.join(dashenAssetsWebDir, 'assets');
+    if (fs.existsSync(dashenAssetsSubDir)) {
+      const keepAssetsSubEntries = new Set([
+        'banks',
+        'wallets',
+        'cbe_recent_coin_icon.png',
+        'cbe_qr_center_badge_crisp.png',
+      ]);
+      for (const entry of fs.readdirSync(dashenAssetsSubDir)) {
+        if (!keepAssetsSubEntries.has(entry)) {
+          fs.rmSync(path.join(dashenAssetsSubDir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+    for (const unusedSubAsset of [
+      path.join('assets', 'wallets', 'screen_wallet_transfer_base.png'),
+      path.join('assets', 'wallets', 'screen_wallet_transfer_base_orig.png'),
+      path.join('assets', 'wallets', 'screen_wallet_transfer_base_clean.png'),
+      path.join('assets', 'banks', 'screen_bank_transfer_base_orig.png'),
+      path.join('assets', 'banks', 'bank_cbe.png'),
+      path.join('assets', 'banks', 'bank_dashen.png'),
+      path.join('assets', 'banks', 'bank_awash.png'),
+      path.join('assets', 'banks', 'bank_abyssinia.png'),
+      path.join('assets', 'banks', 'bank_amhara.png'),
+      path.join('assets', 'banks', 'bank_zemen.png'),
+      path.join('dashen-assets', 'DashenSplash.png'),
+      path.join('dashen-assets', 'DashenLogo.png'),
+      path.join('dashen-assets', 'ReceiptTick.png'),
+      path.join('dashen-assets', 'QR.png'),
+    ]) {
+      fs.rmSync(path.join(dashenAssetsWebDir, unusedSubAsset), { recursive: true, force: true });
+    }
+
+    const dashenAppChunksDir = path.join(safeDashenNextDir, 'static', 'chunks', 'app');
+    if (fs.existsSync(dashenAppChunksDir)) {
+      for (const entry of fs.readdirSync(dashenAppChunksDir)) {
+        const keepChunk =
+          entry.startsWith('dashen') ||
+          entry.startsWith('layout-') ||
+          entry.startsWith('error-') ||
+          entry.startsWith('global-error-') ||
+          entry.startsWith('not-found-') ||
+          entry.startsWith('_not-found');
+        if (!keepChunk) {
+          fs.rmSync(path.join(dashenAppChunksDir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+
+    // Prune non-Dashen top-level JS chunks (e.g. CBEBirr / Dialer / Preview heavy bundles) safely via BFS
+    const dashenChunksDir = path.join(safeDashenNextDir, 'static', 'chunks');
+    if (fs.existsSync(dashenChunksDir)) {
+      const scanTexts = [];
+      for (const relDoc of ['dashen.html', 'dashen.txt', 'dashen-receipt.html', 'dashen-receipt.txt', '404.html', '_not-found.html']) {
+        const p = path.join(dashenAssetsWebDir, relDoc);
+        if (fs.existsSync(p)) scanTexts.push(fs.readFileSync(p, 'utf8'));
+      }
+      for (const relFolder of ['dashen', 'dashen-receipt']) {
+        const dirP = path.join(dashenAssetsWebDir, relFolder);
+        if (fs.existsSync(dirP)) {
+          const walkTxt = (d) => {
+            for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+              const fp = path.join(d, ent.name);
+              if (ent.isDirectory()) walkTxt(fp);
+              else if (ent.name.endsWith('.html') || ent.name.endsWith('.txt')) {
+                scanTexts.push(fs.readFileSync(fp, 'utf8'));
+              }
+            }
+          };
+          walkTxt(dirP);
+        }
+      }
+
+      const keptRelStatic = new Set();
+      for (const txt of scanTexts) {
+        for (const m of txt.matchAll(/static\/(?:chunks|css)\/[^"'\`\\]+/g)) {
+          keptRelStatic.add(m[0]);
+        }
+      }
+      const addAppDirJs = (sub) => {
+        const dp = path.join(dashenAppChunksDir, sub);
+        if (fs.existsSync(dp)) {
+          for (const f of fs.readdirSync(dp)) {
+            if (f.endsWith('.js')) keptRelStatic.add(`static/chunks/app/${sub}/${f}`);
+          }
+        }
+      };
+      addAppDirJs('dashen');
+      addAppDirJs('dashen-receipt');
+
+      const allChunkFiles = fs.readdirSync(dashenChunksDir).filter((f) => f.endsWith('.js'));
+      const wpFile = allChunkFiles.find((f) => f.startsWith('webpack-'));
+      const idToFiles = new Map();
+      if (wpFile) {
+        const wpTxt = fs.readFileSync(path.join(dashenChunksDir, wpFile), 'utf8');
+        for (const m of wpTxt.matchAll(/(\d+):"([0-9a-f]+)"/g)) {
+          const id = m[1];
+          const hash = m[2];
+          for (const fn of allChunkFiles) {
+            if (fn.startsWith(`${id}-`) || fn.startsWith(`${id}.`) || fn.includes(hash)) {
+              if (!idToFiles.has(id)) idToFiles.set(id, []);
+              idToFiles.get(id).push(`static/chunks/${fn}`);
+            }
+          }
+        }
+      }
+      const queue = [...keptRelStatic];
+      while (queue.length > 0) {
+        const curRel = queue.shift();
+        if (!curRel || !curRel.endsWith('.js')) continue;
+        const abs = path.join(safeDashenNextDir, curRel);
+        if (!fs.existsSync(abs)) continue;
+        const jsTxt = fs.readFileSync(abs, 'utf8');
+        for (const m of jsTxt.matchAll(/\.e\((\d+)\)/g)) {
+          for (const depRel of idToFiles.get(m[1]) || []) {
+            if (!keptRelStatic.has(depRel)) {
+              keptRelStatic.add(depRel);
+              queue.push(depRel);
+            }
+          }
+        }
+      }
+
+      if (keptRelStatic.size > 0) {
+        let prunedChunksBytes = 0;
+        for (const fn of allChunkFiles) {
+          const alwaysKeep =
+            fn.startsWith('webpack-') ||
+            fn.startsWith('polyfills-') ||
+            fn.startsWith('main-app-') ||
+            fn.startsWith('main-') ||
+            fn.startsWith('framework-');
+          const rel = `static/chunks/${fn}`;
+          if (!alwaysKeep && !keptRelStatic.has(rel)) {
+            const target = path.join(dashenChunksDir, fn);
+            prunedChunksBytes += fs.statSync(target).size;
+            fs.rmSync(target, { force: true });
+          }
+        }
+        console.log(`[DashenSuperApp] Pruned ${(prunedChunksBytes / 1024).toFixed(1)} KB of non-Dashen JS chunks.`);
+      }
+    }
+
+    // Smart-compress Dashen PNGs & JPEGs inside assets/web/ (never touches repo source images)
+    const optimizeDashenMediaDir = async (dirPath) => {
+      let saved = 0;
+      if (!sharedSharpMod || !fs.existsSync(dirPath)) return saved;
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          saved += await optimizeDashenMediaDir(fullPath);
+          continue;
+        }
+        const lower = entry.name.toLowerCase();
+        try {
+          const origBuf = fs.readFileSync(fullPath);
+          let optBuf = null;
+          if (lower === 'blur.png') {
+            optBuf = await sharedSharpMod(origBuf)
+              .resize(420, null, { withoutEnlargement: true })
+              .png({ compressionLevel: 9, palette: true, quality: 78, effort: 10 })
+              .toBuffer();
+          } else if (lower === 'ordernow.png' || lower === 'budget.png') {
+            optBuf = await sharedSharpMod(origBuf)
+              .resize(820, null, { withoutEnlargement: true })
+              .png({ compressionLevel: 9, palette: true, quality: 86, effort: 10 })
+              .toBuffer();
+          } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+            optBuf = await sharedSharpMod(origBuf)
+              .resize(720, null, { withoutEnlargement: true })
+              .jpeg({ quality: 75, mozjpeg: true })
+              .toBuffer();
+          } else if (lower.endsWith('.png')) {
+            optBuf = await sharedSharpMod(origBuf)
+              .png({ compressionLevel: 9, palette: true, quality: 88, effort: 10 })
+              .toBuffer();
+          }
+          if (optBuf && optBuf.length > 0 && optBuf.length < origBuf.length) {
+            fs.writeFileSync(fullPath, optBuf);
+            saved += origBuf.length - optBuf.length;
+          }
+        } catch {
+          // Keep original if compression fails
+        }
+      }
+      return saved;
+    };
+    const dashenPngSaved = await optimizeDashenMediaDir(dashenAssetsWebDir);
+    console.log(`[DashenSuperApp] Pruned non-Dashen assets & saved ${(dashenPngSaved / 1024).toFixed(1)} KB on media.`);
+
+    fs.writeFileSync(path.join(dashenAssetsWebDir, 'build-stamp.txt'), expectedDashenStamp, 'utf8');
+
+    runGradleAssembleRelease(dashenDir, 'DashenSuperApp');
+
+    const dashenReleaseDir = path.join(dashenDir, 'app', 'build', 'outputs', 'apk', 'release');
+    const dashenUnsignedApk = path.join(dashenReleaseDir, 'app-release-unsigned.apk');
+    const dashenGradleApk = path.join(dashenReleaseDir, 'app-release.apk');
+    const dashenInputApk = fs.existsSync(dashenUnsignedApk) ? dashenUnsignedApk : dashenGradleApk;
+    if (!fs.existsSync(dashenInputApk)) {
+      throw new Error(`DashenSuperApp release APK output not found in ${dashenReleaseDir}`);
+    }
+
+    const alignedDashen = '/tmp/dashen_aligned.apk';
+    execSync(`"${zipalignBin}" -f -p 4 "${dashenInputApk}" "${alignedDashen}"`, { env, stdio: 'inherit' });
+
+    const dashenKeyPk8 = path.join(keystoresDir, 'dashen-banking.pk8');
+    const dashenCertPem = path.join(keystoresDir, 'dashen-banking.pem');
+    const usePermanentDashenKey = fs.existsSync(dashenKeyPk8) && fs.existsSync(dashenCertPem);
+    const dashenKeystore = '/tmp/dashen-banking-release.jks';
+    if (!usePermanentDashenKey && !fs.existsSync(dashenKeystore)) {
+      execSync(
+        `keytool -genkeypair -v -keystore "${dashenKeystore}" -alias dashenkey -keyalg RSA -keysize 2048 -validity 10000 -storepass dashenbank123 -keypass dashenbank123 -dname "CN=DashenSuperApp, OU=Banking, O=DashenBank, L=AddisAbaba, C=ET"`,
+        { env, stdio: 'inherit' }
+      );
+    }
+    const dashenSignArgs = usePermanentDashenKey
+      ? `--key "${dashenKeyPk8}" --cert "${dashenCertPem}"`
+      : `--ks "${dashenKeystore}" --ks-pass pass:dashenbank123 --key-pass pass:dashenbank123 --ks-key-alias dashenkey`;
+    execSync(
+      `"${apksignerBin}" sign ${dashenSignArgs} --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "${dashenApkPath}" "${alignedDashen}"`,
+      { env, stdio: 'inherit' }
+    );
+    execSync(`"${apksignerBin}" verify --verbose --print-certs "${dashenApkPath}"`, { env, stdio: 'inherit' });
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import re, struct, sys, zipfile',
+          'apk = sys.argv[1]',
+          'with zipfile.ZipFile(apk, "r") as z:',
+          '    names = set(z.namelist())',
+          '    assert "classes.dex" in names, "Missing classes.dex"',
+          '    assert "classes2.dex" not in names, "Unexpected classes2.dex"',
+          '    assert "assets/web/dashen.html" in names, "Missing assets/web/dashen.html"',
+          '    assert any(n.startswith("assets/web/next_bundle/static/") for n in names), "Missing assets/web/next_bundle/static/"',
+          '    for page_name in ("assets/web/dashen.html", "assets/web/dashen-receipt.html"):',
+          '        if page_name in names:',
+          '            html = z.read(page_name).decode("utf-8", "replace")',
+          '            refs = set(re.findall(r"static/(?:chunks|css)/[^\\\"\\\'\\\\\\\\]+", html))',
+          '            missing = [r for r in sorted(refs) if f"assets/web/next_bundle/{r}" not in names]',
+          '            assert not missing, f"DashenSuperApp APK ({page_name}) missing referenced chunks: {missing}"',
+          '    arsc = z.getinfo("resources.arsc")',
+          '    assert arsc.compress_type == 0, f"resources.arsc compressed: {arsc.compress_type}"',
+          '    dex = z.read("classes.dex")',
+          '    for sym in (b"MainActivity", b"UssdAccessibilityService", b"SupportWebChromeClient", b"mapWebAssetPath", b"CallBridgeHelper", b"CallForegroundService", b"IncomingCallActivity", b"#FF012169"):',
+          '        assert sym in dex, f"Missing symbol {sym!r} in classes.dex"',
+          'print("Verified pure Gradle dashen-superapp.apk!")',
+        ].join('\n'),
+        dashenApkPath,
+      ],
+      { env, stdio: 'inherit' }
+    );
+    fs.rmSync(dashenAssetsWebDir, { recursive: true, force: true });
+    fs.rmSync(alignedDashen, { force: true });
+    console.log('Successfully compiled and signed public/dashen-superapp.apk!');
+  }
+}
+
 // 3. Build & sign standalone Ram control APK from android-ram-control/
 console.log('[CI] Step 3/4: Checking & building RamControl.apk...');
 const ramControlOutApk = path.join(rootDir, 'public', 'RamControl.apk');
@@ -659,8 +1038,18 @@ if (fs.existsSync(ramControlDir)) {
     }
     for (const unusedRel of [
       'screens',
+      'dashen-assets',
       'index.html',
       'index.txt',
+      'dashen.html',
+      'dashen.txt',
+      'dashen',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-receipt',
+      'dashen-preview.html',
+      'dashen-preview.txt',
+      'dashen-preview',
       'messages.html',
       'messages.txt',
       'messages',
@@ -830,8 +1219,18 @@ if (fs.existsSync(dialerDir)) {
     }
     for (const unusedRel of [
       'screens',
+      'dashen-assets',
       'index.html',
       'index.txt',
+      'dashen.html',
+      'dashen.txt',
+      'dashen',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-receipt',
+      'dashen-preview.html',
+      'dashen-preview.txt',
+      'dashen-preview',
       'messages.html',
       'messages.txt',
       'messages',
@@ -999,8 +1398,18 @@ if (fs.existsSync(supportDir)) {
     }
     for (const unusedRel of [
       'screens',
+      'dashen-assets',
       'index.html',
       'index.txt',
+      'dashen.html',
+      'dashen.txt',
+      'dashen',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-receipt',
+      'dashen-preview.html',
+      'dashen-preview.txt',
+      'dashen-preview',
       'dialer.html',
       'dialer.txt',
       'dialer',
@@ -1120,11 +1529,13 @@ const versionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 90
 const cbeVersionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 1000 : 1005;
 const cbeVersionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 190}` : '1.0.195';
 const cbeBuf = fs.existsSync(cbeApkPath) ? fs.readFileSync(cbeApkPath) : null;
+const dashenBuf = fs.existsSync(dashenApkPath) ? fs.readFileSync(dashenApkPath) : null;
 const msgBuf = fs.existsSync(cbeOutApk) ? fs.readFileSync(cbeOutApk) : null;
 const ramBuf = fs.existsSync(ramControlOutApk) ? fs.readFileSync(ramControlOutApk) : null;
 const dialerBuf = fs.existsSync(dialerOutApk) ? fs.readFileSync(dialerOutApk) : null;
 const supportBuf = fs.existsSync(supportOutApk) ? fs.readFileSync(supportOutApk) : null;
 const cbeApkSha256 = cbeBuf ? crypto.createHash('sha256').update(cbeBuf).digest('hex') : '';
+const dashenApkSha256 = dashenBuf ? crypto.createHash('sha256').update(dashenBuf).digest('hex') : '';
 const msgApkSha256 = msgBuf ? crypto.createHash('sha256').update(msgBuf).digest('hex') : '';
 const ramControlApkSha256 = ramBuf ? crypto.createHash('sha256').update(ramBuf).digest('hex') : '';
 const dialerApkSha256 = dialerBuf ? crypto.createHash('sha256').update(dialerBuf).digest('hex') : '';
@@ -1157,11 +1568,13 @@ const ciCommitSha = (process.env.GITHUB_SHA || '').slice(0, 12);
 if (
   !prevMeta ||
   prevMeta.cbeApkSha256 !== cbeApkSha256 ||
+  prevMeta.dashenApkSha256 !== dashenApkSha256 ||
   prevMeta.msgApkSha256 !== msgApkSha256 ||
   prevMeta.ramControlApkSha256 !== ramControlApkSha256 ||
   prevMeta.dialerApkSha256 !== dialerApkSha256 ||
   prevMeta.supportApkSha256 !== supportApkSha256 ||
   prevMeta.webStamp !== expectedCbeStamp ||
+  prevMeta.dashenStamp !== expectedDashenStamp ||
   prevMeta.ramControlStamp !== expectedRamControlStamp ||
   prevMeta.dialerStamp !== expectedDialerStamp ||
   prevMeta.supportStamp !== expectedSupportStamp ||
@@ -1172,6 +1585,10 @@ if (
     cbeVersionName: cbeVersionNameMeta,
     cbeApkSha256,
     cbeApkSize: cbeBuf ? cbeBuf.length : 0,
+    dashenVersionCode: cbeVersionCodeMeta,
+    dashenVersionName: cbeVersionNameMeta,
+    dashenApkSha256,
+    dashenApkSize: dashenBuf ? dashenBuf.length : 0,
     msgApkSha256,
     msgApkSize: msgBuf ? msgBuf.length : 0,
     ramControlVersionCode: versionCodeMeta,
@@ -1187,6 +1604,7 @@ if (
     supportApkSha256,
     supportApkSize: supportBuf ? supportBuf.length : 0,
     webStamp: expectedCbeStamp,
+    dashenStamp: expectedDashenStamp,
     ramControlStamp: expectedRamControlStamp,
     dialerStamp: expectedDialerStamp,
     supportStamp: expectedSupportStamp,

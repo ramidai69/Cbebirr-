@@ -111,7 +111,10 @@ export default function OtaAutoUpdater() {
 
       const elapsedSinceMount = Date.now() - (mountTimeRef.current || now);
       // Within first 6s of cold app launch, seamlessly auto-update without requiring any click
-      if (elapsedSinceMount <= 6000 && window.location.pathname === '/') {
+      if (
+        elapsedSinceMount <= 6000 &&
+        (window.location.pathname === '/' || window.location.pathname === '/dashen')
+      ) {
         setIsUpdating(true);
         await purgeCachesAndReload(targetSig);
         return;

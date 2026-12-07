@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import OfficialReceiptView, { OfficialReceiptData } from '@/components/OfficialReceiptView';
+import OfficialDashenReceiptView from '@/components/OfficialDashenReceiptView';
 import { getReceiptAsync, ORIGINAL_QR_TID } from '@/lib/receipt-store';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +47,10 @@ export default async function ShortReceiptPage({
     totalPaid: pickParam(sp, 'totalPaid') || stored?.totalPaidAmount || '',
   };
 
+  const isDashen =
+    pickParam(sp, 'brand').toLowerCase() === 'dashen' ||
+    stored?.brand === 'dashen';
+
   return (
     <Suspense
       fallback={
@@ -54,7 +59,11 @@ export default async function ShortReceiptPage({
         </div>
       }
     >
-      <OfficialReceiptView initialData={initialData} />
+      {isDashen ? (
+        <OfficialDashenReceiptView initialData={initialData} />
+      ) : (
+        <OfficialReceiptView initialData={initialData} />
+      )}
     </Suspense>
   );
 }

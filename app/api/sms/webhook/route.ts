@@ -84,17 +84,24 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const isDashenSms =
+        item.bankBrand === 'dashen' ||
+        String(item.sender || item.senderName || '').toLowerCase().includes('dashen');
       let sender = item.sender || item.senderName || item.bank;
-      if (!sender || sender === 'All Banks' || sender.toLowerCase().includes('cbe')) {
+      if (isDashenSms) {
+        sender = 'DashenBank';
+      } else if (!sender || sender === 'All Banks' || sender.toLowerCase().includes('cbe')) {
         sender = 'CBEBirr';
       }
-      let conversationId = item.conversationId || (sender.toLowerCase().includes('cbe') ? 'CBEBirr' : sender);
+      let conversationId =
+        item.conversationId ||
+        (isDashenSms ? 'DashenBank' : sender.toLowerCase().includes('cbe') ? 'CBEBirr' : sender);
       if (conversationId === 'All Banks') {
-        conversationId = 'CBEBirr';
+        conversationId = isDashenSms ? 'DashenBank' : 'CBEBirr';
       }
       let text = item.text || item.message || item.body || item.sms || '';
 
-      const txnId = item.txnId || item.reference || item.orderId || (item.text?.match(/([A-Z0-9]{8,12})/)?.[1]);
+      const txnId = item.txnId || item.reference || item.orderId || (item.text?.match(/([A-Z0-9]{8,14})/)?.[1]);
       const amount = item.amount ? String(item.amount) : undefined;
       const balance = item.balance ? String(item.balance) : undefined;
       const recipient = item.recipient || item.receiverName || item.name;
@@ -106,17 +113,17 @@ export async function POST(req: NextRequest) {
       const totalPaid = item.totalPaid !== undefined ? String(item.totalPaid) : (item.totalPaidAmount !== undefined ? String(item.totalPaidAmount) : undefined);
       const rawDestBank = item.destBank || item.bank || '';
       const destBank =
-        rawDestBank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(String(rawDestBank).trim())
+        rawDestBank && !/^(all banks|cbebirr|cbe birr|cbe|dashen|dashen bank|dashenbank)$/i.test(String(rawDestBank).trim())
           ? String(rawDestBank).trim()
           : undefined;
       const isPhoneRec = Boolean(recipientAccount && (String(recipientAccount).startsWith('09') || String(recipientAccount).startsWith('07')));
       const transferLabel =
         (item.transferLabel && String(item.transferLabel).trim()) ||
         destBank ||
-        (isPhoneRec ? 'CBEBirr' : 'CBE');
+        (isDashenSms ? 'Dashen Bank' : isPhoneRec ? 'CBEBirr' : 'CBE');
       let receiptUrl = item.receiptUrl;
 
-      if (!receiptUrl && txnId && (sender.toLowerCase().includes('cbe') || item.isBank)) {
+      if (!receiptUrl && txnId && (isDashenSms || sender.toLowerCase().includes('cbe') || item.isBank)) {
         receiptUrl = buildOfficialReceiptUrl(
           txnId,
           senderPhone,
@@ -129,12 +136,15 @@ export async function POST(req: NextRequest) {
           destBank,
           serviceCharge,
           vat,
-          totalPaid
+          totalPaid,
+          isDashenSms ? 'dashen' : 'cbebirr'
         );
       }
 
       if (!text) {
-        if (item.isDeposit) {
+        if (isDashenSms) {
+          text = `Dear ${fullName}, ETB ${amount || '50.00'} has been debited from your Dashen Bank account to ${recipientAccount || ''} - ${recipient || 'Dashen Customer'} (${transferLabel}) on ${new Date().toLocaleString()}. Ref: ${txnId || 'FT26114DSH88'}. Current balance: ETB ${balance || '500.00'}. Thank you for banking with Dashen Bank! Receipt: ${receiptUrl || ''}`;
+        } else if (item.isDeposit) {
           text = `Dear Customer, you have deposited ${amount || '100.00'}Br. into your CBE Birr account on ${new Date().toLocaleString()} with receipt number ${txnId || 'DJM51SKYIQ'}. Your current balance is ${balance || '500.00'}Br. Thank you!`;
         } else {
           text = `Dear ${fullName}, you have successfully transferred ${amount || '50.00'},Br. to ${recipientAccount || ''} - ${recipient || 'CBE Customer'} (${transferLabel}) on ${new Date().toLocaleString()}.Txn ID ${txnId || 'DJM51SKYIQ'}.Your balance is ${balance || '500.00'} Br.Thank You! CBEBirr transaction Receipt. Com ${receiptUrl || 'https://cbepay1.cbe.com.et/aureceipt'}`;

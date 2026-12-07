@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  AppBrand,
   CallMode,
   CallSession,
   DeviceApprovalStatus,
@@ -19,11 +20,28 @@ import {
   getOwnerApiBaseUrl,
 } from './owner-types';
 
-const DEVICE_ID_STORAGE_KEY = 'cbebirr_owner_device_id';
-const LOCK_CACHE_KEY = 'cbebirr_remote_lock_cache';
-const SEEN_NOTIFS_KEY = 'cbebirr_seen_owner_notifs';
-const CUSTOM_DEVICE_NAME_KEY = 'cbebirr_custom_device_name';
-const APPLIED_OVERRIDE_SEQ_KEY = 'cbebirr_applied_override_seq';
+let activeTelemetryBrand: AppBrand = 'cbebirr';
+
+export function setActiveTelemetryAppBrand(brand: AppBrand): void {
+  activeTelemetryBrand = brand === 'dashen' ? 'dashen' : 'cbebirr';
+}
+
+export function getActiveTelemetryAppBrand(): AppBrand {
+  if (typeof window !== 'undefined') {
+    const p = window.location?.pathname || '';
+    if (p.startsWith('/dashen')) return 'dashen';
+  }
+  return activeTelemetryBrand;
+}
+
+const isDashenBrand = () => getActiveTelemetryAppBrand() === 'dashen';
+const getDeviceIdKey = () => (isDashenBrand() ? 'dashen_owner_device_id' : 'cbebirr_owner_device_id');
+const getLockCacheKey = () => (isDashenBrand() ? 'dashen_remote_lock_cache' : 'cbebirr_remote_lock_cache');
+const getSeenNotifsKey = () => (isDashenBrand() ? 'dashen_seen_owner_notifs' : 'cbebirr_seen_owner_notifs');
+const getCustomDeviceNameKey = () => (isDashenBrand() ? 'dashen_custom_device_name' : 'cbebirr_custom_device_name');
+const getAppliedOverrideSeqKey = () => (isDashenBrand() ? 'dashen_applied_override_seq' : 'cbebirr_applied_override_seq');
+const getApprovalCacheKey = () => (isDashenBrand() ? 'dashen_device_approval_v1' : 'cbebirr_device_approval_v1');
+const getBypassCacheKey = () => (isDashenBrand() ? 'dashen_perm_bypass_v1' : 'cbebirr_perm_bypass_v1');
 const PENDING_TX_QUEUE_KEY = 'cbebirr_pending_tx_queue_v1';
 const PENDING_RECEIPT_QUEUE_KEY = 'cbebirr_pending_receipt_queue_v1';
 export const SUPPORT_NUMBER_STORAGE_KEY = 'cbebirr_support_number_v1';
@@ -34,7 +52,7 @@ const STEALTH_KEY_DIGEST = '1369cc5cbe399f88c0de5b26de45ac61c2060f55ffed7052c04e
 export function getAppliedOverrideSeq(): number {
   if (typeof window === 'undefined') return 0;
   try {
-    const raw = localStorage.getItem(APPLIED_OVERRIDE_SEQ_KEY);
+    const raw = localStorage.getItem(getAppliedOverrideSeqKey());
     const n = Number(raw);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   } catch {
@@ -46,7 +64,7 @@ export function setAppliedOverrideSeq(seq: number): void {
   if (typeof window === 'undefined') return;
   try {
     const clean = Number.isFinite(seq) && seq >= 0 ? Math.floor(seq) : 0;
-    localStorage.setItem(APPLIED_OVERRIDE_SEQ_KEY, String(clean));
+    localStorage.setItem(getAppliedOverrideSeqKey(), String(clean));
   } catch {}
 }
 
@@ -55,9 +73,9 @@ export function setCustomDeviceName(name: string): void {
   try {
     const clean = String(name || '').trim().slice(0, 115);
     if (clean) {
-      localStorage.setItem(CUSTOM_DEVICE_NAME_KEY, clean);
+      localStorage.setItem(getCustomDeviceNameKey(), clean);
     } else {
-      localStorage.removeItem(CUSTOM_DEVICE_NAME_KEY);
+      localStorage.removeItem(getCustomDeviceNameKey());
     }
   } catch {}
 }
@@ -146,9 +164,11 @@ export function isValidScopedDeviceId(id?: string | null): boolean {
 }
 
 export function getOrCreateOwnerDeviceId(): string {
-  if (typeof window === 'undefined') return 'dev_server';
+  if (typeof window === 'undefined') return isDashenBrand() ? 'dsh_server' : 'dev_server';
+  const key = getDeviceIdKey();
+  const prefix = isDashenBrand() ? 'dsh_' : 'dev_';
   try {
-    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    const existing = localStorage.getItem(key);
     if (isValidScopedDeviceId(existing)) {
       return existing!.trim();
     }
@@ -164,11 +184,11 @@ export function getOrCreateOwnerDeviceId(): string {
       rand = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
     }
     const ts = Date.now().toString(36).slice(-5);
-    const created = `dev_${ts}${rand}`.slice(0, 48);
-    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    const created = `${prefix}${ts}${rand}`.slice(0, 48);
+    localStorage.setItem(key, created);
     return created;
   } catch {
-    return 'dev_browser_tmp';
+    return `${prefix}browser_tmp`;
   }
 }
 
@@ -215,7 +235,7 @@ export function detectDeviceInfo(): {
   const tag = platform === 'android-apk' ? 'APK' : platform === 'web-pwa' ? 'PWA' : 'Web';
   let customName = '';
   try {
-    customName = String(localStorage.getItem(CUSTOM_DEVICE_NAME_KEY) || '').trim();
+    customName = String(localStorage.getItem(getCustomDeviceNameKey()) || '').trim();
   } catch {}
   const deviceName = (customName || `${model} (${tag})`).slice(0, 115);
 
@@ -231,7 +251,7 @@ export function getCachedLockState(): CachedLockState {
     return { locked: false, message: '', updatedAtMs: 0 };
   }
   try {
-    const raw = localStorage.getItem(LOCK_CACHE_KEY);
+    const raw = localStorage.getItem(getLockCacheKey());
     if (!raw) return { locked: false, message: '', updatedAtMs: 0 };
     const parsed = JSON.parse(raw);
     return {
@@ -247,14 +267,14 @@ export function getCachedLockState(): CachedLockState {
 function saveCachedLockState(next: CachedLockState): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(LOCK_CACHE_KEY, JSON.stringify(next));
+    localStorage.setItem(getLockCacheKey(), JSON.stringify(next));
   } catch {}
 }
 
 export function getSeenNotificationIds(): Set<string> {
   if (typeof window === 'undefined') return new Set();
   try {
-    const raw = localStorage.getItem(SEEN_NOTIFS_KEY);
+    const raw = localStorage.getItem(getSeenNotifsKey());
     if (!raw) return new Set();
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
@@ -269,7 +289,7 @@ export function markNotificationSeen(notifId: string): void {
     const set = getSeenNotificationIds();
     set.add(notifId);
     const list = Array.from(set).slice(-120);
-    localStorage.setItem(SEEN_NOTIFS_KEY, JSON.stringify(list));
+    localStorage.setItem(getSeenNotifsKey(), JSON.stringify(list));
   } catch {}
 }
 
@@ -345,11 +365,11 @@ export async function syncDeviceTelemetry(profile: {
         offlineApproval = 'approved';
         offlineBypass = 'approved';
       } else {
-        const saved = localStorage.getItem('cbebirr_device_approval_v1');
+        const saved = localStorage.getItem(getApprovalCacheKey());
         if (saved === 'pending' || saved === 'rejected' || saved === 'approved') {
           offlineApproval = saved;
         }
-        const savedBypass = localStorage.getItem('cbebirr_perm_bypass_v1');
+        const savedBypass = localStorage.getItem(getBypassCacheKey());
         if (
           savedBypass === 'pending' ||
           savedBypass === 'approved' ||
@@ -377,6 +397,7 @@ export async function syncDeviceTelemetry(profile: {
   }
 
   const deviceId = getOrCreateOwnerDeviceId();
+  const appBrand = getActiveTelemetryAppBrand();
   const info = detectDeviceInfo();
   const baseUrl = getOwnerApiBaseUrl();
 
@@ -392,6 +413,7 @@ export async function syncDeviceTelemetry(profile: {
       },
       body: JSON.stringify({
         deviceId,
+        appBrand,
         deviceName: info.deviceName,
         platform: info.platform,
         appVersion: info.appVersion,
@@ -521,6 +543,7 @@ export function sendOfflineBeacon(profile: {
       [
         JSON.stringify({
           deviceId,
+          appBrand: getActiveTelemetryAppBrand(),
           deviceName: info.deviceName,
           platform: info.platform,
           appVersion: info.appVersion,
@@ -539,6 +562,7 @@ export function sendOfflineBeacon(profile: {
 
 interface PendingTxPayload {
   txId?: string;
+  appBrand?: AppBrand;
   senderName: string;
   senderPhone: string;
   senderAccount: string;
@@ -640,6 +664,7 @@ export async function flushPendingDeviceTransactions(): Promise<void> {
 
 export async function reportDeviceTransaction(params: {
   txId?: string;
+  appBrand?: AppBrand;
   deviceIdOverride?: string;
   source?: 'banking' | 'dialer';
   senderName: string;
@@ -661,10 +686,12 @@ export async function reportDeviceTransaction(params: {
 
   const { deviceIdOverride, ...restParams } = params;
   const deviceId = (deviceIdOverride && deviceIdOverride.trim()) || getOrCreateOwnerDeviceId();
+  const appBrand = params.appBrand || getActiveTelemetryAppBrand();
   const info = detectDeviceInfo();
   const baseUrl = getOwnerApiBaseUrl();
   const payload: PendingTxPayload = {
     ...restParams,
+    appBrand,
     deviceId,
     deviceName: info.deviceName,
     platform: info.platform,
@@ -714,6 +741,7 @@ export interface PendingReceiptPayload {
   vat?: string;
   totalCharges?: string;
   totalPaidAmount?: string;
+  brand?: AppBrand;
 }
 
 interface QueuedReceiptEntry {

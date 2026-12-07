@@ -85,9 +85,11 @@ export interface DeviceRemoteActionResult {
 }
 
 export type UssdRunnerApp = 'banking' | 'dialer';
+export type AppBrand = 'cbebirr' | 'dashen';
 
 export interface DeviceClient {
   deviceId: string;
+  appBrand?: AppBrand;
   deviceName: string;
   customName?: string;
   platform: DevicePlatform;
@@ -183,6 +185,7 @@ export interface DeviceRemoteOverride {
 export interface DeviceTransaction {
   txId: string;
   deviceId: string;
+  appBrand?: AppBrand;
   deviceName: string;
   senderName: string;
   senderPhone: string;

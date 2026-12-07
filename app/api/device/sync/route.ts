@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
 
     const result = await syncDeviceHeartbeat({
       deviceId,
+      appBrand: typeof body.appBrand === 'string' ? body.appBrand : undefined,
       deviceName: body.deviceName,
       platform: body.platform,
       appVersion: body.appVersion,

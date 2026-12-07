@@ -175,8 +175,13 @@ export default function DeviceFullControlView({
       ? lockReasonDraft
       : device.lockReason || 'This device has been locked by the administrator.';
 
+  const isDashenDevice =
+    device.appBrand === 'dashen' || device.deviceId.startsWith('dsh_');
+
   // Sub-tab 1: Targeted Notification / Voice Message Composer
-  const [notifTitle, setNotifTitle] = useState<string>('CBEBirr');
+  const [notifTitle, setNotifTitle] = useState<string>(
+    isDashenDevice ? 'DashenBank' : 'CBEBirr'
+  );
   const [notifMessage, setNotifMessage] = useState<string>('');
   const [notifDurationVal, setNotifDurationVal] = useState<string>('30');
   const [notifDurationUnit, setNotifDurationUnit] = useState<'sec' | 'min'>('sec');
@@ -687,6 +692,15 @@ export default function DeviceFullControlView({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                    isDashenDevice
+                      ? 'bg-[#012169] text-amber-200 border-amber-400/40'
+                      : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
+                  }`}
+                >
+                  {isDashenDevice ? 'DASHEN BANK' : 'CBEBIRR'}
+                </span>
                 <span
                   className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
                     device.isOnline

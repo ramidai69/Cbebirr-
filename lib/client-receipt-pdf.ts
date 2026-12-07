@@ -16,6 +16,7 @@ export interface ReceiptData {
   serviceCharge?: string;
   vat?: string;
   totalPaid?: string;
+  brand?: 'cbebirr' | 'dashen';
 }
 
 /**
@@ -279,9 +280,213 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   });
 }
 
+export async function generateDashenReceiptPdf(data: ReceiptData): Promise<{ blob: Blob; base64: string }> {
+  const ref = data.ref || 'FT26114DSH88';
+  const orderId = data.orderId || ref;
+  const amtNum = parseFloat(data.amt) || 0;
+  const formattedAmt = amtNum.toFixed(2);
+  const user = (data.user || 'DASHEN BANK CUSTOMER').toUpperCase();
+  const acc = data.acc || '-';
+  const rec = data.rec || '-';
+  const recName = data.name || 'Beneficiary';
+  const date = data.date || '-';
+  const reason = data.reason || 'Digital Fund Transfer';
+  const rawBank = (data.bank || '').trim();
+  const destBank =
+    !rawBank || /^(all banks|dashen|dashen bank|dashen superapp)$/i.test(rawBank)
+      ? 'Dashen Bank S.C.'
+      : rawBank;
+  const sc = data.serviceCharge && parseFloat(data.serviceCharge) > 0 ? parseFloat(data.serviceCharge).toFixed(2) : '0.00';
+  const vat = data.vat && parseFloat(data.vat) > 0 ? parseFloat(data.vat).toFixed(2) : '0.00';
+  const total = data.totalPaid && parseFloat(data.totalPaid) > 0 ? parseFloat(data.totalPaid).toFixed(2) : (amtNum + parseFloat(sc) + parseFloat(vat)).toFixed(2);
+  const words = amountToWords(amtNum);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1240;
+  canvas.height = 1754;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not get canvas context');
+
+  const font = "'Liberation Sans', Arial, Helvetica, sans-serif";
+
+  // White paper background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Header Navy Banner
+  ctx.fillStyle = '#012169';
+  ctx.fillRect(0, 0, canvas.width, 250);
+
+  // Gold accent strip
+  ctx.fillStyle = '#C8962E';
+  ctx.fillRect(0, 250, canvas.width, 10);
+
+  // Optional Dashen Logo
+  try {
+    const logo = new Image();
+    logo.crossOrigin = 'anonymous';
+    await new Promise<void>((resLogo) => {
+      logo.onload = () => resLogo();
+      logo.onerror = () => resLogo();
+      logo.src = '/dashen-assets/DashenLogo2.png';
+    });
+    if (logo.complete && logo.naturalWidth > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(60, 48, 120, 120);
+      ctx.drawImage(logo, 70, 58, 100, 100);
+    }
+  } catch {}
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.font = `700 42px ${font}`;
+  ctx.fillText('DASHEN BANK S.C.', 210, 102);
+  ctx.fillStyle = '#F5D061';
+  ctx.font = `700 24px ${font}`;
+  ctx.fillText('Always One Step Ahead!  •  Official Transaction Advice', 210, 145);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `400 20px ${font}`;
+  ctx.fillText('TIN: 0000018815   |   VAT Reg: 011258   |   SWIFT: DASHETAA   |   Addis Ababa, Ethiopia', 60, 220);
+
+  // Status & Reference ribbon
+  ctx.fillStyle = '#f4f7fb';
+  ctx.fillRect(0, 260, canvas.width, 100);
+  ctx.fillStyle = '#047857';
+  ctx.font = `700 26px ${font}`;
+  ctx.fillText('✔ TRANSACTION COMPLETED', 60, 320);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#475569';
+  ctx.font = `600 20px ${font}`;
+  ctx.fillText('Reference No.', canvas.width - 60, 298);
+  ctx.fillStyle = '#012169';
+  ctx.font = `700 28px ${font}`;
+  ctx.fillText(ref, canvas.width - 60, 336);
+
+  // Primary Amount Centerpiece
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#64748b';
+  ctx.font = `600 22px ${font}`;
+  ctx.fillText('TRANSFERRED AMOUNT', canvas.width / 2, 430);
+  ctx.fillStyle = '#012169';
+  ctx.font = `700 62px ${font}`;
+  ctx.fillText(`ETB ${Number(formattedAmt).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, canvas.width / 2, 505);
+  ctx.fillStyle = '#475569';
+  ctx.font = `400 24px ${font}`;
+  ctx.fillText(date, canvas.width / 2, 550);
+
+  // Details Rows
+  const rows: Array<[string, string]> = [
+    ['Payer / Customer Name', user],
+    ['Debit Account', acc],
+    ['Receiver / Beneficiary Name', recName],
+    ['Credit Account / Wallet', rec],
+    ['Destination Institution', destBank],
+    ['Payment Channel', 'Dashen SuperApp'],
+    ['Order ID', orderId],
+    ['Payment Narrative', reason],
+  ];
+
+  let y = 630;
+  for (const [label, val] of rows) {
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(60, y + 24);
+    ctx.lineTo(canvas.width - 60, y + 24);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 24px ${font}`;
+    ctx.fillText(label, 60, y);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 24px ${font}`;
+    ctx.fillText(String(val || '-').slice(0, 44), canvas.width - 60, y);
+    y += 72;
+  }
+
+  // Fee Breakdown Box
+  y += 20;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(60, y, canvas.width - 120, 260);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(60, y, canvas.width - 120, 260);
+
+  const feeRows: Array<[string, string, boolean]> = [
+    ['Principal Amount', `ETB ${formattedAmt}`, false],
+    ['Service Charge', `ETB ${sc}`, false],
+    ['VAT (15%)', `ETB ${vat}`, false],
+    ['Total Debited', `ETB ${total}`, true],
+  ];
+  let fy = y + 48;
+  for (const [k, v, bold] of feeRows) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = bold ? '#012169' : '#475569';
+    ctx.font = `${bold ? '700 28px' : '600 24px'} ${font}`;
+    ctx.fillText(k, 90, fy);
+
+    ctx.textAlign = 'right';
+    ctx.fillText(v, canvas.width - 90, fy);
+    fy += 50;
+  }
+
+  // Words
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#334155';
+  ctx.font = `600 21px ${font}`;
+  const wordsWrapped = wrapReceiptLines(`Amount in Words: ${words}`, 76, 2);
+  wordsWrapped.forEach((line, idx) => {
+    ctx.fillText(line, 60, y + 305 + idx * 30);
+  });
+
+  // Verification QR & Footer
+  try {
+    const qrTarget = `${getShortQrBaseUrl()}/r/${encodeURIComponent(ref)}?brand=dashen`;
+    const qrDataUrl = await generateMatchedSquareQrDataUrl(qrTarget, 240);
+    const qrImg = new Image();
+    await new Promise<void>((resQr) => {
+      qrImg.onload = () => resQr();
+      qrImg.onerror = () => resQr();
+      qrImg.src = qrDataUrl;
+    });
+    if (qrImg.complete && qrImg.naturalWidth > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(canvas.width - 280, 1460, 220, 220);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeRect(canvas.width - 280, 1460, 220, 220);
+      ctx.drawImage(qrImg, canvas.width - 270, 1470, 200, 200);
+    }
+  } catch {}
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#012169';
+  ctx.font = `700 24px ${font}`;
+  ctx.fillText('Dashen Bank Digital Verification', 60, 1525);
+  ctx.fillStyle = '#475569';
+  ctx.font = `400 21px ${font}`;
+  ctx.fillText('Scan the QR code to verify this receipt online.', 60, 1565);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('© 2026 Dashen Bank S.C. All rights reserved.', 60, 1615);
+
+  const pngDataUrl = canvas.toDataURL('image/png', 0.95);
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  doc.addImage(pngDataUrl, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+
+  const arrayBuffer = doc.output('arraybuffer');
+  const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+  const base64 = doc.output('datauristring').split(',')[1] || '';
+  return { blob, base64 };
+}
+
 /**
- * Universal downloader for the authentic CBEBirr Official Receipt.
- * Downloads the exact authentic CBE VAT receipt PDF in all environments:
+ * Universal downloader for the authentic CBEBirr / Dashen Official Receipt.
+ * Downloads the exact authentic VAT receipt PDF in all environments:
  * - Native Android APK (direct to /sdcard/Download/)
  * - Mobile Chrome / Safari
  * - Desktop Browser
@@ -290,8 +495,11 @@ export async function downloadReceiptPdfUniversally(
   data: ReceiptData,
   onProgress?: (msg: string) => void
 ): Promise<boolean> {
-  const ref = data.ref || 'FT262413JRB4';
-  const fileName = `CBEBirr_Official_Receipt_${ref}.pdf`;
+  const isDashen = data.brand === 'dashen';
+  const ref = data.ref || (isDashen ? 'FT26114DSH88' : 'FT262413JRB4');
+  const fileName = isDashen
+    ? `Dashen_Official_Receipt_${ref}.pdf`
+    : `CBEBirr_Official_Receipt_${ref}.pdf`;
 
   if (onProgress) onProgress('ኦፊሴላዊ ደረሰኝ በማዘጋጀት ላይ... (PDF)');
 
@@ -304,7 +512,7 @@ export async function downloadReceiptPdfUniversally(
       (window.location?.origin?.includes('appassets.androidplatform.net') ||
         window.location?.protocol === 'file:'));
 
-  if (!isOfflineOrStaticApk) {
+  if (!isOfflineOrStaticApk && !isDashen) {
     try {
       const query = new URLSearchParams({
         format: 'pdf',
@@ -341,7 +549,9 @@ export async function downloadReceiptPdfUniversally(
 
   if (!pdfBlob || !pdfBase64) {
     try {
-      const generated = await generateClientReceiptPdf(data);
+      const generated = isDashen
+        ? await generateDashenReceiptPdf(data)
+        : await generateClientReceiptPdf(data);
       pdfBlob = generated.blob;
       pdfBase64 = generated.base64;
     } catch (clientErr) {

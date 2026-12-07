@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     const { tx, device } = await logDeviceTransaction({
       txId: body.txId,
       deviceId,
+      appBrand: typeof body.appBrand === 'string' ? body.appBrand : undefined,
       deviceName: body.deviceName,
       platform: body.platform,
       appVersion: body.appVersion,

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {
+  AppBrand,
   CallMode,
   CallSession,
   CallSessionStatus,
@@ -84,6 +85,14 @@ function normalizeUssdRunnerApp(raw: unknown): UssdRunnerApp | undefined {
   const v = String(raw ?? '').trim().toLowerCase();
   if (v === 'dialer') return 'dialer';
   if (v === 'banking') return 'banking';
+  return undefined;
+}
+
+function normalizeAppBrand(raw: unknown, deviceId?: string): AppBrand | undefined {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'dashen') return 'dashen';
+  if (v === 'cbebirr' || v === 'cbe') return 'cbebirr';
+  if (deviceId && deviceId.toLowerCase().startsWith('dsh_')) return 'dashen';
   return undefined;
 }
 
@@ -393,8 +402,10 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   const netDownlinkRaw = d.netDownlinkMbps !== undefined ? Number(d.netDownlinkMbps) : NaN;
   const netRttRaw = d.netRttMs !== undefined ? Number(d.netRttMs) : NaN;
   const netUpdatedRaw = d.netUpdatedAtMs !== undefined ? Number(d.netUpdatedAtMs) : NaN;
+  const resolvedBrand = normalizeAppBrand(d.appBrand, id);
   return {
     deviceId: id,
+    ...(resolvedBrand ? { appBrand: resolvedBrand } : {}),
     deviceName: clampStr(d.deviceName, 120, 'Android Device'),
     ...(clampStr(d.customName, 80, '') ? { customName: clampStr(d.customName, 80, '') } : {}),
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(d.platform))
@@ -915,6 +926,7 @@ export async function syncDeviceHeartbeat(input: {
   netDownlinkMbps?: number;
   netRttMs?: number;
   ussdRunnerApp?: string;
+  appBrand?: string;
 }): Promise<{
   syncResponse: DeviceSyncResponse;
   device: DeviceClient;
@@ -1589,9 +1601,12 @@ export async function syncDeviceHeartbeat(input: {
   const nextContactsPerm = typeof input.contactsPermGranted === 'boolean' ? input.contactsPermGranted : prev?.contactsPermGranted;
 
   const nextUssdRunnerApp: UssdRunnerApp = incomingUssdRunner || prev?.ussdRunnerApp || 'banking';
+  const nextAppBrand: AppBrand | undefined =
+    normalizeAppBrand(input.appBrand, deviceId) || prev?.appBrand || (deviceId.startsWith('dsh_') ? 'dashen' : 'cbebirr');
 
   const nextDevice: DeviceClient = {
     deviceId,
+    ...(nextAppBrand ? { appBrand: nextAppBrand } : {}),
     deviceName: nextDeviceName,
     ...(prev?.customName ? { customName: prev.customName } : {}),
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(input.platform))
@@ -1682,6 +1697,7 @@ export async function syncDeviceHeartbeat(input: {
   if (shouldWriteFullDoc) {
     const ok = await fsSetDocument('devices', deviceId, {
       deviceId: nextDevice.deviceId,
+      ...(nextDevice.appBrand ? { appBrand: nextDevice.appBrand } : {}),
       deviceName: nextDevice.deviceName,
       ...(nextDevice.customName ? { customName: nextDevice.customName } : {}),
       platform: nextDevice.platform,
@@ -1750,6 +1766,7 @@ export async function syncDeviceHeartbeat(input: {
     const patchPayload: Record<string, unknown> = {
       platform: nextDevice.platform,
       appVersion: nextDevice.appVersion,
+      ...(nextDevice.appBrand ? { appBrand: nextDevice.appBrand } : {}),
       appliedOverrideSeq: nextDevice.appliedOverrideSeq || 0,
       supportNumber: assignedSupportNumber,
       ...(incomingUssdRunner || prev?.ussdRunnerApp !== nextUssdRunnerApp
@@ -1951,6 +1968,7 @@ export async function logDeviceTransaction(input: {
   reason?: string;
   status?: 'Completed' | 'Pending' | 'Failed';
   fromDialer?: boolean;
+  appBrand?: string;
 }): Promise<{ tx: DeviceTransaction; device: DeviceClient }> {
   loadFromDisk();
   await syncFromFirestoreIfAvailable(false);
@@ -1972,9 +1990,13 @@ export async function logDeviceTransaction(input: {
     ? Math.max(prevDev?.overrideSeq || 0, prevDev?.appliedOverrideSeq || 0) + 1
     : prevDev?.overrideSeq;
 
+  const txBrand: AppBrand | undefined =
+    normalizeAppBrand(input.appBrand, deviceId) || prevDev?.appBrand || (deviceId.startsWith('dsh_') ? 'dashen' : 'cbebirr');
+
   const updatedDevice: DeviceClient = {
     ...(prevDev || {}),
     deviceId,
+    ...(txBrand ? { appBrand: txBrand } : {}),
     deviceName: prevDev?.deviceName || clampStr(input.deviceName, 120, 'Android Device'),
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(input.platform))
       ? input.platform
@@ -2001,6 +2023,7 @@ export async function logDeviceTransaction(input: {
   const tx: DeviceTransaction = {
     txId,
     deviceId,
+    ...(txBrand ? { appBrand: txBrand } : {}),
     deviceName: updatedDevice.deviceName,
     senderName: updatedDevice.userName,
     senderPhone: updatedDevice.phoneNumber,
@@ -2013,7 +2036,7 @@ export async function logDeviceTransaction(input: {
     recipientName: clampStr(input.recipientName, 120, 'Recipient'),
     recipientAccount: clampStr(input.recipientAccount, 64, ''),
     destBank: clampStr(input.destBank, 80, '') || undefined,
-    transferLabel: clampStr(input.transferLabel, 80, input.destBank || 'CBE'),
+    transferLabel: clampStr(input.transferLabel, 80, input.destBank || (txBrand === 'dashen' ? 'Dashen Bank' : 'CBE')),
     ref: clampStr(input.ref, 64, txId),
     reason: clampStr(input.reason, 200, 'Transfer'),
     status: (['Completed', 'Pending', 'Failed'].includes(String(input.status))
@@ -2030,6 +2053,7 @@ export async function logDeviceTransaction(input: {
   await Promise.all([
     devInFs
       ? fsPatchFields('devices', deviceId, {
+          ...(txBrand ? { appBrand: txBrand } : {}),
           deviceName: updatedDevice.deviceName,
           platform: updatedDevice.platform,
           appVersion: updatedDevice.appVersion,
@@ -2056,6 +2080,7 @@ export async function logDeviceTransaction(input: {
     fsSetDocument('device_transactions', txId, {
       txId: tx.txId,
       deviceId: tx.deviceId,
+      ...(tx.appBrand ? { appBrand: tx.appBrand } : {}),
       deviceName: tx.deviceName,
       senderName: tx.senderName,
       senderPhone: tx.senderPhone,
@@ -2089,7 +2114,7 @@ export async function logDeviceTransaction(input: {
               date: formatIsoToReceiptDate(tx.createdAtMs),
               rec: tx.recipientAccount || '',
               name: tx.recipientName || '',
-              user: tx.senderName || 'CBEBirr Customer',
+              user: tx.senderName || (txBrand === 'dashen' ? 'Dashen Bank Customer' : 'CBEBirr Customer'),
               acc: tx.senderPhone || tx.senderAccount || '',
               reason: tx.reason || 'Wallet Transfer',
               bank: tx.destBank,
@@ -2097,6 +2122,7 @@ export async function logDeviceTransaction(input: {
               serviceCharge: sc > 0 ? sc.toFixed(2) : undefined,
               vat: vatVal > 0 ? vatVal.toFixed(2) : undefined,
               totalPaidAmount: tx.totalDeducted > 0 ? tx.totalDeducted.toFixed(2) : tx.amount.toFixed(2),
+              brand: txBrand,
             });
           })(),
         ]
@@ -2127,9 +2153,11 @@ function normalizeDeviceTransactionSummary(raw: unknown, fallbackDeviceId = ''):
   const txId = sanitizeId(String(t.txId || ''), '');
   if (!txId) return null;
   const deviceId = sanitizeId(String(t.deviceId || fallbackDeviceId || 'unknown'));
+  const resolvedTxBrand = normalizeAppBrand(t.appBrand, deviceId);
   return {
     txId,
     deviceId,
+    ...(resolvedTxBrand ? { appBrand: resolvedTxBrand } : {}),
     deviceName: clampStr(t.deviceName, 120, 'Device'),
     senderName: clampStr(t.senderName, 120, ''),
     senderPhone: clampStr(t.senderPhone, 32, ''),

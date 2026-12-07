@@ -10,6 +10,8 @@ export const GITHUB_WORKFLOW_RUNS_API =
 export type ApkMeta = {
   cbeApkSha256?: string;
   cbeApkSize?: number;
+  dashenApkSha256?: string;
+  dashenApkSize?: number;
   msgApkSha256?: string;
   msgApkSize?: number;
   ramControlApkSha256?: string;
@@ -20,6 +22,8 @@ export type ApkMeta = {
   supportApkSize?: number;
   cbeVersionCode?: number;
   cbeVersionName?: string;
+  dashenVersionCode?: number;
+  dashenVersionName?: string;
   ramControlVersionCode?: number;
   ramControlVersionName?: string;
   dialerVersionCode?: number;
@@ -27,6 +31,7 @@ export type ApkMeta = {
   supportVersionCode?: number;
   supportVersionName?: string;
   webStamp?: string;
+  dashenStamp?: string;
   ramControlStamp?: string;
   dialerStamp?: string;
   supportStamp?: string;

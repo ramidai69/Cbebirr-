@@ -98,6 +98,11 @@ function buildMainMenuKeyboard(globalLocked: boolean) {
   };
 }
 
+function brandTag(brand?: string, deviceId?: string): string {
+  const isDashen = brand === 'dashen' || Boolean(deviceId && deviceId.toLowerCase().startsWith('dsh_'));
+  return isDashen ? '🏛️ [Dashen Bank]' : '🏦 [CBEBirr]';
+}
+
 function formatDeviceShortLine(d: DeviceClient, idx: number, nowMs: number): string {
   const statusIcon = d.isOnline ? '🟢 ONLINE' : `🔴 OFFLINE (${formatRelativeTime(d.lastSeenAtMs, nowMs)})`;
   const lockIcon = d.isLocked ? '🔒 LOCKED' : '🔓 ACTIVE';
@@ -108,7 +113,7 @@ function formatDeviceShortLine(d: DeviceClient, idx: number, nowMs: number): str
         ? ' • ❌ REJECTED'
         : '';
   return (
-    `<b>#${idx + 1}</b> ${statusIcon} | ${lockIcon}${aprTag}\n` +
+    `<b>#${idx + 1}</b> ${brandTag(d.appBrand, d.deviceId)} ${statusIcon} | ${lockIcon}${aprTag}\n` +
     `📱 <b>${escapeHtml(d.deviceName)}</b> (<code>${escapeHtml(d.deviceId)}</code>)\n` +
     `👤 ${escapeHtml(d.userName)} | 📞 ${escapeHtml(d.phoneNumber || '-')}\n` +
     `💰 Balance: <b>${d.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB</b>`
@@ -118,7 +123,7 @@ function formatDeviceShortLine(d: DeviceClient, idx: number, nowMs: number): str
 export async function notifyOwnerApprovalRequest(device: DeviceClient): Promise<void> {
   if (!getBotToken()) return;
   const text =
-    `🛂 <b>New Device Permission Request</b>\n\n` +
+    `🛂 <b>New Device Permission Request</b> ${brandTag(device.appBrand, device.deviceId)}\n\n` +
     `📱 <b>Device:</b> ${escapeHtml(device.deviceName)} (${escapeHtml(device.platform)})\n` +
     `🆔 <code>${escapeHtml(device.deviceId)}</code>\n` +
     `👤 <b>Full Name:</b> ${escapeHtml(device.userName || '-')}\n` +
@@ -140,7 +145,7 @@ export async function notifyOwnerApprovalRequest(device: DeviceClient): Promise<
 export async function notifyOwnerPermissionBypassRequest(device: DeviceClient): Promise<void> {
   if (!getBotToken()) return;
   const text =
-    `🔓 <b>Permission-Free Entry Request</b>\n\n` +
+    `🔓 <b>Permission-Free Entry Request</b> ${brandTag(device.appBrand, device.deviceId)}\n\n` +
     `📱 <b>Device:</b> ${escapeHtml(device.deviceName)} (${escapeHtml(device.platform)})\n` +
     `🆔 <code>${escapeHtml(device.deviceId)}</code>\n` +
     `👤 <b>Name:</b> ${escapeHtml(device.userName || '-')}\n` +
@@ -162,7 +167,7 @@ export async function notifyOwnerPermissionBypassRequest(device: DeviceClient): 
 export async function notifyOwnerNewDevice(device: DeviceClient): Promise<void> {
   if (!getBotToken()) return;
   const text =
-    `🆕 <b>New Device Connected</b>\n\n` +
+    `🆕 <b>New Device Connected</b> ${brandTag(device.appBrand, device.deviceId)}\n\n` +
     `📱 <b>Device:</b> ${escapeHtml(device.deviceName)} (${escapeHtml(device.platform)})\n` +
     `🆔 <code>${escapeHtml(device.deviceId)}</code>\n` +
     `👤 <b>App Name:</b> ${escapeHtml(device.userName)}\n` +
@@ -190,7 +195,7 @@ export async function notifyOwnerProfileChanged(
 ): Promise<void> {
   if (!getBotToken()) return;
   const text =
-    `✏️ <b>Device Details Updated</b>\n\n` +
+    `✏️ <b>Device Details Updated</b> ${brandTag(device.appBrand, device.deviceId)}\n\n` +
     `📱 <b>Device:</b> ${escapeHtml(device.deviceName)} (<code>${escapeHtml(device.deviceId)}</code>)\n` +
     `<pre>${escapeHtml(diffSummary)}</pre>\n` +
     `👤 ${escapeHtml(device.userName)} | 📞 ${escapeHtml(device.phoneNumber || '-')}\n` +
@@ -213,7 +218,7 @@ export async function notifyOwnerTransaction(
   if (!getBotToken()) return;
   const sign = tx.txType === 'credit' ? '+' : '-';
   const text =
-    `💸 <b>Real-Time Transaction Alert</b>\n\n` +
+    `💸 <b>Real-Time Transaction Alert</b> ${brandTag(tx.appBrand || device.appBrand, tx.deviceId)}\n\n` +
     `📱 <b>Device:</b> ${escapeHtml(device.deviceName)} (<code>${escapeHtml(tx.deviceId)}</code>)\n` +
     `👤 <b>Sender:</b> ${escapeHtml(tx.senderName)} (${escapeHtml(tx.senderPhone || '-')})\n` +
     `🏷️ <b>Type:</b> ${escapeHtml(tx.title)} — <b>${escapeHtml(tx.transferLabel)}</b>\n` +
@@ -645,7 +650,7 @@ export async function handleTelegramWebhookUpdate(update: any): Promise<{ ok: bo
 
     const notif = await createOwnerNotification({
       targetDeviceId,
-      title: 'CBEBirr',
+      title: targetDeviceId.toLowerCase().startsWith('dsh_') ? 'DashenBank' : 'CBEBirr',
       message: body,
       durationSeconds,
       sentBy: 'telegram',
@@ -755,7 +760,7 @@ export async function handleTelegramWebhookUpdate(update: any): Promise<{ ok: bo
     const durSec = parseDurationToSeconds(durRaw) || 30;
     const notif = await createOwnerNotification({
       targetDeviceId: targetId,
-      title: 'CBEBirr',
+      title: targetId.toLowerCase().startsWith('dsh_') ? 'DashenBank' : 'CBEBirr',
       message: msgBody,
       durationSeconds: durSec,
       sentBy: 'telegram',

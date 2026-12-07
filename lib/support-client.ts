@@ -285,6 +285,8 @@ export interface SupportApkStatusData {
     cbeVersionCode?: number;
     cbeVersionName?: string;
     cbeApkSize?: number;
+    dashenVersionName?: string;
+    dashenApkSize?: number;
     msgApkSize?: number;
     ramControlVersionName?: string;
     ramControlApkSize?: number;

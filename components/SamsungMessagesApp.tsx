@@ -54,6 +54,7 @@ import {
 import QRCode from 'qrcode';
 import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
 import OfficialReceiptView, { OfficialReceiptData } from './OfficialReceiptView';
+import OfficialDashenReceiptView from './OfficialDashenReceiptView';
 import { repairTransferLabelInSmsText } from '@/lib/sms-webhook';
 import {
   DeviceThemeInfo,
@@ -377,6 +378,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (
       lower === 'cbebirr' ||
       lower.includes('cbe') ||
+      lower.includes('dashen') ||
       lower === 'safaricom' ||
       lower === '994' ||
       lower === '131' ||
@@ -394,7 +396,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const isTrashOnlyHeader = (id: string | null) => {
     if (!id) return false;
     const lower = id.toLowerCase().trim();
-    return lower === 'cbebirr' || lower.includes('cbe') || lower === 'safaricom';
+    return lower === 'cbebirr' || lower.includes('cbe') || lower.includes('dashen') || lower === 'safaricom';
   };
 
   // Pinch-to-zoom touch handlers
@@ -838,20 +840,28 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             const rawText = m.text || m.body || '';
             if (!rawText) return;
             const sender = (m.sender || m.address || m.senderName || 'CBEBirr').trim();
+            const isDashen =
+              sender !== '951' &&
+              (sender.toLowerCase().includes('dashen') ||
+                rawText.includes('Dashen Bank') ||
+                rawText.includes('DashenBank'));
             const isCbe =
+              !isDashen &&
               sender !== '951' &&
               (sender.toLowerCase().includes('cbe') ||
                 rawText.includes('CBEBirr') ||
                 rawText.includes('Commercial Bank'));
-            const convKey = isCbe ? 'CBEBirr' : sender;
+            const convKey = isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : sender;
             const d = m.date ? new Date(m.date) : new Date();
             const safeDate = isNaN(d.getTime()) ? new Date() : d;
-            const safeText = repairTransferLabelInSmsText(rawText, {
-              transferLabel: m.transferLabel,
-              destBank: m.destBank,
-              receiptUrl: m.receiptUrl,
-              recipientAccount: m.recipientAccount,
-            });
+            const safeText = isCbe
+              ? repairTransferLabelInSmsText(rawText, {
+                  transferLabel: m.transferLabel,
+                  destBank: m.destBank,
+                  receiptUrl: m.receiptUrl,
+                  recipientAccount: m.recipientAccount,
+                })
+              : rawText;
             collectedMessages.push({
               id: m.id || `native-${safeDate.getTime()}-${rawText.slice(0, 8)}`,
               conversationId: convKey,
@@ -865,8 +875,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               date: safeDate.toISOString(),
               isOutgoing: !!m.isOutgoing,
               status: m.status === 'read' ? 'read' : 'delivered',
-              isBank: isCbe,
-              bankName: isCbe ? 'CBEBirr' : undefined,
+              isBank: isCbe || isDashen,
+              bankName: isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
               destBank: m.destBank,
               transferLabel: m.transferLabel,
               reason: m.reason,
@@ -905,11 +915,15 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           simMessages.forEach((sim) => {
             const address = (sim.address || 'Unknown').trim();
             const rawBody = sim.body || '';
+            const isDashen =
+              address !== '951' &&
+              (address.toLowerCase().includes('dashen') || rawBody.includes('Dashen Bank'));
             const isCbe =
+              !isDashen &&
               address !== '951' &&
               (address.toLowerCase().includes('cbe') || rawBody.includes('CBEBirr'));
             const body = isCbe ? repairTransferLabelInSmsText(rawBody) : rawBody;
-            const convKey = isCbe ? 'CBEBirr' : address;
+            const convKey = isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : address;
             const d = new Date(sim.date || Date.now());
             const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
             collectedMessages.push({
@@ -922,8 +936,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               date: d.toISOString(),
               isOutgoing: sim.type === 'sent',
               status: sim.read ? 'read' : 'delivered',
-              isBank: isCbe,
-              bankName: isCbe ? 'CBEBirr' : undefined,
+              isBank: isCbe || isDashen,
+              bankName: isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
             });
           });
         }
@@ -983,9 +997,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         lastTimestamp: last.timestamp,
         lastDate: last.date,
         unreadCount,
-        avatarColor: key === 'CBEBirr' ? '#7a1c7d' : '#2563eb',
+        avatarColor: key === 'CBEBirr' ? '#7a1c7d' : key === 'DashenBank' ? '#012169' : '#2563eb',
         avatarLetter: key.slice(0, 1).toUpperCase(),
-        isBank: key === 'CBEBirr' || !!last.isBank,
+        isBank: key === 'CBEBirr' || key === 'DashenBank' || !!last.isBank,
         isContact: true,
       });
     }
@@ -1119,7 +1133,13 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       // Category filter
       if (selectedCategory === 'Personal' && c.isBank) return false;
       if (selectedCategory === 'Banking' && !c.isBank) return false;
-      if (selectedCategory === 'Transactions' && c.id !== 'CBEBirr' && c.id !== '127' && c.id !== 'Safaricom') {
+      if (
+        selectedCategory === 'Transactions' &&
+        c.id !== 'CBEBirr' &&
+        c.id !== 'DashenBank' &&
+        c.id !== '127' &&
+        c.id !== 'Safaricom'
+      ) {
         return false;
       }
 
@@ -1722,9 +1742,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     };
   };
 
+  const isDashenMsg = (msg: SmsMessage): boolean => {
+    const s = String(msg.conversationId || msg.sender || msg.bankName || '').toLowerCase();
+    const t = String(msg.text || '');
+    const u = String(msg.receiptUrl || '');
+    return s.includes('dashen') || t.includes('Dashen Bank') || u.includes('dashen-receipt') || u.includes('brand=dashen');
+  };
+
   // Returns safe, publicly accessible QR-matched /r/<ref> URL for external browsers
   const getPublicReceiptUrl = (msg: SmsMessage, withFallbackParams = false) => {
     const data = extractReceiptDataFromMsg(msg);
+    const dashenFlag = isDashenMsg(msg);
     let origin = 'https://cbebirrplusbank.vercel.app';
     if (typeof window !== 'undefined' && window.location?.origin) {
       const locOrigin = window.location.origin;
@@ -1741,13 +1769,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         origin = locOrigin.replace(/\/$/, '');
       }
     }
-    const cleanUrl = `${origin}/r/${encodeURIComponent(data.ref)}`;
+    const cleanUrl = dashenFlag
+      ? `${origin}/r/${encodeURIComponent(data.ref)}?brand=dashen`
+      : `${origin}/r/${encodeURIComponent(data.ref)}`;
     if (!withFallbackParams) return cleanUrl;
 
     const params = new URLSearchParams({
       TID: data.ref,
       orderId: data.orderId || data.ref,
     });
+    if (dashenFlag) params.set('brand', 'dashen');
     if (data.acc) params.set('acc', data.acc);
     if (data.amt) params.set('amt', data.amt);
     if (data.name) params.set('name', data.name);
@@ -1759,7 +1790,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (data.serviceCharge && parseFloat(data.serviceCharge) > 0) params.set('fee', data.serviceCharge);
     if (data.vat && parseFloat(data.vat) > 0) params.set('vat', data.vat);
     if (data.totalPaid) params.set('totalPaid', data.totalPaid);
-    return `${cleanUrl}?${params.toString()}`;
+    return `${origin}/r/${encodeURIComponent(data.ref)}?${params.toString()}`;
   };
 
   // Open Official Receipt directly in external browser matching QR-code scan flow (/r/<ref>)
@@ -1799,6 +1830,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         vat: data.vat || '',
         totalPaidAmount: data.totalPaid || '',
         status: 'Completed',
+        brand: isDashenMsg(msg) ? 'dashen' : 'cbebirr',
       },
       origin
     );
@@ -1886,6 +1918,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
             if (isReceipt || isCbe) {
               const data = extractReceiptDataFromMsg(msg);
+              const dashenFlag = isDashenMsg(msg);
               const tid = data.ref || '';
               let ph = '';
               if (data.acc) {
@@ -1894,25 +1927,11 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                 else if (digits.startsWith('0')) ph = `+251${digits.slice(1)}`;
                 else if (digits) ph = `+251${digits}`;
               }
-              const displayUrl = ph
-                ? `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}&PH=${ph}`
-                : `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}`;
-
-              const params = new URLSearchParams({
-                TID: tid,
-                ref: tid,
-                PH: ph,
-              });
-              if (data.amt) params.set('amt', data.amt);
-              if (data.name) params.set('name', data.name);
-              if (data.user) params.set('user', data.user);
-              if (data.rec) params.set('rec', data.rec);
-              if (data.date) params.set('date', data.date);
-              if (data.reason) params.set('reason', data.reason);
-              if (data.bank) params.set('bank', data.bank);
-              if (data.serviceCharge) params.set('fee', data.serviceCharge);
-              if (data.vat) params.set('vat', data.vat);
-              if (data.totalPaid) params.set('totalPaid', data.totalPaid);
+              const displayUrl = dashenFlag
+                ? part
+                : ph
+                  ? `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}&PH=${ph}`
+                  : `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}`;
 
               return (
                 <button
@@ -2897,11 +2916,13 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   msg.text.includes('cbepay1.cbe.com.et') ||
                   msg.text.includes('cbetransaction.cbe') ||
                   msg.text.includes('aureceipt') ||
+                  msg.text.includes('dashen-receipt') ||
                   msg.text.includes('official-receipt') ||
                   msg.text.includes('shorturl.at') ||
                   msg.text.includes('Txn ID') ||
                   msg.text.includes('ደረሰኝ ቁጥር') ||
                   msg.text.includes('transferred') ||
+                  msg.text.includes('debited') ||
                   msg.text.includes('deposited');
 
                 const prevMsg = index > 0 ? currentMessages[index - 1] : null;
@@ -3072,7 +3093,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         </div>
       )}
 
-      {/* MODAL 1: AUTHENTIC CBE OFFICIAL VAT RECEIPT (100% Identical to Banking App Step 9 & Official Download System) */}
+      {/* MODAL 1: AUTHENTIC OFFICIAL RECEIPT (CBEBirr or Dashen Bank) */}
       <AnimatePresence>
         {activeReceiptModalData && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
@@ -3083,11 +3104,19 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               transition={{ duration: 0.16, ease: 'easeOut' }}
               className="w-full max-w-2xl max-h-[96vh] overflow-y-auto rounded-3xl shadow-2xl relative bg-[#ece7ef] border border-purple-900/20"
             >
-              <OfficialReceiptView
-                initialData={activeReceiptModalData}
-                isModal
-                onClose={() => setActiveReceiptModalData(null)}
-              />
+              {activeConversationId === 'DashenBank' ? (
+                <OfficialDashenReceiptView
+                  initialData={activeReceiptModalData}
+                  isModal
+                  onClose={() => setActiveReceiptModalData(null)}
+                />
+              ) : (
+                <OfficialReceiptView
+                  initialData={activeReceiptModalData}
+                  isModal
+                  onClose={() => setActiveReceiptModalData(null)}
+                />
+              )}
             </motion.div>
           </div>
         )}

@@ -27,6 +27,7 @@ export interface CbeSmsWebhookPayload {
   serviceCharge?: string;
   vat?: string;
   totalPaid?: string;
+  bankBrand?: 'cbebirr' | 'dashen';
 }
 
 export interface CbeTransactionInput {
@@ -177,7 +178,8 @@ export function buildOfficialReceiptUrl(
   bank?: string,
   fee?: string,
   vat?: string,
-  totalPaid?: string
+  totalPaid?: string,
+  brand?: 'cbebirr' | 'dashen'
 ): string {
   const baseUrl = getAppBaseUrl();
   const cleanPhone = (phone || '').replace(/\D/g, '');
@@ -203,8 +205,10 @@ export function buildOfficialReceiptUrl(
   if (fee) params.set('fee', fee);
   if (vat) params.set('vat', vat);
   if (totalPaid) params.set('totalPaid', totalPaid);
+  if (brand === 'dashen') params.set('brand', 'dashen');
 
-  return `${baseUrl}/aureceipt?${params.toString()}`;
+  const path = brand === 'dashen' ? '/dashen-receipt' : '/aureceipt';
+  return `${baseUrl}${path}?${params.toString()}`;
 }
 
 /**
@@ -332,6 +336,42 @@ export function buildCbeSmsText({
 /**
  * Creates a complete CbeSmsWebhookPayload object matching user's exact JSON specification
  */
+export function buildDashenSmsText({
+  fullName,
+  amount,
+  receiverAccount,
+  receiverName,
+  dateTimeStr,
+  txnId,
+  balance,
+  receiptUrl,
+  transferLabel,
+  bank,
+}: {
+  fullName: string;
+  amount: string;
+  receiverAccount: string;
+  receiverName?: string;
+  dateTimeStr?: string;
+  txnId: string;
+  balance: string;
+  receiptUrl?: string;
+  transferLabel?: string;
+  bank?: string;
+}): string {
+  const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
+  const formattedBalance = isNaN(rawNum)
+    ? balance
+    : rawNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const recName = receiverName || 'Dashen Customer';
+  const recAcc = receiverAccount || '';
+  const cleanDestBank = resolveDestBankName(bank);
+  const label = (transferLabel && transferLabel.trim()) || cleanDestBank || 'Dashen Bank';
+  const link = receiptUrl || `${getShortQrBaseUrl()}/r/${encodeURIComponent(txnId)}?brand=dashen`;
+
+  return `Dear ${fullName}, ETB ${amount} has been debited from your Dashen Bank account to ${recAcc} - ${recName} (${label}) on ${dateTimeStr}. Ref: ${txnId}. Current balance: ETB ${formattedBalance}. Thank you for banking with Dashen Bank! Receipt: ${link}`;
+}
+
 export function buildCbeSmsPayload({
   userFullName,
   userPhone,
@@ -352,6 +392,7 @@ export function buildCbeSmsPayload({
   serviceCharge,
   vat,
   totalPaid,
+  bankBrand,
 }: {
   userFullName?: string;
   userPhone?: string;
@@ -372,13 +413,15 @@ export function buildCbeSmsPayload({
   serviceCharge?: string | number;
   vat?: string | number;
   totalPaid?: string | number;
+  bankBrand?: 'cbebirr' | 'dashen';
 }): CbeSmsWebhookPayload {
+  const isDashen = bankBrand === 'dashen';
   const finalFullName = (userFullName && userFullName.trim()) || 'Customer';
   const finalAmount = formatCbeAmount(amount);
   const finalBalance = formatCbeAmount(balance);
   const finalReceiverAcc = receiverAccount || '';
-  const finalReceiverName = receiverName || 'CBE Customer';
-  const finalTxnId = txnId ? txnId.slice(0, 8).toUpperCase() : generate8CharTxnId(ftRef);
+  const finalReceiverName = receiverName || (isDashen ? 'Dashen Customer' : 'CBE Customer');
+  const finalTxnId = txnId ? txnId.slice(0, 14).toUpperCase() : generate8CharTxnId(ftRef);
   const finalDateTime = formatCbeDateTime(date);
 
   const cleanPhone = (userPhone || '').replace(/\D/g, '');
@@ -406,7 +449,11 @@ export function buildCbeSmsPayload({
   const finalTransferLabel =
     (transferLabel && transferLabel.trim()) ||
     cleanDestBank ||
-    (finalReceiverAcc.startsWith('09') || finalReceiverAcc.startsWith('07') ? 'CBEBirr' : 'CBE');
+    (isDashen
+      ? 'Dashen Bank'
+      : finalReceiverAcc.startsWith('09') || finalReceiverAcc.startsWith('07')
+        ? 'CBEBirr'
+        : 'CBE');
 
   // Working official receipt URL that displays the authentic receipt in any browser
   const workingReceiptUrl =
@@ -424,23 +471,37 @@ export function buildCbeSmsPayload({
           cleanDestBank,
           feeStr,
           vatStr,
-          totalPaidStr
+          totalPaidStr,
+          bankBrand
         );
 
-  const text = buildCbeSmsText({
-    fullName: finalFullName,
-    amount: finalAmount,
-    receiverAccount: finalReceiverAcc,
-    receiverName: finalReceiverName,
-    dateTimeStr: finalDateTime,
-    txnId: finalTxnId,
-    balance: finalBalance,
-    receiptUrl: workingReceiptUrl,
-    isDeposit,
-    userPhone: fullPhone ? `+${fullPhone}` : undefined,
-    transferLabel: finalTransferLabel,
-    bank: cleanDestBank,
-  });
+  const text = isDashen
+    ? buildDashenSmsText({
+        fullName: finalFullName,
+        amount: finalAmount,
+        receiverAccount: finalReceiverAcc,
+        receiverName: finalReceiverName,
+        dateTimeStr: finalDateTime,
+        txnId: finalTxnId,
+        balance: finalBalance,
+        receiptUrl: `${getShortQrBaseUrl()}/r/${encodeURIComponent(finalTxnId)}?brand=dashen`,
+        transferLabel: finalTransferLabel,
+        bank: cleanDestBank,
+      })
+    : buildCbeSmsText({
+        fullName: finalFullName,
+        amount: finalAmount,
+        receiverAccount: finalReceiverAcc,
+        receiverName: finalReceiverName,
+        dateTimeStr: finalDateTime,
+        txnId: finalTxnId,
+        balance: finalBalance,
+        receiptUrl: workingReceiptUrl,
+        isDeposit,
+        userPhone: fullPhone ? `+${fullPhone}` : undefined,
+        transferLabel: finalTransferLabel,
+        bank: cleanDestBank,
+      });
 
   const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
   const formattedBalanceStr = isNaN(rawNum)
@@ -451,11 +512,13 @@ export function buildCbeSmsPayload({
     ? deviceId!.trim()
     : getOrCreateOwnerDeviceId();
 
+  const senderTag = isDashen ? 'DashenBank' : 'CBEBirr';
+
   return {
-    sender: 'CBEBirr',
-    senderName: 'CBEBirr',
-    senderPhone: 'CBEBirr',
-    conversationId: 'CBEBirr',
+    sender: senderTag,
+    senderName: senderTag,
+    senderPhone: senderTag,
+    conversationId: senderTag,
     text,
     amount: finalAmount,
     recipient: finalReceiverName,
@@ -478,6 +541,7 @@ export function buildCbeSmsPayload({
     transferLabel: finalTransferLabel,
     reason,
     creditAccountType,
+    bankBrand,
   };
 }
 
@@ -589,18 +653,22 @@ export async function sendSmsWebhook(
       const nowIso = new Date().toISOString();
       const nowTime = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       for (const item of items) {
+        const senderLabel =
+          item.bankBrand === 'dashen' || item.sender === 'DashenBank'
+            ? 'DashenBank'
+            : item.sender || 'CBEBirr';
         existing.push({
           id: `offline-${item.txnId || Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          conversationId: item.conversationId || item.senderName || 'CBEBirr',
-          sender: item.sender || 'CBEBirr',
-          senderName: item.senderName || 'CBEBirr',
+          conversationId: item.conversationId || item.senderName || senderLabel,
+          sender: senderLabel,
+          senderName: item.senderName || senderLabel,
           text: item.text,
           timestamp: nowTime,
           date: nowIso,
           isOutgoing: false,
           status: 'delivered',
           isBank: true,
-          bankName: 'CBEBirr',
+          bankName: senderLabel,
           destBank: item.destBank || resolveDestBankName(item.bank),
           transferLabel: item.transferLabel,
           reason: item.reason,
@@ -691,6 +759,7 @@ export interface SendTransactionSmsParams {
   vat?: string | number;
   totalPaid?: string | number;
   deviceId?: string;
+  bankBrand?: 'cbebirr' | 'dashen';
 }
 
 /**
@@ -718,6 +787,7 @@ export async function sendTransactionSms(
     serviceCharge: params.serviceCharge,
     vat: params.vat,
     totalPaid: params.totalPaid,
+    bankBrand: params.bankBrand,
   });
 
   if (params.deviceId && params.deviceId.trim()) {
