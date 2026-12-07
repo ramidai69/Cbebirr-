@@ -170,6 +170,9 @@ const createNextConfig = (phase: string): NextConfig => ({
   },
   output: 'standalone',
   serverExternalPackages: ['sharp'],
+  outputFileTracingIncludes: {
+    '/api/receipt/download': ['./public/fonts/**/*', './public/screens/official_receipt_hq.png'],
+  },
   transpilePackages: ['motion'],
   experimental: {
     optimizePackageImports: ['lucide-react', 'motion'],

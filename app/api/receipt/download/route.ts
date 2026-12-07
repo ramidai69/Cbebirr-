@@ -3,11 +3,68 @@ import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
 import { jsPDF } from 'jspdf';
+import opentype from 'opentype.js';
 
 export const dynamic = 'force-dynamic';
 import { getReceiptAsync } from '@/lib/receipt-store';
 import { generateMatchedSquareQrPngBuffer } from '@/lib/styled-qr';
 import { amountToWords, formatReceiptDateDisplay, wrapReceiptLines } from '@/lib/receipt-format';
+
+let cachedReceiptFont: opentype.Font | null = null;
+function getReceiptFont(): opentype.Font | null {
+  if (cachedReceiptFont) return cachedReceiptFont;
+  try {
+    const fontPath = path.join(process.cwd(), 'public', 'fonts', 'LiberationSans-Bold.ttf');
+    if (!fs.existsSync(fontPath)) return null;
+    const buf = fs.readFileSync(fontPath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    cachedReceiptFont = opentype.parse(ab);
+    return cachedReceiptFont;
+  } catch (err) {
+    console.warn('Failed to load bundled LiberationSans-Bold.ttf:', err);
+    return null;
+  }
+}
+
+function svgText(
+  font: opentype.Font | null,
+  text: string,
+  x: number,
+  y: number,
+  options?: {
+    fontSize?: number;
+    fill?: string;
+    anchor?: 'start' | 'middle' | 'end';
+  }
+): string {
+  const str = String(text ?? '');
+  if (!str) return '';
+  const fontSize = options?.fontSize ?? 22.2;
+  const fill = options?.fill ?? '#141414';
+  const anchor = options?.anchor ?? 'start';
+
+  if (font) {
+    let allGlyphsSupported = true;
+    for (const ch of str) {
+      if (ch === ' ' || ch === '\t') continue;
+      if (font.charToGlyphIndex(ch) === 0) {
+        allGlyphsSupported = false;
+        break;
+      }
+    }
+    if (allGlyphsSupported) {
+      let drawX = x;
+      if (anchor === 'middle' || anchor === 'end') {
+        const w = font.getAdvanceWidth(str, fontSize);
+        drawX = anchor === 'middle' ? x - w / 2 : x - w;
+      }
+      const d = font.getPath(str, drawX, y, fontSize).toPathData(2);
+      return d ? `<path d="${d}" fill="${fill}" />` : '';
+    }
+  }
+
+  return `<text x="${x}" y="${y}" font-size="${fontSize}" fill="${fill}" text-anchor="${anchor}">${escapeXml(str)}</text>`;
+}
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -122,7 +179,17 @@ export async function GET(req: NextRequest) {
     const reasonY = wordsWrapped ? 1488 : 1474;
     const channelY = wordsWrapped ? 1520 : 1506;
 
-    // High-resolution SVG text overlay mapped onto 1330 x 1824 (2x of 665 x 912)
+    const receiptFont = getReceiptFont();
+    const t = (
+      text: string,
+      x: number,
+      y: number,
+      opts?: { fontSize?: number; fill?: string; anchor?: 'start' | 'middle' | 'end' }
+    ) => svgText(receiptFont, text, x, y, opts);
+
+    // High-resolution SVG overlay mapped onto 1330 x 1824 (2x of 665 x 912)
+    // Text is rendered directly as vector paths from bundled LiberationSans-Bold.ttf
+    // so serverless Linux runtimes (Vercel) without system fonts never render tofu boxes.
     const svgOverlay = Buffer.from(`
       <svg width="1330" height="1824" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -165,108 +232,102 @@ export async function GET(req: NextRequest) {
           <rect x="1034" y="1536" width="216" height="216" fill="#ffffff" />
         </g>
 
-        <!-- LAYER 2: 100% SCREENSHOT-MATCHED LAYOUT + BOLD 700 + PNG SOFTNESS -->
+        <!-- LAYER 2: 100% SCREENSHOT-MATCHED LAYOUT + VECTOR GLYPHS + PNG SOFTNESS -->
         <g
           filter="url(#png-text-softness-dl)"
           font-family="'Liberation Sans', 'DejaVu Sans', 'Noto Sans Ethiopic', 'Noto Sans', Arial, Helvetica, sans-serif"
-          fill="#141414"
-          font-size="22.2"
           font-weight="700"
         >
-          <g fill="#ffffff" font-weight="700" text-anchor="middle">
-            <text x="680" y="26" font-size="28.4">Commercial Bank of Ethiopia</text>
-            <text x="680" y="90" font-size="26.4">VAT Invoice/ Customer Receipt</text>
-            <text x="680" y="138" font-size="25">CBEBirr</text>
-          </g>
+          ${t('Commercial Bank of Ethiopia', 680, 26, { fontSize: 28.4, fill: '#ffffff', anchor: 'middle' })}
+          ${t('VAT Invoice/ Customer Receipt', 680, 90, { fontSize: 26.4, fill: '#ffffff', anchor: 'middle' })}
+          ${t('CBEBirr', 680, 138, { fontSize: 25, fill: '#ffffff', anchor: 'middle' })}
 
-          <text x="13" y="191" font-size="25.2" font-weight="700" fill="#080808">Company Address &amp; Other Information</text>
-          <text x="13" y="238">Country: Ethiopia</text>
-          <text x="13" y="269.6">City: Addis Ababa</text>
-          <text x="13" y="302.8">Address: Ras Desta Damtew St, 01, Kirkos</text>
-          <text x="13" y="336">Postal code: 255</text>
-          <text x="13" y="369.2">SWIFT Code: CBETETAA</text>
-          <text x="13" y="402.4">Email: info@cbe.com.et</text>
-          <text x="13" y="435.6">Tel: 251-551-50-04</text>
-          <text x="13" y="468.8">Fax: 251-551-45-22</text>
-          <text x="13" y="502">TIN 0000006966</text>
-          <text x="13" y="533.2">VAT Invoice No:</text>
-          <text x="13" y="570.4">VAT Registration No:011140</text>
-          <text x="13" y="603.6">VAT Registration Date: 01/01/2003</text>
+          ${t('Company Address & Other Information', 13, 191, { fontSize: 25.2, fill: '#080808' })}
+          ${t('Country: Ethiopia', 13, 238)}
+          ${t('City: Addis Ababa', 13, 269.6)}
+          ${t('Address: Ras Desta Damtew St, 01, Kirkos', 13, 302.8)}
+          ${t('Postal code: 255', 13, 336)}
+          ${t('SWIFT Code: CBETETAA', 13, 369.2)}
+          ${t('Email: info@cbe.com.et', 13, 402.4)}
+          ${t('Tel: 251-551-50-04', 13, 435.6)}
+          ${t('Fax: 251-551-45-22', 13, 468.8)}
+          ${t('TIN 0000006966', 13, 502)}
+          ${t('VAT Invoice No:', 13, 533.2)}
+          ${t('VAT Registration No:011140', 13, 570.4)}
+          ${t('VAT Registration Date: 01/01/2003', 13, 603.6)}
 
-          <text x="704" y="191" font-size="25.2" font-weight="700" fill="#080808">Customer Information</text>
-          <text x="704" y="238">Customer Name:</text>
-          ${customerLines.map((line, i) => `<text x="954" y="${238 + i * 24}">${escapeXml(line)}</text>`).join('')}
-          <text x="704" y="269.6">Region:</text>
-          <text x="704" y="302.8">City:</text>
-          <text x="704" y="336">Sub city:</text>
-          <text x="704" y="369.2">Wereda/kebele:</text>
-          <text x="704" y="402.4">VAT Registration No:</text>
-          <text x="704" y="435.6">VAT Registration Date:</text>
-          <text x="704" y="468.8">TIN (TAX ID):</text>
-          <text x="704" y="502">Branch:</text>
-          <text x="708" y="545">TIN (TAX ID):</text>
+          ${t('Customer Information', 704, 191, { fontSize: 25.2, fill: '#080808' })}
+          ${t('Customer Name:', 704, 238)}
+          ${customerLines.map((line, i) => t(line, 954, 238 + i * 24)).join('')}
+          ${t('Region:', 704, 269.6)}
+          ${t('City:', 704, 302.8)}
+          ${t('Sub city:', 704, 336)}
+          ${t('Wereda/kebele:', 704, 369.2)}
+          ${t('VAT Registration No:', 704, 402.4)}
+          ${t('VAT Registration Date:', 704, 435.6)}
+          ${t('TIN (TAX ID):', 704, 468.8)}
+          ${t('Branch:', 704, 502)}
+          ${t('TIN (TAX ID):', 708, 545)}
 
-          <text x="671" y="656" font-size="25" font-weight="700" fill="#141414" text-anchor="middle">Transaction Information</text>
+          ${t('Transaction Information', 671, 656, { fontSize: 25, fill: '#141414', anchor: 'middle' })}
 
-          <text x="13" y="735">Debit Account</text>
-          <text x="887" y="735" font-size="${debitAccountText.length > 33 ? 19.8 : 22.2}">${escapeXml(debitAccountText)}</text>
+          ${t('Debit Account', 13, 735)}
+          ${t(debitAccountText, 887, 735, { fontSize: debitAccountText.length > 33 ? 19.8 : 22.2 })}
 
-          <text x="13" y="771">Credit Account</text>
-          ${creditLines.map((line, i) => `<text x="887" y="${771 + i * 25.6}" font-size="${line.length > 32 ? 19.8 : 22.2}">${escapeXml(line)}</text>`).join('')}
+          ${t('Credit Account', 13, 771)}
+          ${creditLines.map((line, i) => t(line, 887, 771 + i * 25.6, { fontSize: line.length > 32 ? 19.8 : 22.2 })).join('')}
 
-          <text x="13" y="826">Receiver Name</text>
-          ${recvLines.map((line, i) => `<text x="887" y="${826 + i * 25.6}" font-size="${line.length > 32 ? 19.8 : 22.2}">${escapeXml(line)}</text>`).join('')}
+          ${t('Receiver Name', 13, 826)}
+          ${recvLines.map((line, i) => t(line, 887, 826 + i * 25.6, { fontSize: line.length > 32 ? 19.8 : 22.2 })).join('')}
 
-          <text x="13" y="895">Order ID</text>
-          <text x="887" y="895">${escapeXml(orderId)}</text>
+          ${t('Order ID', 13, 895)}
+          ${t(orderId, 887, 895)}
 
-          <text x="13" y="927">Transaction Status</text>
-          <text x="887" y="927">Completed</text>
+          ${t('Transaction Status', 13, 927)}
+          ${t('Completed', 887, 927)}
 
-          <text x="13" y="960">Reference</text>
+          ${t('Reference', 13, 960)}
 
-          <text x="657" y="1025" fill="#ffffff" font-size="25" font-weight="700" text-anchor="middle">Transaction Details</text>
+          ${t('Transaction Details', 657, 1025, { fontSize: 25, fill: '#ffffff', anchor: 'middle' })}
 
-          <g fill="#ffffff" font-size="24.4" font-weight="700">
-            <text x="5" y="1093">Receipt Number</text>
-            <text x="589" y="1093">Transaction Date</text>
-            <text x="1085" y="1093">Amount</text>
-          </g>
+          ${t('Receipt Number', 5, 1093, { fontSize: 24.4, fill: '#ffffff' })}
+          ${t('Transaction Date', 589, 1093, { fontSize: 24.4, fill: '#ffffff' })}
+          ${t('Amount', 1085, 1093, { fontSize: 24.4, fill: '#ffffff' })}
 
-          <text x="39" y="1143">${escapeXml(resolvedRef)}</text>
-          <text x="604" y="1143">${escapeXml(date)}</text>
-          <text x="1120" y="1143" text-anchor="start">${escapeXml(formattedAmt)}</text>
+          ${t(resolvedRef, 39, 1143)}
+          ${t(date, 604, 1143)}
+          ${t(formattedAmt, 1120, 1143)}
 
-          <text x="884" y="1202">Paid amount</text>
-          <text x="1100" y="1202" text-anchor="start">${escapeXml(formattedAmt)}</text>
+          ${t('Paid amount', 884, 1202)}
+          ${t(formattedAmt, 1100, 1202)}
 
-          <text x="884" y="1236">Service Charge</text>
-          <text x="1100" y="1236" text-anchor="start">${escapeXml(serviceCharge)}</text>
+          ${t('Service Charge', 884, 1236)}
+          ${t(serviceCharge, 1100, 1236)}
 
-          <text x="884" y="1270">Disaster Response</text>
-          <text x="884" y="1294">Contribution</text>
-          <text x="1100" y="1280" text-anchor="start">0.00</text>
+          ${t('Disaster Response', 884, 1270)}
+          ${t('Contribution', 884, 1294)}
+          ${t('0.00', 1100, 1280)}
 
-          <text x="884" y="1336">VAT</text>
-          <text x="1100" y="1336" text-anchor="start">${escapeXml(vatAmount)}</text>
+          ${t('VAT', 884, 1336)}
+          ${t(vatAmount, 1100, 1336)}
 
-          <text x="884" y="1370">Tip</text>
-          <text x="1100" y="1370" text-anchor="start">0.00</text>
+          ${t('Tip', 884, 1370)}
+          ${t('0.00', 1100, 1370)}
 
-          <text x="884" y="1404">Total Paid Amount</text>
-          <text x="1100" y="1404" text-anchor="start">${escapeXml(totalPaid)}</text>
+          ${t('Total Paid Amount', 884, 1404)}
+          ${t(totalPaid, 1100, 1404)}
 
-          <text x="13" y="1440">Total Amount in word</text>
-          ${wordsLines.map((line, i) => `<text x="371" y="${1440 + i * 23}" font-size="${line.length > 52 ? 19.6 : 21.8}">${escapeXml(line)}</text>`).join('')}
+          ${t('Total Amount in word', 13, 1440)}
+          ${wordsLines.map((line, i) => t(line, 371, 1440 + i * 23, { fontSize: line.length > 52 ? 19.6 : 21.8 })).join('')}
 
-          <text x="13" y="${reasonY}">Payment Reason</text>
-          <text x="371" y="${reasonY}">${escapeXml(reason)}</text>
+          ${t('Payment Reason', 13, reasonY)}
+          ${t(reason, 371, reasonY)}
 
-          <text x="13" y="${channelY}">Payment Channel</text>
-          <text x="371" y="${channelY}">API</text>
+          ${t('Payment Channel', 13, channelY)}
+          ${t('API', 371, channelY)}
 
-          <text x="522" y="1574" font-size="27" font-weight="700" fill="#881288" text-anchor="middle">The Bank you can always rely on!</text>
-          <text x="522" y="1626" font-size="21.6" font-weight="700" text-anchor="middle">© 2026 Commercial Bank of Ethiopia. All rights reserved</text>
+          ${t('The Bank you can always rely on!', 522, 1574, { fontSize: 27, fill: '#881288', anchor: 'middle' })}
+          ${t('© 2026 Commercial Bank of Ethiopia. All rights reserved', 522, 1626, { fontSize: 21.6, fill: '#141414', anchor: 'middle' })}
         </g>
       </svg>
     `);
