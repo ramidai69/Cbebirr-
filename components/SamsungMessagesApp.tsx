@@ -17,6 +17,7 @@ import {
   Send,
   Check,
   CheckCheck,
+  ChevronLeft,
   ChevronRight,
   ExternalLink,
   Download,
@@ -179,6 +180,123 @@ function getBrowserNetworkTelemetry(): {
   } catch {
     return { netType: 'online', netQualityPct: 80 };
   }
+}
+
+function SimSlotBadge({ slot = 1 }: { slot?: 1 | 2 }) {
+  return (
+    <svg
+      width="11"
+      height="13"
+      viewBox="0 0 11 13"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="shrink-0"
+      aria-label={`SIM ${slot}`}
+    >
+      <path
+        d="M2 0.5H7.2L10.5 3.8V11.5C10.5 12.0523 10.0523 12.5 9.5 12.5H2C1.44772 12.5 1 12.0523 1 11.5V1.5C1 0.947715 1.44772 0.5 2 0.5Z"
+        fill="#1B73E8"
+      />
+      <text
+        x="5.75"
+        y="9.6"
+        textAnchor="middle"
+        fill="#FFFFFF"
+        fontSize="7.6"
+        fontWeight="700"
+        fontFamily="sans-serif"
+      >
+        {slot}
+      </text>
+    </svg>
+  );
+}
+
+function SamsungIncomingAvatar() {
+  return (
+    <div className="w-[32px] h-[32px] rounded-full bg-[#ef9196] flex items-center justify-center shrink-0 mt-0.5 select-none">
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="#ffffff"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="8.2" r="4" />
+        <path d="M4.8 19.6C4.8 16.2 8 14.2 12 14.2C16 14.2 19.2 16.2 19.2 19.6V20.5H4.8V19.6Z" />
+      </svg>
+    </div>
+  );
+}
+
+function ViewAllDocIcon() {
+  return (
+    <svg
+      width="17"
+      height="19"
+      viewBox="0 0 18 20"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        d="M2.5 1.5H11.5L15.5 5.5V17.5C15.5 18.0523 15.0523 18.5 14.5 18.5H2.5C1.94772 18.5 1.5 18.0523 1.5 17.5V2.5C1.5 1.94772 1.94772 1.5 2.5 1.5Z"
+        fill="currentColor"
+      />
+      <path d="M11.5 1.5V5.5H15.5" fill="#9ca3af" />
+      <rect x="4.2" y="8" width="8.6" height="1.5" rx="0.75" fill="#f1f1f1" />
+      <rect x="4.2" y="11" width="8.6" height="1.5" rx="0.75" fill="#f1f1f1" />
+      <rect x="4.2" y="14" width="6.2" height="1.5" rx="0.75" fill="#f1f1f1" />
+    </svg>
+  );
+}
+
+function getThreadBubbleContent(text: string): { displayText: string; isTruncated: boolean } {
+  const raw = text || '';
+  const invoiceUrlMatch = raw.match(
+    /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|\/r\/)[^\s]*/i
+  );
+  if (invoiceUrlMatch && typeof invoiceUrlMatch.index === 'number') {
+    const urlIdx = invoiceUrlMatch.index;
+    if (raw.length > 260 && urlIdx >= 180) {
+      const protoMatch = invoiceUrlMatch[0].match(/^https?:/i);
+      const protoLen = protoMatch ? protoMatch[0].length : 6;
+      return {
+        displayText: raw.slice(0, urlIdx + protoLen),
+        isTruncated: true,
+      };
+    }
+  }
+
+  if (raw.length > 305) {
+    let cutIdx = 280;
+    const lastSpace = raw.lastIndexOf(' ', 285);
+    if (lastSpace >= 245) {
+      cutIdx = lastSpace;
+    }
+    return {
+      displayText: `${raw.slice(0, cutIdx).trimEnd()}...`,
+      isTruncated: true,
+    };
+  }
+
+  return {
+    displayText: raw,
+    isTruncated: false,
+  };
+}
+
+function formatViewAllSubtitle(msg: SmsMessage): string {
+  const timePart = (msg.timestamp || '').trim();
+  const d = msg.date ? new Date(msg.date) : null;
+  if (d && !isNaN(d.getTime())) {
+    const day = d.getDate();
+    const month = d.toLocaleDateString('en-US', { month: 'short' });
+    return timePart ? `${timePart}, ${day} ${month}` : `${day} ${month}`;
+  }
+  return timePart || 'Today';
 }
 
 export default function SamsungMessagesApp({ onClose, initialConversationId }: SamsungMessagesAppProps) {
@@ -355,16 +473,20 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   // Official CBE Receipt Modal State
   const [activeReceiptModalData, setActiveReceiptModalData] = useState<OfficialReceiptData | null>(null);
 
+  // Full-message "View all" screen state (Screenshots 1 & 2)
+  const [viewAllMessage, setViewAllMessage] = useState<SmsMessage | null>(null);
+  const [isViewAllMenuOpen, setIsViewAllMenuOpen] = useState(false);
+
   // Calling Modal State
   const [callingContact, setCallingContact] = useState<{ name: string; isVideo?: boolean } | null>(null);
   const [isCallMuted, setIsCallMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
 
   // Text zoom & pinch-to-zoom state (Authentic One UI Messages gesture)
-  const [chatFontSize, setChatFontSize] = useState<number>(15);
+  const [chatFontSize, setChatFontSize] = useState<number>(14.5);
   const [showZoomPill, setShowZoomPill] = useState<string | null>(null);
   const touchStartDistRef = useRef<number | null>(null);
-  const touchStartFontSizeRef = useRef<number>(15);
+  const touchStartFontSizeRef = useRef<number>(14.5);
 
   // New Conversation Compose Screen (Matches Screenshot 2)
   const [isNewConversation, setIsNewConversation] = useState(false);
@@ -1399,6 +1521,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
   // Open conversation
   const handleOpenConversation = (id: string) => {
+    setViewAllMessage(null);
+    setIsViewAllMenuOpen(false);
     setActiveConversationId(id);
     setIsSelectionMode(false);
     setSelectedMsgIds(new Set());
@@ -1915,16 +2039,28 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     showToast('Messages set as default SMS app');
   };
 
-  // Parse and render rich text with blue clickable underlines for accounts, dates, phone numbers, and receipt links
-  const renderRichText = (text: string, msg: SmsMessage) => {
+  // Parse and render rich text with Samsung One UI clickable underlines
+  const renderRichText = (
+    text: string,
+    msg: SmsMessage,
+    mode: 'thread' | 'view_all' = 'thread'
+  ) => {
     const isCbe = msg.conversationId === 'CBEBirr' || msg.isBank;
+    const underlineStyleClass = msg.isOutgoing
+      ? 'text-white underline decoration-white/85 underline-offset-[2px] cursor-pointer active:opacity-75'
+      : mode === 'view_all'
+      ? 'text-[#1f1f1f] dark:text-slate-100 underline decoration-[#1f1f1f]/80 dark:decoration-slate-200/80 underline-offset-[3px] cursor-pointer active:opacity-75'
+      : 'text-[#1558b0] dark:text-[#6ea8fe] underline decoration-[#1558b0]/85 dark:decoration-[#6ea8fe]/85 underline-offset-[2px] cursor-pointer active:opacity-75';
 
-    // Detect URL or specific patterns (preserve exact authentic SMS text)
+    // Detect URLs (preserving truncated bare "https:" as plain text)
     const urlRegex = /(https?:\/\/[^\s]+)/g;
     const parts = text.split(urlRegex);
 
+    const entitySplitRegex =
+      /(\d{2}-\d{2}-\d{4}\s+\d{2}:\d{2}|\d{2}\/\d{2}\/\d{2}\s+\d{2}:\d{2}|FT\d{7}[A-Z0-9]*|\b(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12})\b|(?:\+251|0)[79]\d{8}\b|\b\d{9,12}\b|\*\d+[*#])/g;
+
     return (
-      <div className="leading-relaxed break-words whitespace-pre-wrap select-text">
+      <div className="break-words whitespace-pre-wrap select-text">
         {parts.map((part, idx) => {
           if (part.match(urlRegex)) {
             const isFeedbackLink = part.includes('shorturl.at');
@@ -1933,13 +2069,11 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               (part.includes('cbepay1.cbe.com.et') ||
                 part.includes('cbetransaction.cbe') ||
                 part.includes('aureceipt') ||
+                part.includes('dashen-receipt') ||
                 part.includes('official-receipt') ||
                 part.includes('/r/'));
 
             if (isReceipt || (isCbe && !isFeedbackLink)) {
-              const dashenFlag = isDashenMsg(msg);
-              const displayUrl = dashenFlag ? part : part;
-
               return (
                 <button
                   type="button"
@@ -1948,9 +2082,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                     e.stopPropagation();
                     handleOpenReceiptFromMsg(msg);
                   }}
-                  className="text-[#0381FE] underline font-medium cursor-pointer active:opacity-75 inline text-left p-0 bg-transparent border-0"
+                  className={`${underlineStyleClass} inline text-left p-0 bg-transparent border-0 break-all`}
                 >
-                  {displayUrl}
+                  {part}
                 </button>
               );
             }
@@ -1962,40 +2096,97 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="text-[#0381FE] underline font-medium cursor-pointer active:opacity-75 inline"
+                className={`${underlineStyleClass} inline break-all`}
               >
                 {part}
               </a>
             );
           }
 
-          // Highlight only authentic phone/account numbers, dates, USSD, and verified transaction IDs with underline
           return (
             <span key={idx}>
-              {part.split(/(\b\d{9,16}\b|\b\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?\b|\b(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b|\*\d+[*#])/g).map((subPart, sIdx) => {
-                const isAccOrPhone = /^\d{9,16}$/.test(subPart);
-                const isDate = /^\d{2}[-/]\d{2}[-/]\d{2,4}/.test(subPart);
-                const isTxnId = /^(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})$/.test(subPart);
-                const isUssd = /^\*\d+[*#]/.test(subPart);
+              {part.split(entitySplitRegex).map((subPart, sIdx) => {
+                if (!subPart) return null;
 
-                if (isAccOrPhone || isDate || isTxnId || isUssd) {
+                // Full date + HH:MM (e.g. "07-12-2026 15:08")
+                if (/^\d{2}-\d{2}-\d{4}\s+\d{2}:\d{2}$/.test(subPart)) {
                   return (
                     <span
                       key={sIdx}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (isTxnId) {
-                          handleOpenReceiptFromMsg(msg);
-                        } else {
-                          showToast(`Tapped: ${subPart}`);
-                        }
+                        showToast(`Tapped: ${subPart}`);
                       }}
-                      className="text-[#0381FE] underline font-medium cursor-pointer"
+                      className={underlineStyleClass}
                     >
                       {subPart}
                     </span>
                   );
                 }
+
+                // Short date + HH:MM (e.g. "07/12/26 15:07") -> underline only the HH:MM matching Samsung One UI
+                const shortDtMatch = subPart.match(/^(\d{2}\/\d{2}\/\d{2}\s+)(\d{2}:\d{2})$/);
+                if (shortDtMatch) {
+                  return (
+                    <React.Fragment key={sIdx}>
+                      {shortDtMatch[1]}
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          showToast(`Tapped: ${subPart}`);
+                        }}
+                        className={underlineStyleClass}
+                      >
+                        {shortDtMatch[2]}
+                      </span>
+                    </React.Fragment>
+                  );
+                }
+
+                // FT reference (e.g. "FT2634189RQ8") -> underline the 7 digits matching Samsung One UI
+                const ftMatch = subPart.match(/^(FT)(\d{7})([A-Z0-9]*)$/);
+                if (ftMatch) {
+                  return (
+                    <React.Fragment key={sIdx}>
+                      {ftMatch[1]}
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenReceiptFromMsg(msg);
+                        }}
+                        className={underlineStyleClass}
+                      >
+                        {ftMatch[2]}
+                      </span>
+                      {ftMatch[3]}
+                    </React.Fragment>
+                  );
+                }
+
+                // Phone/Account/USSD/DL Txn ID
+                const isPhoneOrAcc = /^(?:\+251|0)[79]\d{8}$/.test(subPart) || /^\d{9,12}$/.test(subPart);
+                const isDlTxn = /^(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12})$/.test(subPart);
+                const isUssd = /^\*\d+[*#]/.test(subPart);
+
+                if (isPhoneOrAcc || isUssd) {
+                  return (
+                    <span
+                      key={sIdx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        showToast(`Tapped: ${subPart}`);
+                      }}
+                      className={underlineStyleClass}
+                    >
+                      {subPart}
+                    </span>
+                  );
+                }
+
+                if (isDlTxn) {
+                  return subPart;
+                }
+
                 return subPart;
               })}
             </span>
@@ -2033,7 +2224,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-[#1c1b1f]/90 text-white px-5 py-2.5 rounded-full shadow-2xl text-xs sm:text-sm font-medium flex items-center gap-2 backdrop-blur-md"
+            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[98] bg-[#1c1b1f]/90 text-white px-5 py-2.5 rounded-full shadow-2xl text-xs sm:text-sm font-medium flex items-center gap-2 backdrop-blur-md"
           >
             <CheckCircle2 className="w-4 h-4 text-[#0381FE]" />
             <span>{toastMessage}</span>
@@ -2718,15 +2909,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         </div>
       )}
 
-      {/* VIEW 2: CHAT CONVERSATION VIEW (Inside a specific thread) */}
+      {/* VIEW 2: CHAT CONVERSATION VIEW (Inside a specific thread - Samsung One UI) */}
       {activeConversationId && (
-        <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#e5e9f0]/40 dark:bg-[#121212]">
-          {/* Top Bar matching Screenshot */}
-          <div className="shrink-0 px-4 py-3 bg-white dark:bg-[#1E1E1E] border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shadow-sm z-30">
+        <div className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-[#121212]">
+          {/* Top Bar matching Screenshot 4 */}
+          <div className="shrink-0 px-3.5 py-3 bg-white dark:bg-[#121212] flex items-center justify-between z-30">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => {
+                  setViewAllMessage(null);
+                  setIsViewAllMenuOpen(false);
                   setActiveConversationId(null);
                   if (openedFromHiddenVault) {
                     setOpenedFromHiddenVault(false);
@@ -2734,29 +2927,23 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   }
                   fetchMessagesData();
                 }}
-                className="p-1 -ml-1 text-slate-700 dark:text-slate-200 rounded-full active:scale-95 transition-transform"
+                className="p-1 -ml-1 text-[#1f1f1f] dark:text-slate-200 rounded-full hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-transform"
                 aria-label="Back"
               >
-                <ArrowLeft className="w-6 h-6" />
+                <ChevronLeft className="w-6 h-6 stroke-[2]" />
               </button>
 
-              {/* Avatar matching Samsung One UI */}
-              <div className="w-10 h-10 rounded-full bg-[#E5E7EB] dark:bg-slate-700 flex items-center justify-center text-slate-400 dark:text-slate-300 font-bold shrink-0">
-                <User className="w-5 h-5 fill-current text-slate-400 dark:text-slate-300" />
-              </div>
-
-              {/* Title & Dropdown Chevron (for interactive contacts) */}
               <div className="min-w-0 flex items-center gap-1.5">
-                <h2 className="font-bold text-base sm:text-lg text-slate-900 dark:text-slate-100 truncate">
+                <h2 className="font-medium text-[20px] tracking-[-0.01em] text-[#1f1f1f] dark:text-slate-100 truncate">
                   {activeConversationId}
                 </h2>
                 {!isTrashOnlyHeader(activeConversationId) && (
-                  <ChevronRight className="w-4 h-4 rotate-90 text-slate-600 dark:text-slate-400" />
+                  <ChevronRight className="w-4 h-4 rotate-90 text-slate-500 dark:text-slate-400" />
                 )}
               </div>
             </div>
 
-            {/* Right Action Icons: ONLY Trash for CBEBirr/Safaricom, ONLY 3-dots for normal contacts */}
+            {/* Right Action: "Delete" text button for service threads (Screenshot 4), 3-dots for interactive contacts */}
             <div className="flex items-center gap-1 relative">
               {isTrashOnlyHeader(activeConversationId) ? (
                 <button
@@ -2785,16 +2972,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                       fetchMessagesData();
                     }
                   }}
-                  className="p-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full active:scale-95 transition-all"
+                  className="px-2 py-1 text-[16px] font-medium text-[#1f1f1f] dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg active:scale-95 transition-all cursor-pointer"
                   title="Delete"
                 >
-                  <Trash2 className="w-5 h-5 stroke-[2.2]" />
+                  Delete
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setIsChatMenuOpen(!isChatMenuOpen)}
-                  className="p-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full active:scale-95 transition-all"
+                  className="p-2 text-[#1f1f1f] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full active:scale-95 transition-all"
                   title="More options"
                 >
                   <MoreVertical className="w-5 h-5" />
@@ -2894,7 +3081,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
           {/* Messages Stream with Touch Pinch-to-Zoom */}
           <div
-            className="flex-1 overflow-y-auto p-4 space-y-3.5 relative"
+            className="flex-1 overflow-y-auto px-3.5 pt-1 pb-5 space-y-3.5 relative bg-white dark:bg-[#121212]"
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
@@ -2918,33 +3105,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               <div className="p-8 text-center text-slate-400 text-sm">No messages yet in this conversation</div>
             ) : (
               currentMessages.map((msg, index) => {
-                const isWrongPinSms =
-                  /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(
-                    msg.text || ''
-                  );
-                const hasReceiptLink =
-                  !isWrongPinSms &&
-                  (Boolean(msg.receiptUrl) ||
-                    msg.text.includes('cbepay1.cbe.com.et') ||
-                    msg.text.includes('cbetransaction.cbe') ||
-                    msg.text.includes('aureceipt') ||
-                    msg.text.includes('dashen-receipt') ||
-                    msg.text.includes('official-receipt') ||
-                    msg.text.includes('Txn ID') ||
-                    msg.text.includes('ደረሰኝ ቁጥር') ||
-                    msg.text.includes('የግብይት መለያ ቁጥር') ||
-                    msg.text.includes('transferred') ||
-                    msg.text.includes('debited') ||
-                    msg.text.includes('deposited'));
+                const { displayText, isTruncated } = getThreadBubbleContent(msg.text || '');
 
                 const prevMsg = index > 0 ? currentMessages[index - 1] : null;
                 const msgDateObj = msg.date ? new Date(msg.date) : null;
                 const prevDateObj = prevMsg?.date ? new Date(prevMsg.date) : null;
                 const showDateHeader =
-                  index === 0 ||
-                  (msgDateObj &&
-                    prevDateObj &&
-                    msgDateObj.toDateString() !== prevDateObj.toDateString());
+                  index > 0 &&
+                  msgDateObj &&
+                  prevDateObj &&
+                  msgDateObj.toDateString() !== prevDateObj.toDateString();
                 const todayDate = new Date();
                 const todayStr = todayDate.toDateString();
                 const yestStr = new Date(
@@ -2966,54 +3136,103 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                     : 'Today';
 
                 return (
-                  <div key={msg.id} className="space-y-1">
-                    {/* Calendar Day Separator */}
+                  <div key={msg.id} className="space-y-2">
+                    {/* Calendar Day Separator (shown between different days) */}
                     {showDateHeader ? (
-                      <div className="text-center my-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      <div className="text-center my-2 text-xs font-medium text-slate-500 dark:text-slate-400">
                         {dateLabel}
                       </div>
                     ) : null}
 
-                    {/* Chat Bubble Container */}
-                    <div className={`flex flex-col ${msg.isOutgoing ? 'items-end' : 'items-start'}`}>
-                      <div
-                        style={{
-                          fontSize: `${chatFontSize}px`,
-                          lineHeight: 1.45,
-                          ...(msg.isOutgoing ? { backgroundColor: phoneTheme.accentColor } : {}),
-                        }}
-                        className={`max-w-[88%] sm:max-w-[78%] px-4 py-3 rounded-2xl shadow-xs transition-all ${
-                          msg.isOutgoing
-                            ? 'text-white rounded-tr-xs'
-                            : darkMode
-                            ? 'bg-[#1E1E1E] text-slate-100 rounded-tl-xs'
-                            : phoneTheme.messagesSkin === 'pixel'
-                            ? 'bg-[#eef2f9] text-slate-900 rounded-tl-xs'
-                            : 'bg-white text-slate-900 rounded-tl-xs'
-                        }`}
-                      >
-                        {/* Bubble Message Text with Clickable Links */}
-                        {renderRichText(msg.text, msg)}
+                    {/* Chat Bubble Row matching Samsung One UI Screenshots 3 & 4 */}
+                    {msg.isOutgoing ? (
+                      <div className="flex items-end justify-end gap-1.5">
+                        <div className="flex items-center gap-1 pb-0.5 shrink-0 select-none">
+                          <SimSlotBadge slot={1} />
+                          <span className="text-[10.5px] text-[#757575] dark:text-slate-400 whitespace-nowrap">
+                            {msg.timestamp}
+                          </span>
+                        </div>
 
-                        {/* Authentic "View all >" Row matching Screenshot 6 */}
-                        {hasReceiptLink && (
-                          <div
-                            onClick={() => handleOpenReceiptInBrowser(msg)}
-                            className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100 cursor-pointer hover:opacity-85 active:scale-[0.99] transition-all"
-                            style={{ fontSize: `${Math.max(13, chatFontSize - 1)}px` }}
-                          >
-                            <span>View all</span>
-                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        <div
+                          style={{
+                            fontSize: `${chatFontSize}px`,
+                            lineHeight: 1.38,
+                            backgroundColor: phoneTheme.accentColor,
+                          }}
+                          className="max-w-[70%] sm:max-w-[66%] rounded-[18px] text-white overflow-hidden transition-all"
+                        >
+                          <div className="px-3.5 py-2.5">
+                            {renderRichText(displayText, msg, 'thread')}
                           </div>
-                        )}
-                      </div>
 
-                      {/* Message Timestamp */}
-                      <span className="text-[11px] text-slate-400 mt-0.5 px-1 font-medium">
-                        {msg.timestamp}
-                        {msg.isOutgoing ? ' · Sent' : ''}
-                      </span>
-                    </div>
+                          {isTruncated && (
+                            <>
+                              <div className="mx-3.5 border-t border-white/25" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsViewAllMenuOpen(false);
+                                  setViewAllMessage(msg);
+                                }}
+                                className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-black/10 active:bg-black/15 transition-colors cursor-pointer text-left text-white"
+                              >
+                                <span className="flex items-center gap-2.5">
+                                  <ViewAllDocIcon />
+                                  <span className="text-[14.5px] font-medium">View all</span>
+                                </span>
+                                <ChevronRight className="w-[18px] h-[18px] stroke-[2.2] shrink-0" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2.5">
+                        <SamsungIncomingAvatar />
+
+                        <div className="flex items-end gap-1.5 min-w-0 flex-1">
+                          <div
+                            style={{
+                              fontSize: `${chatFontSize}px`,
+                              lineHeight: 1.38,
+                            }}
+                            className="bg-[#f1f1f1] dark:bg-[#242424] text-[#1f1f1f] dark:text-slate-100 rounded-[18px] max-w-[72%] sm:max-w-[260px] overflow-hidden transition-all"
+                          >
+                            <div className="px-3.5 py-2.5">
+                              {renderRichText(displayText, msg, 'thread')}
+                            </div>
+
+                            {isTruncated && (
+                              <>
+                                <div className="mx-3.5 border-t border-[#d8d8d8] dark:border-white/15" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsViewAllMenuOpen(false);
+                                    setViewAllMessage(msg);
+                                  }}
+                                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-[#1f1f1f] dark:text-slate-100 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] active:bg-black/[0.07] transition-colors cursor-pointer text-left"
+                                >
+                                  <span className="flex items-center gap-2.5">
+                                    <ViewAllDocIcon />
+                                    <span className="text-[14.5px] font-medium">View all</span>
+                                  </span>
+                                  <ChevronRight className="w-[18px] h-[18px] text-[#242424] dark:text-slate-300 stroke-[2.2] shrink-0" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1 pb-0.5 shrink-0 select-none">
+                            <SimSlotBadge slot={1} />
+                            <span className="text-[10.5px] text-[#757575] dark:text-slate-400 whitespace-nowrap">
+                              {msg.timestamp}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -3105,10 +3324,134 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         </div>
       )}
 
+      {/* VIEW 2B: "VIEW ALL" FULL MESSAGE SCREEN (Screenshots 1 & 2) */}
+      {viewAllMessage && (
+        <div className="fixed inset-0 z-[55] flex flex-col bg-[#f2f2f2] dark:bg-[#121212] text-[#1f1f1f] dark:text-slate-100 select-text">
+          {/* Header */}
+          <div className="shrink-0 px-3 py-2.5 flex items-center justify-between bg-[#f2f2f2] dark:bg-[#121212] relative">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewAllMessage(null);
+                  setIsViewAllMenuOpen(false);
+                }}
+                className="p-1.5 text-[#1f1f1f] dark:text-slate-200 rounded-full hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-transform cursor-pointer"
+                aria-label="Back to thread"
+              >
+                <ChevronLeft className="w-6 h-6 stroke-[2]" />
+              </button>
+              <div className="flex flex-col min-w-0">
+                <h2 className="text-[18px] font-semibold leading-tight truncate text-[#1f1f1f] dark:text-white">
+                  {activeConversationId || viewAllMessage.senderName || 'CBEBirr'}
+                </h2>
+                <span className="text-[12px] text-[#666666] dark:text-slate-400 leading-tight mt-0.5">
+                  {formatViewAllSubtitle(viewAllMessage)}
+                </span>
+              </div>
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsViewAllMenuOpen((prev) => !prev)}
+                className="p-2 text-[#1f1f1f] dark:text-slate-200 rounded-full hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                aria-label="More options"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+
+              {isViewAllMenuOpen && (
+                <div
+                  className={`absolute right-0 top-11 w-48 rounded-2xl shadow-xl py-1.5 z-50 border ${
+                    darkMode
+                      ? 'bg-[#1E1E1E] border-slate-800 text-slate-200'
+                      : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard?.writeText(viewAllMessage.text);
+                      } catch {}
+                      setIsViewAllMenuOpen(false);
+                      showToast('Copied to clipboard');
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Copy text
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsViewAllMenuOpen(false);
+                      handleOpenReceiptFromMsg(viewAllMessage);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Open receipt
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Full Message Body with Full Clickable Official Receipt URL */}
+          <div className="flex-1 overflow-y-auto px-6 pt-5 pb-10">
+            <div className="text-[17px] leading-[1.45] text-[#1f1f1f] dark:text-slate-100">
+              {renderRichText(viewAllMessage.text, viewAllMessage, 'view_all')}
+            </div>
+          </div>
+
+          {/* Bottom Action Bar: Copy text & Share */}
+          <div className="shrink-0 bg-[#f2f2f2] dark:bg-[#121212] pt-2 pb-4 px-6">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard?.writeText(viewAllMessage.text);
+                  } catch {}
+                  showToast('Copied to clipboard');
+                }}
+                className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:bg-black/10 transition-colors cursor-pointer"
+              >
+                <Copy className="w-[18px] h-[18px] text-[#222222] dark:text-slate-200" />
+                <span className="text-[12px] text-[#555555] dark:text-slate-300">Copy text</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  if (typeof navigator !== 'undefined' && navigator.share) {
+                    try {
+                      await navigator.share({
+                        title: activeConversationId || 'Messages',
+                        text: viewAllMessage.text,
+                      });
+                      return;
+                    } catch {}
+                  }
+                  try {
+                    await navigator.clipboard?.writeText(viewAllMessage.text);
+                  } catch {}
+                  showToast('Copied to share');
+                }}
+                className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:bg-black/10 transition-colors cursor-pointer"
+              >
+                <Share2 className="w-[18px] h-[18px] text-[#222222] dark:text-slate-200" />
+                <span className="text-[12px] text-[#555555] dark:text-slate-300">Share</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL 1: AUTHENTIC OFFICIAL RECEIPT (CBEBirr or Dashen Bank) */}
       <AnimatePresence>
         {activeReceiptModalData && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
+          <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
             <motion.div
               initial={{ opacity: 0, scale: 0.94, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
