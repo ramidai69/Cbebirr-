@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { X } from 'lucide-react';
 import { generateMatchedSquareQrDataUrl } from '@/lib/styled-qr';
 import { getShortQrBaseUrl } from '@/lib/sms-webhook';
-import { amountToWords } from '@/lib/receipt-format';
+import { amountToWords, formatReceiptDateDisplay } from '@/lib/receipt-format';
 import OfficialReceiptDocumentSvg from './OfficialReceiptDocumentSvg';
 import PinchZoomContainer from './PinchZoomContainer';
 
@@ -381,7 +381,7 @@ export function OfficialReceiptCore({
           receiverName={activeName}
           orderId={activeOrderId}
           receiptNumber={activeRef}
-          transactionDate={activeDate}
+          transactionDate={formatReceiptDateDisplay(activeDate)}
           amount={formattedAmt}
           serviceCharge={finalServiceCharge}
           disasterContribution="0.00"

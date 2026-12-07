@@ -30,7 +30,7 @@ import {
   generateMatchedSquareQrDataUrl,
 } from '@/lib/styled-qr';
 import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
-import { amountToWords as formatAmountInWords } from '@/lib/receipt-format';
+import { amountToWords as formatAmountInWords, formatReceiptDateDisplay } from '@/lib/receipt-format';
 import OfficialReceiptDocumentSvg from './OfficialReceiptDocumentSvg';
 import PinchZoomContainer from './PinchZoomContainer';
 import { PngSlice, sliceTopPct, sliceHeightPct } from './PngSlice';
@@ -7979,6 +7979,13 @@ export default function CBEBirrFullscreenApp() {
         if (androidBridge.openExternalUrl(cleanUrl)) return;
       }
     } catch {}
+    const isHtmlPageUrl = cleanUrl.includes('brand=dashen') || cleanUrl.includes('view=html');
+    if (!isHtmlPageUrl) {
+      try {
+        window.location.assign(cleanUrl);
+        return;
+      } catch {}
+    }
     try {
       const a = document.createElement('a');
       a.href = cleanUrl;
@@ -8080,11 +8087,21 @@ export default function CBEBirrFullscreenApp() {
     } catch {}
 
     const qrBaseOrigin = isStorageHydrated ? getShortQrBaseUrl() : 'https://cbebirrplusbank.vercel.app';
-    const cleanQrUrl = `${qrBaseOrigin}/r/${encodeURIComponent(currentRef)}`;
-    const savedOk = await persistReceiptReliably(receiptSaveObj, qrBaseOrigin, 1800).catch(() => false);
-
-    if (savedOk) {
-      return cleanQrUrl;
+    let browserBaseOrigin = qrBaseOrigin;
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      const locOrigin = window.location.origin;
+      if (
+        locOrigin.startsWith('http') &&
+        !locOrigin.includes('appassets.androidplatform.net') &&
+        !locOrigin.includes('file:')
+      ) {
+        browserBaseOrigin = locOrigin.replace(/\/$/, '');
+      }
+    }
+    const cleanQrUrl = `${browserBaseOrigin}/r/${encodeURIComponent(currentRef)}`;
+    void persistReceiptReliably(receiptSaveObj, qrBaseOrigin, 1800).catch(() => false);
+    if (browserBaseOrigin !== qrBaseOrigin) {
+      void persistReceiptReliably(receiptSaveObj, browserBaseOrigin, 1500).catch(() => false);
     }
 
     const fallbackParams = new URLSearchParams();
@@ -13940,7 +13957,7 @@ export default function CBEBirrFullscreenApp() {
                           receiverName={activeReceiverName}
                           orderId={activeOrderId}
                           receiptNumber={activeRef}
-                          transactionDate={activeDate}
+                          transactionDate={formatReceiptDateDisplay(activeDate)}
                           amount={displayAmt}
                           serviceCharge={formattedServiceCharge}
                           disasterContribution="0.00"

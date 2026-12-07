@@ -32,6 +32,7 @@ export interface OfficialReceiptSvgProps {
   referenceVal?: string;
   qrDataUrl?: string;
   fontWeight?: string;
+  inkColor?: string;
   softnessStdDev?: number;
 }
 
@@ -57,6 +58,7 @@ export default function OfficialReceiptDocumentSvg({
   referenceVal = '',
   qrDataUrl,
   fontWeight = '700',
+  inkColor = '#141414',
   softnessStdDev = 0.28,
 }: OfficialReceiptSvgProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -69,10 +71,10 @@ export default function OfficialReceiptDocumentSvg({
   const receiverLines = receiverName ? wrapReceiptLines(receiverName, 29, 2) : [];
   const wordsLines = wrapReceiptLines(totalAmountInWords, 66, 2);
 
-  // Smooth vertical spacing if amount-in-words wraps onto 2 lines
+  // Smooth vertical spacing if amount-in-words wraps onto 2 lines (placed cleanly below Total Paid Amount)
   const wordsWrapped = wordsLines.length > 1;
-  const reasonY = wordsWrapped ? 726 : 718.5;
-  const channelY = wordsWrapped ? 742.5 : 735;
+  const reasonY = wordsWrapped ? 744 : 737;
+  const channelY = wordsWrapped ? 760 : 753;
 
   return (
     <svg
@@ -130,22 +132,22 @@ export default function OfficialReceiptDocumentSvg({
         {/* Section 2 Heading ("Transaction Details" — strictly inside #800080 bar) */}
         <rect x="260" y="502" width="132" height="14" fill="#800080" />
 
-        {/* Table Header Labels (strictly inside #800080 bar) */}
-        <rect x="4" y="535.5" width="90" height="16" fill="#800080" />
-        <rect x="285" y="535.5" width="115" height="15" fill="#800080" />
-        <rect x="536" y="535.5" width="60" height="15" fill="#800080" />
+        {/* Table Header Labels (strictly inside #800080 bar; x=0.5 covers Receipt Number R completely) */}
+        <rect x="0.5" y="535.5" width="105" height="16.5" fill="#800080" />
+        <rect x="285" y="535.5" width="115" height="16.5" fill="#800080" />
+        <rect x="536" y="535.5" width="60" height="16.5" fill="#800080" />
 
         {/* Table Values Row */}
-        <rect x="14" y="563" width="250" height="22" fill="#ffffff" />
-        <rect x="275" y="563" width="200" height="22" fill="#ffffff" />
-        <rect x="538" y="563" width="120" height="22" fill="#ffffff" />
+        <rect x="14" y="560.5" width="250" height="22" fill="#ffffff" />
+        <rect x="275" y="560.5" width="200" height="22" fill="#ffffff" />
+        <rect x="538" y="560.5" width="120" height="22" fill="#ffffff" />
 
-        {/* Fee Summary Labels & Values (covers old rows completely) */}
-        <rect x="438" y="586" width="222" height="122" fill="#ffffff" />
+        {/* Fee Summary Labels & Values (covers old rows completely through Total Paid Amount) */}
+        <rect x="438" y="586" width="222" height="126" fill="#ffffff" />
 
-        {/* Bottom Summary Labels & Values */}
-        <rect x="4" y="688" width="125" height="72" fill="#ffffff" />
-        <rect x="175" y="688" width="480" height="72" fill="#ffffff" />
+        {/* Bottom Summary Labels & Values (below Total Paid Amount, above footer slogan) */}
+        <rect x="4" y="707" width="140" height="58" fill="#ffffff" />
+        <rect x="175" y="707" width="480" height="58" fill="#ffffff" />
 
         {/* Footer Slogan (stops strictly above purple divider line y=791.5..794) */}
         <rect x="132" y="773" width="254" height="17.2" fill="#ffffff" />
@@ -161,7 +163,7 @@ export default function OfficialReceiptDocumentSvg({
       <g
         filter={textFilterAttr}
         fontFamily={fontFamily}
-        fill="#141414"
+        fill={inkColor}
         fontSize="11.1"
         fontWeight={fontWeight}
       >
@@ -263,56 +265,57 @@ export default function OfficialReceiptDocumentSvg({
 
         {/* Table Headers */}
         <g fill="#ffffff" fontSize="12.2" fontWeight={fontWeight}>
-          <text x="4" y="546">Receipt Number</text>
-          <text x="294.5" y="546">Transaction Date</text>
-          <text x="542.5" y="546">Amount</text>
+          <text x="2.5" y="546.5">Receipt Number</text>
+          <text x="294.5" y="546.5">Transaction Date</text>
+          <text x="542.5" y="546.5">Amount</text>
         </g>
 
-        {/* Table Data Row — Amount starts at PNG's exact X (559) and grows RIGHTWARD for big amounts */}
-        <text x="19.5" y="578">{receiptNumber}</text>
-        <text x="302" y="578">{transactionDate}</text>
-        <text x="559" y="578" textAnchor="start">
+        {/* Table Data Row — right under purple bar; Amount at x=560 grows RIGHTWARD for big amounts */}
+        <text x="19.5" y="571.5">{receiptNumber}</text>
+        <text x="302" y="571.5">{transactionDate}</text>
+        <text x="560" y="571.5" textAnchor="start">
           {amount}
         </text>
 
-        {/* Fee Breakdown (6 exact screenshot rows) */}
-        <text x="443.5" y="598">Paid amount</text>
-        <text x="594" y="598" textAnchor="start">
+        {/* Fee Breakdown (6 exact screenshot rows — Disaster Response / Contribution wrapped on 2 lines, values left-aligned at x=550) */}
+        <text x="442" y="601">Paid amount</text>
+        <text x="550" y="601" textAnchor="start">
           {amount}
         </text>
 
-        <text x="443.5" y="614">Service Charge</text>
-        <text x="594" y="614" textAnchor="start">
+        <text x="442" y="618">Service Charge</text>
+        <text x="550" y="618" textAnchor="start">
           {serviceCharge}
         </text>
 
-        <text x="443.5" y="630" fontSize="9.1">Disaster Response Contribution</text>
-        <text x="594" y="630" textAnchor="start">
+        <text x="442" y="635">Disaster Response</text>
+        <text x="442" y="647">Contribution</text>
+        <text x="550" y="640" textAnchor="start">
           {disasterContribution}
         </text>
 
-        <text x="443.5" y="646">VAT</text>
-        <text x="594" y="646" textAnchor="start">
+        <text x="442" y="668">VAT</text>
+        <text x="550" y="668" textAnchor="start">
           {vat}
         </text>
 
-        <text x="443.5" y="662">Tip</text>
-        <text x="594" y="662" textAnchor="start">
+        <text x="442" y="685">Tip</text>
+        <text x="550" y="685" textAnchor="start">
           {tip}
         </text>
 
-        <text x="443.5" y="678">Total Paid Amount</text>
-        <text x="594" y="678" textAnchor="start">
+        <text x="442" y="702">Total Paid Amount</text>
+        <text x="550" y="702" textAnchor="start">
           {totalPaidAmount}
         </text>
 
-        {/* Bottom Summary Rows */}
-        <text x="6.5" y="700">Total Amount in word</text>
+        {/* Bottom Summary Rows — positioned cleanly below Total Paid Amount */}
+        <text x="6.5" y="720">Total Amount in word</text>
         {wordsLines.map((line, i) => (
           <text
             key={`words-${i}`}
             x="185.5"
-            y={700 + i * 11.5}
+            y={720 + i * 11.5}
             fontSize={line.length > 52 ? 9.8 : 10.9}
           >
             {line}

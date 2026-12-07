@@ -1,6 +1,6 @@
 import { generateMatchedSquareQrDataUrl } from './styled-qr';
 import { getShortQrBaseUrl } from './sms-webhook';
-import { amountToWords, wrapReceiptLines } from './receipt-format';
+import { amountToWords, formatReceiptDateDisplay, wrapReceiptLines } from './receipt-format';
 
 export interface ReceiptData {
   ref: string;
@@ -32,7 +32,7 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   const acc = data.acc || '';
   const rec = data.rec || '-';
   const recName = data.name || '';
-  const date = data.date || '-';
+  const date = formatReceiptDateDisplay(data.date || '-');
   const bank = data.bank || '';
   const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
   const reason = data.reason || (cleanDestBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
@@ -54,8 +54,8 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   const recvLines = recName ? wrapReceiptLines(recName, 29, 2) : [];
   const wordsLines = wrapReceiptLines(words, 66, 2);
   const wordsWrapped = wordsLines.length > 1;
-  const reasonY = wordsWrapped ? 1452 : 1437;
-  const channelY = wordsWrapped ? 1485 : 1470;
+  const reasonY = wordsWrapped ? 1488 : 1474;
+  const channelY = wordsWrapped ? 1520 : 1506;
 
   // Offscreen Canvas composite (1330 x 1824 = exact 2x of 665 x 912)
   return new Promise<{ blob: Blob; base64: string }>((resolve, reject) => {
@@ -80,9 +80,9 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         ctx.fillRect(472, 62, 412, 36);
         ctx.fillRect(616, 112, 120, 32);
         ctx.fillRect(520, 1004, 264, 28);
-        ctx.fillRect(8, 1071, 180, 32);
-        ctx.fillRect(570, 1071, 230, 30);
-        ctx.fillRect(1072, 1071, 120, 30);
+        ctx.fillRect(1, 1071, 210, 33);
+        ctx.fillRect(570, 1071, 230, 33);
+        ctx.fillRect(1072, 1071, 120, 33);
 
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(8, 166, 550, 450);
@@ -90,12 +90,12 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         ctx.fillRect(510, 636.4, 320, 30);
         ctx.fillRect(8, 710, 230, 264);
         ctx.fillRect(870, 708, 450, 268);
-        ctx.fillRect(28, 1126, 500, 44);
-        ctx.fillRect(550, 1126, 400, 44);
-        ctx.fillRect(1076, 1126, 240, 44);
-        ctx.fillRect(876, 1172, 444, 244);
-        ctx.fillRect(8, 1376, 250, 144);
-        ctx.fillRect(350, 1376, 960, 144);
+        ctx.fillRect(28, 1121, 500, 44);
+        ctx.fillRect(550, 1121, 400, 44);
+        ctx.fillRect(1076, 1121, 240, 44);
+        ctx.fillRect(876, 1172, 444, 252);
+        ctx.fillRect(8, 1414, 280, 116);
+        ctx.fillRect(350, 1414, 960, 116);
         ctx.fillRect(264, 1546, 508, 34.4);
         ctx.fillRect(224, 1600, 596, 34);
 
@@ -194,42 +194,41 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
 
         ctx.textAlign = 'left';
         ctx.font = `700 24.4px ${baseFontStack}`;
-        ctx.fillText('Receipt Number', 8, 1092);
-        ctx.fillText('Transaction Date', 589, 1092);
-        ctx.fillText('Amount', 1085, 1092);
+        ctx.fillText('Receipt Number', 5, 1093);
+        ctx.fillText('Transaction Date', 589, 1093);
+        ctx.fillText('Amount', 1085, 1093);
 
         // Table Row & Fee Summary (all amounts left-aligned so large numbers grow RIGHTWARD)
         ctx.fillStyle = '#141414';
         ctx.font = `700 22.2px ${baseFontStack}`;
-        ctx.fillText(ref, 39, 1156);
-        ctx.fillText(date, 604, 1156);
-        ctx.fillText(formattedAmt, 1118, 1156);
+        ctx.fillText(ref, 39, 1143);
+        ctx.fillText(date, 604, 1143);
+        ctx.fillText(formattedAmt, 1120, 1143);
 
-        ctx.fillText('Paid amount', 887, 1196);
-        ctx.fillText(formattedAmt, 1188, 1196);
+        ctx.fillText('Paid amount', 884, 1202);
+        ctx.fillText(formattedAmt, 1100, 1202);
 
-        ctx.fillText('Service Charge', 887, 1228);
-        ctx.fillText(sc, 1188, 1228);
+        ctx.fillText('Service Charge', 884, 1236);
+        ctx.fillText(sc, 1100, 1236);
 
-        ctx.font = `700 18.2px ${baseFontStack}`;
-        ctx.fillText('Disaster Response Contribution', 887, 1260);
-        ctx.font = `700 22.2px ${baseFontStack}`;
-        ctx.fillText('0.00', 1188, 1260);
+        ctx.fillText('Disaster Response', 884, 1270);
+        ctx.fillText('Contribution', 884, 1294);
+        ctx.fillText('0.00', 1100, 1280);
 
-        ctx.fillText('VAT', 887, 1292);
-        ctx.fillText(vat, 1188, 1292);
+        ctx.fillText('VAT', 884, 1336);
+        ctx.fillText(vat, 1100, 1336);
 
-        ctx.fillText('Tip', 887, 1324);
-        ctx.fillText('0.00', 1188, 1324);
+        ctx.fillText('Tip', 884, 1370);
+        ctx.fillText('0.00', 1100, 1370);
 
-        ctx.fillText('Total Paid Amount', 887, 1356);
-        ctx.fillText(total, 1188, 1356);
+        ctx.fillText('Total Paid Amount', 884, 1404);
+        ctx.fillText(total, 1100, 1404);
 
         // Bottom Summary
-        ctx.fillText('Total Amount in word', 13, 1400);
+        ctx.fillText('Total Amount in word', 13, 1440);
         wordsLines.forEach((line, i) => {
           ctx.font = `700 ${line.length > 52 ? '19.6' : '21.8'}px ${baseFontStack}`;
-          ctx.fillText(line, 371, 1400 + i * 23);
+          ctx.fillText(line, 371, 1440 + i * 23);
         });
 
         ctx.font = `700 22.2px ${baseFontStack}`;

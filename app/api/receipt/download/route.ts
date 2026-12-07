@@ -7,7 +7,7 @@ import { jsPDF } from 'jspdf';
 export const dynamic = 'force-dynamic';
 import { getReceiptAsync } from '@/lib/receipt-store';
 import { generateMatchedSquareQrPngBuffer } from '@/lib/styled-qr';
-import { amountToWords, wrapReceiptLines } from '@/lib/receipt-format';
+import { amountToWords, formatReceiptDateDisplay, wrapReceiptLines } from '@/lib/receipt-format';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -22,20 +22,31 @@ function escapeXml(unsafe: string): string {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = req.nextUrl;
-    const ref = searchParams.get('TID') || searchParams.get('ref') || '-';
+    const ref = searchParams.get('TID') || searchParams.get('ref') || searchParams.get('tid') || '-';
     const stored = await getReceiptAsync(ref);
 
+    if (
+      stored?.brand === 'dashen' &&
+      (searchParams.get('brand') || '').trim().toLowerCase() !== 'cbebirr'
+    ) {
+      const dashenUrl = req.nextUrl.clone();
+      dashenUrl.pathname = `/r/${encodeURIComponent(ref)}`;
+      dashenUrl.searchParams.set('brand', 'dashen');
+      dashenUrl.searchParams.set('view', 'html');
+      return NextResponse.redirect(dashenUrl);
+    }
+
     const rawAmt = searchParams.get('amt') || (stored && stored.amt) || '0.00';
-    const date = searchParams.get('date') || (stored && stored.date) || '-';
+    const date = formatReceiptDateDisplay(searchParams.get('date') || (stored && stored.date) || '-');
     const rec = searchParams.get('rec') || searchParams.get('receiverAccount') || (stored && stored.rec) || '-';
-    const recName = searchParams.get('name') ?? (stored ? (stored.name || '') : '');
+    const recName = searchParams.get('name') || searchParams.get('receiverName') || (stored ? (stored.name || '') : '');
     const user = searchParams.get('user') || searchParams.get('fullName') || (stored && stored.user) || 'CBEBIRR CUSTOMER';
     let rawAcc = searchParams.get('PH') || searchParams.get('acc') || searchParams.get('userAcc') || (stored && stored.acc) || '';
     if (rawAcc.startsWith('251')) {
       rawAcc = rawAcc.slice(3);
     }
     const userAcc = rawAcc;
-    const bank = searchParams.get('bank') || (stored && stored.bank) || '';
+    const bank = searchParams.get('bank') || searchParams.get('destBank') || (stored && stored.bank) || '';
     const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
     const reason = searchParams.get('reason') || (stored && stored.reason) || (cleanDestBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
     const format = searchParams.get('format') || 'pdf';
@@ -108,8 +119,8 @@ export async function GET(req: NextRequest) {
     const recvLines = recName ? wrapReceiptLines(recName, 29, 2) : [];
     const wordsLines = wrapReceiptLines(amountInWordsString, 66, 2);
     const wordsWrapped = wordsLines.length > 1;
-    const reasonY = wordsWrapped ? 1452 : 1437;
-    const channelY = wordsWrapped ? 1485 : 1470;
+    const reasonY = wordsWrapped ? 1488 : 1474;
+    const channelY = wordsWrapped ? 1520 : 1506;
 
     // High-resolution SVG text overlay mapped onto 1330 x 1824 (2x of 665 x 912)
     const svgOverlay = Buffer.from(`
@@ -135,18 +146,18 @@ export async function GET(req: NextRequest) {
 
           <rect x="520" y="1004" width="264" height="28" fill="#800080" />
 
-          <rect x="8" y="1071" width="180" height="32" fill="#800080" />
-          <rect x="570" y="1071" width="230" height="30" fill="#800080" />
-          <rect x="1072" y="1071" width="120" height="30" fill="#800080" />
+          <rect x="1" y="1071" width="210" height="33" fill="#800080" />
+          <rect x="570" y="1071" width="230" height="33" fill="#800080" />
+          <rect x="1072" y="1071" width="120" height="33" fill="#800080" />
 
-          <rect x="28" y="1126" width="500" height="44" fill="#ffffff" />
-          <rect x="550" y="1126" width="400" height="44" fill="#ffffff" />
-          <rect x="1076" y="1126" width="240" height="44" fill="#ffffff" />
+          <rect x="28" y="1121" width="500" height="44" fill="#ffffff" />
+          <rect x="550" y="1121" width="400" height="44" fill="#ffffff" />
+          <rect x="1076" y="1121" width="240" height="44" fill="#ffffff" />
 
-          <rect x="876" y="1172" width="444" height="244" fill="#ffffff" />
+          <rect x="876" y="1172" width="444" height="252" fill="#ffffff" />
 
-          <rect x="8" y="1376" width="250" height="144" fill="#ffffff" />
-          <rect x="350" y="1376" width="960" height="144" fill="#ffffff" />
+          <rect x="8" y="1414" width="280" height="116" fill="#ffffff" />
+          <rect x="350" y="1414" width="960" height="116" fill="#ffffff" />
 
           <rect x="264" y="1546" width="508" height="34.4" fill="#ffffff" />
           <rect x="224" y="1600" width="596" height="34" fill="#ffffff" />
@@ -217,35 +228,36 @@ export async function GET(req: NextRequest) {
           <text x="657" y="1025" fill="#ffffff" font-size="25" font-weight="700" text-anchor="middle">Transaction Details</text>
 
           <g fill="#ffffff" font-size="24.4" font-weight="700">
-            <text x="8" y="1092">Receipt Number</text>
-            <text x="589" y="1092">Transaction Date</text>
-            <text x="1085" y="1092">Amount</text>
+            <text x="5" y="1093">Receipt Number</text>
+            <text x="589" y="1093">Transaction Date</text>
+            <text x="1085" y="1093">Amount</text>
           </g>
 
-          <text x="39" y="1156">${escapeXml(resolvedRef)}</text>
-          <text x="604" y="1156">${escapeXml(date)}</text>
-          <text x="1118" y="1156" text-anchor="start">${escapeXml(formattedAmt)}</text>
+          <text x="39" y="1143">${escapeXml(resolvedRef)}</text>
+          <text x="604" y="1143">${escapeXml(date)}</text>
+          <text x="1120" y="1143" text-anchor="start">${escapeXml(formattedAmt)}</text>
 
-          <text x="887" y="1196">Paid amount</text>
-          <text x="1188" y="1196" text-anchor="start">${escapeXml(formattedAmt)}</text>
+          <text x="884" y="1202">Paid amount</text>
+          <text x="1100" y="1202" text-anchor="start">${escapeXml(formattedAmt)}</text>
 
-          <text x="887" y="1228">Service Charge</text>
-          <text x="1188" y="1228" text-anchor="start">${escapeXml(serviceCharge)}</text>
+          <text x="884" y="1236">Service Charge</text>
+          <text x="1100" y="1236" text-anchor="start">${escapeXml(serviceCharge)}</text>
 
-          <text x="887" y="1260" font-size="18.2">Disaster Response Contribution</text>
-          <text x="1188" y="1260" text-anchor="start">0.00</text>
+          <text x="884" y="1270">Disaster Response</text>
+          <text x="884" y="1294">Contribution</text>
+          <text x="1100" y="1280" text-anchor="start">0.00</text>
 
-          <text x="887" y="1292">VAT</text>
-          <text x="1188" y="1292" text-anchor="start">${escapeXml(vatAmount)}</text>
+          <text x="884" y="1336">VAT</text>
+          <text x="1100" y="1336" text-anchor="start">${escapeXml(vatAmount)}</text>
 
-          <text x="887" y="1324">Tip</text>
-          <text x="1188" y="1324" text-anchor="start">0.00</text>
+          <text x="884" y="1370">Tip</text>
+          <text x="1100" y="1370" text-anchor="start">0.00</text>
 
-          <text x="887" y="1356">Total Paid Amount</text>
-          <text x="1188" y="1356" text-anchor="start">${escapeXml(totalPaid)}</text>
+          <text x="884" y="1404">Total Paid Amount</text>
+          <text x="1100" y="1404" text-anchor="start">${escapeXml(totalPaid)}</text>
 
-          <text x="13" y="1400">Total Amount in word</text>
-          ${wordsLines.map((line, i) => `<text x="371" y="${1400 + i * 23}" font-size="${line.length > 52 ? 19.6 : 21.8}">${escapeXml(line)}</text>`).join('')}
+          <text x="13" y="1440">Total Amount in word</text>
+          ${wordsLines.map((line, i) => `<text x="371" y="${1440 + i * 23}" font-size="${line.length > 52 ? 19.6 : 21.8}">${escapeXml(line)}</text>`).join('')}
 
           <text x="13" y="${reasonY}">Payment Reason</text>
           <text x="371" y="${reasonY}">${escapeXml(reason)}</text>

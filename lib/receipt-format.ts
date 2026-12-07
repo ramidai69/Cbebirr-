@@ -95,3 +95,29 @@ export function wrapReceiptLines(text: string, maxCharsPerLine: number, maxLines
   if (current) lines.push(current);
   return lines;
 }
+
+/**
+ * Formats receipt transaction date in authentic CBEBirr format: YYYY-MM-DD HH:MM
+ */
+export function formatReceiptDateDisplay(raw?: string): string {
+  const str = String(raw || '').trim();
+  if (!str || str === '-') return '-';
+
+  const ymdMatch = str.match(/^(\d{4})[-/](\d{2})[-/](\d{2})(?:\s+(\d{2}):(\d{2})(?::\d{2})?)?/);
+  if (ymdMatch) {
+    const [, yyyy, mm, dd, hh = '00', min = '00'] = ymdMatch;
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  }
+
+  const dmyMatch = str.match(/^(\d{2})[-/](\d{2})[-/](\d{4})(?:\s+(\d{2}):(\d{2})(?::\d{2})?)?/);
+  if (dmyMatch) {
+    const [, dd, mm, yyyy, hh = '00', min = '00'] = dmyMatch;
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  }
+
+  const d = new Date(str);
+  if (isNaN(d.getTime())) return str;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+

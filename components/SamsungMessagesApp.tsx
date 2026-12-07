@@ -1783,13 +1783,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       const locOrigin = window.location.origin;
       if (
         locOrigin.startsWith('http') &&
-        !locOrigin.includes('0.0.0.0') &&
-        !locOrigin.includes('localhost') &&
-        !locOrigin.includes('127.0.0.1') &&
         !locOrigin.includes('appassets.androidplatform.net') &&
         !locOrigin.includes('file:') &&
-        !locOrigin.includes('run.app') &&
-        locOrigin.length <= 50
+        (withFallbackParams || (!locOrigin.includes('run.app') && !locOrigin.includes('0.0.0.0') && !locOrigin.includes('localhost') && !locOrigin.includes('127.0.0.1') && locOrigin.length <= 50))
       ) {
         origin = locOrigin.replace(/\/$/, '');
       }
@@ -1822,18 +1818,14 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const handleOpenReceiptInBrowser = async (msg: SmsMessage) => {
     if (typeof window === 'undefined') return;
     const data = extractReceiptDataFromMsg(msg);
+    const dashenFlag = isDashenMsg(msg);
     let origin = 'https://cbebirrplusbank.vercel.app';
     if (window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
         locOrigin.startsWith('http') &&
-        !locOrigin.includes('0.0.0.0') &&
-        !locOrigin.includes('localhost') &&
-        !locOrigin.includes('127.0.0.1') &&
         !locOrigin.includes('appassets.androidplatform.net') &&
-        !locOrigin.includes('file:') &&
-        !locOrigin.includes('run.app') &&
-        locOrigin.length <= 50
+        !locOrigin.includes('file:')
       ) {
         origin = locOrigin.replace(/\/$/, '');
       }
@@ -1855,7 +1847,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         vat: data.vat || '',
         totalPaidAmount: data.totalPaid || '',
         status: 'Completed',
-        brand: isDashenMsg(msg) ? 'dashen' : 'cbebirr',
+        brand: dashenFlag ? 'dashen' : 'cbebirr',
       },
       origin
     );
@@ -1869,6 +1861,12 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       if (androidBridge.AndroidSMSBridge?.openExternalUrl?.(publicUrl)) return;
       if (androidBridge.Android?.openExternalUrl?.(publicUrl)) return;
     } catch {}
+    if (!dashenFlag) {
+      try {
+        window.location.assign(publicUrl);
+        return;
+      } catch {}
+    }
     try {
       const a = document.createElement('a');
       a.href = publicUrl;
