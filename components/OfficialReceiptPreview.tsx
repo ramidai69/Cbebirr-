@@ -125,7 +125,7 @@ const SAMPLES: Record<
     words: 'Five ETB and  zero Cents .',
     reason: 'Send Money',
     status: 'Completed',
-    referenceVal: 'ok :',
+    referenceVal: '',
     channel: 'API',
   },
   'large-birr': {
@@ -146,7 +146,7 @@ const SAMPLES: Record<
     words: 'One Hundred Twenty Five Thousand Four Hundred Fifty ETB and Seventy Five Cents .',
     reason: 'Customer transfer to CBE account',
     status: 'Completed',
-    referenceVal: 'ok :',
+    referenceVal: '',
     channel: 'API',
   },
 };
@@ -464,29 +464,34 @@ export default function OfficialReceiptPreview() {
               {sample.amt}
             </text>
 
-            {/* Fee Breakdown (5 exact screenshot rows) — Values start at PNG X=551.5 and grow RIGHTWARD */}
-            <text x="443.5" y="611">Paid amount</text>
-            <text x="551.5" y="611" textAnchor="start">
+            {/* Fee Breakdown (6 rows) — Values right-aligned at PNG X=594 */}
+            <text x="443.5" y="598">Paid amount</text>
+            <text x="594" y="598" textAnchor="end">
               {sample.amt}
             </text>
 
-            <text x="443.5" y="628">Service Charge</text>
-            <text x="551.5" y="628" textAnchor="start">
+            <text x="443.5" y="614">Service Charge</text>
+            <text x="594" y="614" textAnchor="end">
               {sample.serviceCharge}
             </text>
 
+            <text x="443.5" y="630" fontSize="9.1">Disaster Response Contribution</text>
+            <text x="594" y="630" textAnchor="end">
+              0.00
+            </text>
+
             <text x="443.5" y="646">VAT</text>
-            <text x="551.5" y="646" textAnchor="start">
+            <text x="594" y="646" textAnchor="end">
               {sample.vat}
             </text>
 
-            <text x="443.5" y="665">Tip</text>
-            <text x="551.5" y="665" textAnchor="start">
+            <text x="443.5" y="662">Tip</text>
+            <text x="594" y="662" textAnchor="end">
               {sample.tip}
             </text>
 
-            <text x="443.5" y="682">Total Paid Amount</text>
-            <text x="551.5" y="682" textAnchor="start">
+            <text x="443.5" y="678">Total Paid Amount</text>
+            <text x="594" y="678" textAnchor="end">
               {sample.totalPaid}
             </text>
 

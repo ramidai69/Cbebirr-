@@ -269,7 +269,11 @@ export function OfficialReceiptCore({
   const activeUser = (isStaticOriginalQr ? fetchedData?.user : data.user) || fetchedData?.user || data.user || 'CBEBIRR CUSTOMER';
   const activeAcc = (isStaticOriginalQr ? fetchedData?.acc : data.acc) || data.acc || fetchedData?.acc || '';
   const activeDate = (isStaticOriginalQr ? fetchedData?.date : data.date) || fetchedData?.date || data.date || '-';
-  const activeReason = (isStaticOriginalQr ? fetchedData?.reason : data.reason) || fetchedData?.reason || data.reason || 'Customer transfer to CBE account';
+  const activeReason =
+    (isStaticOriginalQr ? fetchedData?.reason : data.reason) ||
+    fetchedData?.reason ||
+    data.reason ||
+    '';
   const cleanRawBank = (isStaticOriginalQr ? fetchedData?.bank : (data.bank || fetchedData?.bank)) || fetchedData?.bank || data.bank || '';
   const activeBank = /^(all banks|cbebirr|cbe birr|cbe)$/i.test(cleanRawBank.trim()) ? '' : cleanRawBank.trim();
   const serviceCharge = (isStaticOriginalQr ? fetchedData?.serviceCharge : data.serviceCharge) || fetchedData?.serviceCharge || data.serviceCharge || '';
@@ -283,7 +287,7 @@ export function OfficialReceiptCore({
   const isOtherBankOrWallet =
     Boolean(activeBank) ||
     Boolean(serviceCharge && parseFloat(serviceCharge) > 0) ||
-    (activeReason && (activeReason.toLowerCase().includes('bank') || activeReason.toLowerCase().includes('wallet')));
+    (activeReason && (activeReason.toLowerCase().includes('bank') || activeReason.toLowerCase().includes('wallet') || activeReason.toLowerCase().includes('ips')));
   let feeObj: { serviceCharge: string; vat: string; totalPaid: string; totalPaidNum: number } | null = null;
 
   if (isOtherBankOrWallet) {
@@ -319,8 +323,10 @@ export function OfficialReceiptCore({
 
   const isPhoneTx = activeRec.startsWith('09') || activeRec.startsWith('07') || (activeRec.startsWith('251') && activeRec.length >= 11);
   const creditAccType = activeBank
-    ? (activeBank.toLowerCase().endsWith('account') ? activeBank : `${activeBank} Account`)
+    ? activeBank
     : (isPhoneTx ? 'Customer E-money Account' : 'CBE Bank Account');
+  const resolvedPaymentReason =
+    activeReason || (activeBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
 
   const [squareQrUrl, setSquareQrUrl] = useState<string>('');
   useEffect(() => {
@@ -378,11 +384,13 @@ export function OfficialReceiptCore({
           transactionDate={activeDate}
           amount={formattedAmt}
           serviceCharge={finalServiceCharge}
+          disasterContribution="0.00"
           vat={finalVat}
           tip="0.00"
           totalPaidAmount={finalTotalPaid}
           totalAmountInWords={words}
-          paymentReason={activeReason}
+          paymentReason={resolvedPaymentReason}
+          referenceVal=""
           qrDataUrl={squareQrUrl}
           fontWeight="700"
           softnessStdDev={0.28}

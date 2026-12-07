@@ -21,6 +21,7 @@ export interface OfficialReceiptSvgProps {
   transactionDate: string;
   amount: string;
   serviceCharge: string;
+  disasterContribution?: string;
   vat: string;
   tip?: string;
   totalPaidAmount: string;
@@ -45,6 +46,7 @@ export default function OfficialReceiptDocumentSvg({
   transactionDate,
   amount,
   serviceCharge,
+  disasterContribution = '0.00',
   vat,
   tip = '0.00',
   totalPaidAmount,
@@ -52,7 +54,7 @@ export default function OfficialReceiptDocumentSvg({
   paymentReason,
   paymentChannel = 'API',
   transactionStatus = 'Completed',
-  referenceVal = 'ok :',
+  referenceVal = '',
   qrDataUrl,
   fontWeight = '700',
   softnessStdDev = 0.28,
@@ -273,29 +275,34 @@ export default function OfficialReceiptDocumentSvg({
           {amount}
         </text>
 
-        {/* Fee Breakdown (5 exact screenshot rows) — Values start at PNG X=551.5 and grow RIGHTWARD */}
-        <text x="443.5" y="611">Paid amount</text>
-        <text x="551.5" y="611" textAnchor="start">
+        {/* Fee Breakdown (6 exact screenshot rows) */}
+        <text x="443.5" y="598">Paid amount</text>
+        <text x="594" y="598" textAnchor="start">
           {amount}
         </text>
 
-        <text x="443.5" y="628">Service Charge</text>
-        <text x="551.5" y="628" textAnchor="start">
+        <text x="443.5" y="614">Service Charge</text>
+        <text x="594" y="614" textAnchor="start">
           {serviceCharge}
         </text>
 
+        <text x="443.5" y="630" fontSize="9.1">Disaster Response Contribution</text>
+        <text x="594" y="630" textAnchor="start">
+          {disasterContribution}
+        </text>
+
         <text x="443.5" y="646">VAT</text>
-        <text x="551.5" y="646" textAnchor="start">
+        <text x="594" y="646" textAnchor="start">
           {vat}
         </text>
 
-        <text x="443.5" y="665">Tip</text>
-        <text x="551.5" y="665" textAnchor="start">
+        <text x="443.5" y="662">Tip</text>
+        <text x="594" y="662" textAnchor="start">
           {tip}
         </text>
 
-        <text x="443.5" y="682">Total Paid Amount</text>
-        <text x="551.5" y="682" textAnchor="start">
+        <text x="443.5" y="678">Total Paid Amount</text>
+        <text x="594" y="678" textAnchor="start">
           {totalPaidAmount}
         </text>
 

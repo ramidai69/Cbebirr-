@@ -28,6 +28,9 @@ export interface CbeSmsWebhookPayload {
   vat?: string;
   totalPaid?: string;
   bankBrand?: 'cbebirr' | 'dashen';
+  isDeposit?: boolean;
+  isWrongPin?: boolean;
+  lang?: 'en' | 'am';
 }
 
 export interface CbeTransactionInput {
@@ -45,20 +48,19 @@ export interface CbeTransactionInput {
   reason?: string;
 }
 
+function resolveSmsDate(dateInput?: Date | string): Date {
+  if (!dateInput) return new Date();
+  if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? new Date() : dateInput;
+  const parsed = new Date(dateInput);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
 /**
  * Formats a Date or date string to CBEBirr format: DD-MM-YYYY HH:mm:ss
- * Example: "07-11-2026 15:20:00"
+ * Example: "07-12-2026 15:08:24"
  */
 export function formatCbeDateTime(dateInput?: Date | string): string {
-  let d: Date;
-  if (!dateInput) {
-    d = new Date();
-  } else if (dateInput instanceof Date) {
-    d = dateInput;
-  } else {
-    const parsed = new Date(dateInput);
-    d = isNaN(parsed.getTime()) ? new Date() : parsed;
-  }
+  const d = resolveSmsDate(dateInput);
 
   if (typeof window === 'undefined') {
     const eth = new Date(d.getTime() + 3 * 3600_000);
@@ -82,24 +84,91 @@ export function formatCbeDateTime(dateInput?: Date | string): string {
 }
 
 /**
- * Generates an authentic 8-character uppercase alphanumeric transaction ID (e.g. "9V8GPL5D")
+ * Formats a Date or date string to short CBEBirr SMS format: DD/MM/YY HH:mm
+ * Example: "07/12/26 15:33"
+ */
+export function formatCbeShortDateTime(dateInput?: Date | string): string {
+  const d = resolveSmsDate(dateInput);
+
+  if (typeof window === 'undefined') {
+    const eth = new Date(d.getTime() + 3 * 3600_000);
+    const DD = String(eth.getUTCDate()).padStart(2, '0');
+    const MM = String(eth.getUTCMonth() + 1).padStart(2, '0');
+    const YY = String(eth.getUTCFullYear()).slice(-2);
+    const HH = String(eth.getUTCHours()).padStart(2, '0');
+    const mm = String(eth.getUTCMinutes()).padStart(2, '0');
+    return `${DD}/${MM}/${YY} ${HH}:${mm}`;
+  }
+
+  const DD = String(d.getDate()).padStart(2, '0');
+  const MM = String(d.getMonth() + 1).padStart(2, '0');
+  const YY = String(d.getFullYear()).slice(-2);
+  const HH = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+
+  return `${DD}/${MM}/${YY} ${HH}:${mm}`;
+}
+
+/**
+ * Generates an authentic 11-character CBEBirr transaction ID starting with "DL"
+ * followed by 9 mixed uppercase letters and digits (e.g. "DL701XZ7HKC", "DL781XZ5EAK").
+ */
+export function generateCbeDlTxnId(): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const digits = '0123456789';
+  const pool = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  // Guarantee a realistic mix of digits and uppercase letters after "DL"
+  const chars: string[] = [
+    digits.charAt(Math.floor(Math.random() * digits.length)),
+    digits.charAt(Math.floor(Math.random() * digits.length)),
+    digits.charAt(Math.floor(Math.random() * digits.length)),
+    letters.charAt(Math.floor(Math.random() * letters.length)),
+    letters.charAt(Math.floor(Math.random() * letters.length)),
+    letters.charAt(Math.floor(Math.random() * letters.length)),
+    letters.charAt(Math.floor(Math.random() * letters.length)),
+    pool.charAt(Math.floor(Math.random() * pool.length)),
+    pool.charAt(Math.floor(Math.random() * pool.length)),
+  ];
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return `DL${chars.join('')}`;
+}
+
+/**
+ * Generates an authentic CBE Core Banking FT reference (e.g. "FT2634189RQ8")
+ * used alongside the DL Transaction ID in CBE Bank transfer SMS notifications.
+ */
+export function generateCbeFtRef(): string {
+  const pool = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const yr = String(new Date().getFullYear()).slice(-2);
+  let suffix = '';
+  for (let i = 0; i < 8; i++) {
+    suffix += pool.charAt(Math.floor(Math.random() * pool.length));
+  }
+  return `FT${yr}${suffix}`;
+}
+
+/**
+ * Preserves an existing DL/DJ/FT transaction reference or generates a unified DL... transaction ID.
  */
 export function generate8CharTxnId(existingRef?: string): string {
   if (existingRef) {
     const cleaned = existingRef.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (/^(DL|DJ)[A-Z0-9]{6,14}$/.test(cleaned)) {
+      return cleaned;
+    }
     if (cleaned.startsWith('FT') && cleaned.length >= 10) {
-      return cleaned.slice(2, 10);
+      return cleaned;
     }
     if (cleaned.length >= 8) {
-      return cleaned.slice(0, 8);
+      return cleaned.slice(0, 12);
     }
   }
-  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  let res = '';
-  for (let i = 0; i < 8; i++) {
-    res += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return res;
+  return generateCbeDlTxnId();
 }
 
 /**
@@ -211,29 +280,29 @@ export function buildOfficialReceiptUrl(
   return `${baseUrl}${path}?${params.toString()}`;
 }
 
+export function formatLocalEthPhone09(phone?: string): string {
+  if (!phone) return '';
+  const clean = phone.replace(/\D/g, '');
+  if (!clean) return '';
+  if (clean.startsWith('251') && clean.length >= 12) {
+    return `0${clean.slice(3, 12)}`;
+  }
+  if (clean.startsWith('0') && clean.length >= 10) {
+    return clean.slice(0, 10);
+  }
+  if (clean.length === 9 && (clean.startsWith('9') || clean.startsWith('7'))) {
+    return `0${clean}`;
+  }
+  return clean;
+}
+
 /**
  * Formats a phone number consistently for the official CBE link when available
  */
 export function formatPhoneForCbeLink(phone?: string): string {
-  if (!phone) return '';
-  let clean = phone.replace(/\D/g, '');
-  if (!clean) return '';
-  if (clean.startsWith('251')) {
-    return `+${clean}`;
-  }
-  if (clean.startsWith('0')) {
-    clean = clean.slice(1);
-  }
-  return `+251${clean}`;
+  return formatLocalEthPhone09(phone);
 }
 
-/**
- * Builds the official CBEBirr SMS text matching user's exact specification:
- * For transfer:
- * "Dear customer, you have successfully transferred [AMOUNT] Br to [RECEIVER_ACCOUNT] - [RECEIVER_NAME] on [DATE_TIME]. Txn ID [TXN_ID]. Your balance is [BALANCE] Br. Thank You! CBEBirr transaction Receipt. Com [URL]"
- * For deposit:
- * "Dear Customer, you have deposited [AMOUNT]Br. into your CBE Birr account on [DATE_TIME] with receipt number [TXN_ID]. Your current balance is [BALANCE]Br. Thank you!"
- */
 export function resolveDestBankName(bank?: string): string | undefined {
   const clean = (bank || '').trim();
   if (!clean) return undefined;
@@ -280,57 +349,111 @@ export function repairTransferLabelInSmsText(
   return text.replace(/\(\s*Transfer\s*\)(?=\s+on\b|\s*\.|\s|$)/i, `(${label})`);
 }
 
+export function buildCbeWrongPinSmsText(lang: 'en' | 'am' = 'am'): string {
+  if (lang === 'am') {
+    return 'ይቅርታ ያስገቡት ሚስጥር ቁጥር የተሳሳተ ነው:: እባክዎ እንደገና ይሞክሩ። እናመሰግናለን!';
+  }
+  return 'Sorry, the PIN you entered is incorrect. Please try again. Thank you!';
+}
+
 export function buildCbeSmsText({
   fullName,
   amount,
   receiverAccount,
   receiverName,
   dateTimeStr,
+  shortDateTimeStr,
   txnId,
+  ftRef,
   balance,
   receiptUrl,
   isDeposit,
+  isWrongPin,
+  lang = 'en',
   userPhone,
   transferLabel,
   bank,
+  serviceCharge,
+  vat,
 }: {
   fullName: string;
   amount: string;
   receiverAccount: string;
   receiverName?: string;
   dateTimeStr?: string;
+  shortDateTimeStr?: string;
   txnId: string;
+  ftRef?: string;
   balance: string;
   receiptUrl?: string;
   isDeposit?: boolean;
+  isWrongPin?: boolean;
+  lang?: 'en' | 'am';
   userPhone?: string;
   transferLabel?: string;
   bank?: string;
+  serviceCharge?: string;
+  vat?: string;
 }): string {
+  if (isWrongPin) {
+    return buildCbeWrongPinSmsText(lang);
+  }
+
   const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
   const formattedBalance = isNaN(rawNum)
     ? balance
     : rawNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  const fullDt = dateTimeStr || formatCbeDateTime();
+  const shortDt = shortDateTimeStr || formatCbeShortDateTime();
+
   if (isDeposit) {
-    return `Dear Customer, you have deposited ${amount}Br. into your CBE Birr account on ${dateTimeStr} with receipt number ${txnId}. Your current balance is ${formattedBalance}Br. Thank you!`;
+    if (lang === 'am') {
+      return `ውድ ደንበኛ የCBE Birr ሂሳብ ላይ ${amount}Br. በቀን ${shortDt} በደረሰኝ ቁጥር ${txnId} ገቢ አድርገዋል::አሁን ያሎት ሂሳብ ${formattedBalance}Br. ነው::እናመሰግናለን!`;
+    }
+    return `Dear Customer, you have deposited ${amount}Br. into your CBE Birr account on ${fullDt} with receipt number ${txnId}. Your current balance is ${formattedBalance}Br. Thank you!`;
   }
 
   const recName = receiverName || 'CBE Customer';
   const recAcc = receiverAccount || '';
   const cleanDestBank = resolveDestBankName(bank);
-  const label =
-    (transferLabel && transferLabel.trim()) ||
-    cleanDestBank ||
-    (recAcc.startsWith('09') || recAcc.startsWith('07') ? 'CBEBirr' : 'CBE');
+  const isPhoneAcc =
+    recAcc.startsWith('09') ||
+    recAcc.startsWith('07') ||
+    (recAcc.startsWith('251') && recAcc.length >= 11);
+  const cleanLabel = (transferLabel && transferLabel.trim()) || '';
+  const isWalletStyle =
+    Boolean(cleanDestBank) ||
+    isPhoneAcc ||
+    (cleanLabel !== '' && !/^cbe$/i.test(cleanLabel));
 
-  // Authentic visual CBE link format
-  const ph = formatPhoneForCbeLink(userPhone);
+  if (isWalletStyle) {
+    const destLabel = cleanDestBank || (!/^cbe$/i.test(cleanLabel) ? cleanLabel : '') || 'CBEBirr';
+    const scNum = parseFloat(String(serviceCharge || '0')) || 0;
+    const vatNum = parseFloat(String(vat || '0')) || 0;
+    const totalFeeStr = (scNum + vatNum).toFixed(2);
+    const disasterFeeStr = '0.00';
+
+    if (lang === 'am') {
+      return `ውድ ${fullName}፣ ${amount}Br. ወደ ${destLabel} በሂሳብ ቁጥር ${recAcc} - ${recName} በቀን ${shortDt} በደረሰኝ ቁጥር ${txnId} አስተላልፈዋል:: ለ5% Disaster Risk Response Fund ${disasterFeeStr}Br. እና ለ15% Tax and Services Charge ${totalFeeStr}Br. ከፍለዋል:: አሁን ያሎት የCBE Birr ሂሳብ ቀሪ ${formattedBalance}Br. ነው:: እናመሰግናለን!`;
+    }
+
+    return `Dear ${fullName}, you have made ${amount}Br. transfer to ${destLabel} by Account Number ${recAcc} - ${recName} on ${shortDt} with Txn ID ${txnId}. You have paid ${disasterFeeStr}Br. for 5% Disaster Risk Response Fund & 15% Tax and Services Charge ${totalFeeStr}Br.. Your CBE Birr account balance is ${formattedBalance}Br.. Thank you!`;
+  }
+
+  // CBE Bank Transfer (Account e.g. 1000...)
+  const bankFtRef =
+    ftRef && /^FT[A-Z0-9]{6,}$/i.test(ftRef.trim()) ? ftRef.trim().toUpperCase() : generateCbeFtRef();
+  const ph = formatLocalEthPhone09(userPhone);
   const visualUrl = ph
     ? `https://cbepay1.cbe.com.et/aureceipt?TID=${txnId}&PH=${ph}`
     : `https://cbepay1.cbe.com.et/aureceipt?TID=${txnId}`;
 
-  return `Dear ${fullName}, you have successfully transferred ${amount},Br. to ${recAcc} - ${recName} (${label}) on ${dateTimeStr}.Txn ID ${txnId}.Your balance is ${formattedBalance} Br.Thank You! CBEBirr transaction Receipt. Com ${visualUrl}`;
+  if (lang === 'am') {
+    return `ውድ ${fullName}፣ ${amount}Br. ወደ ${recAcc}-${recName} በቀን ${shortDt} በተሳካ ሁኔታ አስተላልፈዋል:: የግብይት መለያ ቁጥር ${txnId},${bankFtRef}። አሁን ያሎት የCBEBirr ሂሳብ ቀሪ ${formattedBalance}Br. ነው። CBE Birrን ስለመረጡ እናመሰግናለን! ለአስተያየት https://shorturl.at/gy3A0 ለደረሰኝ ${visualUrl}`;
+  }
+
+  return `Dear ${fullName}, you have successfully transferred ${amount}Br. to ${recAcc}-${recName} on ${fullDt}.Txn ID ${txnId},${bankFtRef}.Your CBEBirr account balance is ${formattedBalance}Br.Thank You for Choosing CBE Birr ! For your feedback please click the link https://shorturl.at/gy3A0 For invoice ${visualUrl}`;
 }
 
 /**
@@ -384,6 +507,8 @@ export function buildCbeSmsPayload({
   date,
   receiptUrl,
   isDeposit,
+  isWrongPin,
+  lang,
   reason,
   bank,
   transferLabel,
@@ -405,6 +530,8 @@ export function buildCbeSmsPayload({
   date?: Date | string;
   receiptUrl?: string;
   isDeposit?: boolean;
+  isWrongPin?: boolean;
+  lang?: 'en' | 'am';
   reason?: string;
   bank?: string;
   transferLabel?: string;
@@ -416,13 +543,19 @@ export function buildCbeSmsPayload({
   bankBrand?: 'cbebirr' | 'dashen';
 }): CbeSmsWebhookPayload {
   const isDashen = bankBrand === 'dashen';
+  const resolvedLang: 'en' | 'am' = lang === 'am' ? 'am' : 'en';
   const finalFullName = (userFullName && userFullName.trim()) || 'Customer';
   const finalAmount = formatCbeAmount(amount);
   const finalBalance = formatCbeAmount(balance);
   const finalReceiverAcc = receiverAccount || '';
   const finalReceiverName = receiverName || (isDashen ? 'Dashen Customer' : 'CBE Customer');
-  const finalTxnId = txnId ? txnId.slice(0, 14).toUpperCase() : generate8CharTxnId(ftRef);
+  const finalTxnId = isWrongPin
+    ? ''
+    : txnId
+      ? txnId.slice(0, 14).toUpperCase()
+      : generateCbeDlTxnId();
   const finalDateTime = formatCbeDateTime(date);
+  const finalShortDateTime = formatCbeShortDateTime(date);
 
   const cleanPhone = (userPhone || '').replace(/\D/g, '');
   const fullPhone =
@@ -456,8 +589,9 @@ export function buildCbeSmsPayload({
         : 'CBE');
 
   // Working official receipt URL that displays the authentic receipt in any browser
-  const workingReceiptUrl =
-    receiptUrl && !receiptUrl.includes('cbepay1.cbe.com.et')
+  const workingReceiptUrl = isWrongPin
+    ? ''
+    : receiptUrl && !receiptUrl.includes('cbepay1.cbe.com.et')
       ? receiptUrl
       : buildOfficialReceiptUrl(
           finalTxnId,
@@ -494,13 +628,19 @@ export function buildCbeSmsPayload({
         receiverAccount: finalReceiverAcc,
         receiverName: finalReceiverName,
         dateTimeStr: finalDateTime,
+        shortDateTimeStr: finalShortDateTime,
         txnId: finalTxnId,
+        ftRef,
         balance: finalBalance,
         receiptUrl: workingReceiptUrl,
         isDeposit,
-        userPhone: fullPhone ? `+${fullPhone}` : undefined,
+        isWrongPin,
+        lang: resolvedLang,
+        userPhone: fullPhone ? `+${fullPhone}` : userPhone,
         transferLabel: finalTransferLabel,
         bank: cleanDestBank,
+        serviceCharge: feeStr,
+        vat: vatStr,
       });
 
   const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
@@ -520,20 +660,20 @@ export function buildCbeSmsPayload({
     senderPhone: senderTag,
     conversationId: senderTag,
     text,
-    amount: finalAmount,
-    recipient: finalReceiverName,
-    recipientAccount: finalReceiverAcc,
-    receiverName: finalReceiverName,
-    receiverAccount: finalReceiverAcc,
+    amount: isWrongPin ? '0.00' : finalAmount,
+    recipient: isWrongPin ? '' : finalReceiverName,
+    recipientAccount: isWrongPin ? '' : finalReceiverAcc,
+    receiverName: isWrongPin ? '' : finalReceiverName,
+    receiverAccount: isWrongPin ? '' : finalReceiverAcc,
     fullName: finalFullName,
     userPhone: fullPhone || undefined,
-    serviceCharge: feeStr,
-    vat: vatStr,
-    totalPaid: totalPaidStr,
-    balance: formattedBalanceStr,
+    serviceCharge: isWrongPin ? undefined : feeStr,
+    vat: isWrongPin ? undefined : vatStr,
+    totalPaid: isWrongPin ? undefined : totalPaidStr,
+    balance: isWrongPin ? '' : formattedBalanceStr,
     reference: finalTxnId,
     txnId: finalTxnId,
-    ftRef,
+    ftRef: isWrongPin ? undefined : ftRef,
     receiptUrl: workingReceiptUrl,
     deviceId: resolvedDeviceId,
     destBank: cleanDestBank,
@@ -542,6 +682,9 @@ export function buildCbeSmsPayload({
     reason,
     creditAccountType,
     bankBrand,
+    isDeposit,
+    isWrongPin,
+    lang: resolvedLang,
   };
 }
 
@@ -658,7 +801,7 @@ export async function sendSmsWebhook(
             ? 'DashenBank'
             : item.sender || 'CBEBirr';
         existing.push({
-          id: `offline-${item.txnId || Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `offline-${item.txnId || (item.isWrongPin ? 'pin' : Date.now())}-${Math.random().toString(36).slice(2, 6)}`,
           conversationId: item.conversationId || item.senderName || senderLabel,
           sender: senderLabel,
           senderName: item.senderName || senderLabel,
@@ -686,6 +829,7 @@ export async function sendSmsWebhook(
           totalPaid: item.totalPaid,
           receiptUrl: item.receiptUrl,
           deviceId: item.deviceId,
+          isDeposit: item.isDeposit,
         });
       }
       localStorage.setItem('cbe_offline_sms_queue', JSON.stringify(existing.slice(-200)));
@@ -751,6 +895,8 @@ export interface SendTransactionSmsParams {
   ftRef?: string;
   date?: Date | string;
   isDeposit?: boolean;
+  isWrongPin?: boolean;
+  lang?: 'en' | 'am';
   reason?: string;
   bank?: string;
   transferLabel?: string;
@@ -780,6 +926,8 @@ export async function sendTransactionSms(
     date: params.date,
     receiptUrl: params.receiptUrl,
     isDeposit: params.isDeposit,
+    isWrongPin: params.isWrongPin,
+    lang: params.lang,
     reason: params.reason,
     bank: params.bank,
     transferLabel: params.transferLabel,
@@ -795,4 +943,30 @@ export async function sendTransactionSms(
   }
 
   return sendSmsWebhook(payload);
+}
+
+/**
+ * Dispatches an authentic Wrong PIN alert SMS to the CBEBirr inbox in the active app language.
+ */
+export async function sendWrongPinSms({
+  lang = 'am',
+  fullName,
+  userPhone,
+  deviceId,
+}: {
+  lang?: 'en' | 'am';
+  fullName?: string;
+  userPhone?: string;
+  deviceId?: string;
+}): Promise<{ success: boolean; count?: number; error?: string }> {
+  return sendTransactionSms({
+    fullName,
+    userPhone,
+    deviceId,
+    amount: 0,
+    balance: '',
+    isWrongPin: true,
+    lang,
+    reason: 'Invalid PIN attempt',
+  });
 }

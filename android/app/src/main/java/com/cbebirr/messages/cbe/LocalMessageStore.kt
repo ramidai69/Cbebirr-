@@ -1836,7 +1836,7 @@ object LocalMessageStore {
             return true
         }
         val hasAmharicCbeMarkers = body.contains("በደረሰኝ ቁጥር") &&
-            (body.contains("ተልኮሎታል") || body.contains("ተልኮልዎታል")) &&
+            (body.contains("ተልኮልታል") || body.contains("ተልኮሎታል") || body.contains("ተልኮልዎታል")) &&
             body.contains("Br", ignoreCase = true)
         return hasAmharicCbeMarkers
     }
@@ -1847,22 +1847,28 @@ object LocalMessageStore {
         if (norm.isEmpty()) return null
         val lower = norm.lowercase(Locale.US)
 
-        // Strictly reject outgoing transfers, deposits, airtime purchases, OTPs, and PINs
+        // Strictly reject outgoing transfers, deposits, airtime purchases, OTPs, and PIN errors
         if (lower.contains("you have transferred") ||
             lower.contains("successfully transferred") ||
+            lower.contains("you have made") ||
             lower.contains("deposited") ||
             lower.contains("withdrawn") ||
+            lower.contains("incorrect") ||
+            lower.contains("wrong pin") ||
             lower.contains("otp") ||
             lower.contains("verification code") ||
             norm.contains("ልከዋል") ||
             norm.contains("አስተላልፈዋል") ||
+            norm.contains("ገቢ አድርገዋል") ||
+            norm.contains("ሚስጥር ቁጥር የተሳሳተ") ||
             norm.contains("ከፍለዋል") ||
             norm.contains("ወጪ")
         ) {
             return null
         }
 
-        val isAmharicCredit = norm.contains("ተልኮሎታል") ||
+        val isAmharicCredit = norm.contains("ተልኮልታል") ||
+            norm.contains("ተልኮሎታል") ||
             norm.contains("ተልኮልዎታል") ||
             norm.contains("ደርሶታል") ||
             norm.contains("ተላልፎሎታል")
@@ -2070,7 +2076,12 @@ object LocalMessageStore {
             "&reason=${Uri.encode("Receive Money")}" +
             "&date=${Uri.encode(receiptDateStr)}"
 
-        val appBody = "Dear $custName, you have received $amtStr Br. from $fromLabel (CBEBirr) on $smsDateStr. Txn ID ${parsed.txnId}. Your balance is $balStr Br. Thank You! CBEBirr transaction Receipt. Com $visualUrl"
+        val appLang = snapObj.optString("appLang", snapObj.optString("lang", "en")).trim().lowercase(Locale.US)
+        val appBody = if (appLang == "am") {
+            "ውድ $custName, ${amtStr}Br. ከ $fromLabel በቀን $smsDateStr በደረሰኝ ቁጥር ${parsed.txnId} ተልኮልታል:: አሁን ያሎት ቀሪ ሂሳብ ${balStr}Br. ነው:: እናመሰግናለን!"
+        } else {
+            "Dear $custName, you have received ${amtStr}Br. from $fromLabel (CBEBirr) on $smsDateStr. Txn ID ${parsed.txnId}. Your CBE Birr account balance is ${balStr}Br.. Thank You!"
+        }
         val appMsgId = "cbe_simcred_${nowMs}_${parsed.txnId}"
 
         val saved = saveIncomingMessage(

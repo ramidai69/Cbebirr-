@@ -13,6 +13,9 @@ import RecentTransferAccountsList, {
 } from './RecentTransferAccountsList';
 import {
   sendTransactionSms,
+  sendWrongPinSms,
+  generateCbeDlTxnId,
+  generateCbeFtRef,
   generate8CharTxnId,
   formatCbeDateTime,
   CbeSmsWebhookPayload,
@@ -1095,9 +1098,8 @@ const ALL_APP_ASSETS: string[] = [
 ];
 
 function generateTxRef() {
-  // Generates randomized changing numbers after 'FT' on every transaction
-  const randNum = Math.floor(1000000000 + Math.random() * 9000000000);
-  return `FT${randNum}`;
+  // Always generates a unified CBEBirr Transaction ID starting with "DL" + mixed letters and digits
+  return generateCbeDlTxnId();
 }
 
 export default function CBEBirrFullscreenApp() {
@@ -7871,9 +7873,9 @@ export default function CBEBirrFullscreenApp() {
     const currentReason = activeTx?.reason
       ? activeTx.reason
       : (currentBank
-        ? `Transfer to ${currentBank}`
+        ? 'Customer transfer to other banks via IPS'
         : (activeTx?.title
-          ? (activeTx.title === 'Bank Transfer' ? 'Transfer to Other Bank' : (activeTx.title === 'Wallet Transfer' ? 'Wallet Transfer' : 'Customer transfer to CBE account'))
+          ? ((activeTx.title === 'Bank Transfer' || activeTx.title === 'Wallet Transfer') ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account')
           : (isPhone ? (phoneReason || 'Wallet Transfer') : (sendReason || 'Customer transfer to CBE account'))));
     const hasFeeCandidate = Boolean(currentBank) || Boolean(activeTx?.serviceCharge && parseFloat(String(activeTx.serviceCharge)) > 0) || Boolean(activeTx?.title?.includes('Wallet'));
     const fallbackFeeCalc = hasFeeCandidate ? calculateTransferFees(parseFloat(currentAmt) || 10) : null;
@@ -7937,7 +7939,7 @@ export default function CBEBirrFullscreenApp() {
 
   const activeReceiptRef = useMemo(() => {
     const activeTx = selectedTx || (transactions.length > 0 ? transactions[0] : null);
-    return activeTx?.ref || activeTx?.orderId || transactionRef || 'FT262413JRB4';
+    return activeTx?.ref || activeTx?.orderId || transactionRef || 'DL701XZ7HKC';
   }, [selectedTx, transactions, transactionRef]);
 
   const activeQrTargetUrl = useMemo(() => {
@@ -7999,7 +8001,7 @@ export default function CBEBirrFullscreenApp() {
         )
       : transferSource === 'phone_number' ||
         Boolean(activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
-    const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || 'FT262413JRB4';
+    const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || 'DL701XZ7HKC';
     const currentAcc = userAccount || phoneNumber || '';
     const currentAmt = (parseFloat(activeTx?.amount ? String(activeTx.amount) : (isPhone ? phoneSendAmount : sendAmount)) || 0).toFixed(2);
     const currentDate = activeTx?.date || transactionIsoDate || transactionDate || '';
@@ -8020,13 +8022,11 @@ export default function CBEBirrFullscreenApp() {
     const currentReason = activeTx?.reason
       ? activeTx.reason
       : currentBank
-        ? `Transfer to ${currentBank}`
+        ? 'Customer transfer to other banks via IPS'
         : activeTx?.title
-          ? activeTx.title === 'Bank Transfer'
-            ? 'Transfer to Other Bank'
-            : activeTx.title === 'Wallet Transfer'
-              ? 'Wallet Transfer'
-              : 'Customer transfer to CBE account'
+          ? activeTx.title === 'Bank Transfer' || activeTx.title === 'Wallet Transfer'
+            ? 'Customer transfer to other banks via IPS'
+            : 'Customer transfer to CBE account'
           : isPhone
             ? phoneReason || 'Wallet Transfer'
             : sendReason || 'Customer transfer to CBE account';
@@ -8431,12 +8431,13 @@ export default function CBEBirrFullscreenApp() {
         const minutes = now.getMinutes().toString().padStart(2, '0');
         const ampm = hours >= 12 ? 'PM' : 'AM';
         const formattedHours = (hours % 12 || 12).toString();
+        const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const yyyy = now.getFullYear();
         const mm = String(now.getMonth() + 1).padStart(2, '0');
         const dd = String(now.getDate()).padStart(2, '0');
         const hh = String(now.getHours()).padStart(2, '0');
         const min = String(now.getMinutes()).padStart(2, '0');
-        const formattedDate = `${now.getDate()} Oct 2026 ${formattedHours}:${minutes} ${ampm}`;
+        const formattedDate = `${now.getDate()} ${MONTHS[now.getMonth()]} ${yyyy} ${formattedHours}:${minutes} ${ampm}`;
         const isoDate = `${yyyy}-${mm}-${dd} ${hh}:${min}`;
         setTransactionDate(formattedDate);
         setTransactionIsoDate(isoDate);
@@ -8459,17 +8460,17 @@ export default function CBEBirrFullscreenApp() {
           ? selectedBank.name
           : (isOtherWallets && selectedWallet ? selectedWallet.name : undefined);
         const activeCreditAccountType = isOtherBanks
-          ? (selectedBank ? `${selectedBank.name} Account` : 'Other Bank Account')
+          ? (selectedBank ? selectedBank.name : 'Other Bank')
           : (isOtherWallets
-            ? (selectedWallet ? `${selectedWallet.name} Account` : 'Other Wallet Account')
+            ? (selectedWallet ? selectedWallet.name : 'Other Wallet')
             : (isPhone
               ? 'Customer E-money Account'
               : 'CBE Bank Account'));
         const activeReasonText = isOtherBanks
-          ? (bankReason || (selectedBank ? `Transfer to ${selectedBank.name}` : 'Transfer to Other Bank'))
+          ? (bankReason?.trim() || 'Customer transfer to other banks via IPS')
           : (isOtherWallets
-            ? (walletReason || (selectedWallet ? `Transfer to ${selectedWallet.name}` : 'Wallet Transfer'))
-            : (isPhone ? (phoneReason || 'Wallet Transfer') : (sendReason || 'Customer transfer to CBE account')));
+            ? (walletReason?.trim() || 'Customer transfer to other banks via IPS')
+            : (isPhone ? (phoneReason?.trim() || 'Wallet Transfer') : (sendReason?.trim() || 'Customer transfer to CBE account')));
         const smsTransferLabel = isOtherBanks
           ? (selectedBank ? selectedBank.name : 'Other Bank')
           : (isOtherWallets
@@ -8523,8 +8524,9 @@ export default function CBEBirrFullscreenApp() {
           );
         }
 
-        // Also persist locally + in server receipt-store when online
-        const currentTxnId = generate8CharTxnId(newRef);
+        // Persist the EXACT same DL... Transaction ID across app, receipt, QR, and SMS
+        const currentTxnId = newRef;
+        const bankFtRef = (!isOtherBanks && !isOtherWallets && !isPhone) ? generateCbeFtRef() : undefined;
         const transferReceiptObj = {
           ref: newRef,
           amt: amt.toFixed(2),
@@ -8546,9 +8548,6 @@ export default function CBEBirrFullscreenApp() {
         try {
           const payloadJson = JSON.stringify(transferReceiptObj);
           localStorage.setItem(`cbe_receipt_${newRef}`, payloadJson);
-          if (currentTxnId && currentTxnId !== newRef) {
-            localStorage.setItem(`cbe_receipt_${currentTxnId}`, payloadJson);
-          }
           localStorage.setItem('cbe_receipt_latest', payloadJson);
         } catch {}
         try {
@@ -8556,7 +8555,7 @@ export default function CBEBirrFullscreenApp() {
           void persistReceiptReliably(transferReceiptObj, qrBaseOrigin);
         } catch {}
 
-        // Trigger real-time SMS webhook to Samsung Messages app (ms-bk-connect.vercel.app)
+        // Trigger real-time SMS webhook to Samsung Messages app
         try {
           const cleanUserPhone = (phoneNumber || '').replace(/\D/g, '');
           const fullPhone = cleanUserPhone
@@ -8585,9 +8584,10 @@ export default function CBEBirrFullscreenApp() {
             receiverName: activeReceiverName,
             balance: newBal,
             txnId: currentTxnId,
-            ftRef: newRef,
+            ftRef: bankFtRef,
             receiptUrl: autoReceiptUrl,
             date: now,
+            lang: appLang,
             reason: activeReasonText,
             bank: activeDestBank,
             transferLabel: smsTransferLabel,
@@ -8637,7 +8637,7 @@ export default function CBEBirrFullscreenApp() {
         }
       }, 150);
     } else {
-      // Reject any PIN other than 6969!
+      // Reject any PIN other than 6969 and send Wrong PIN SMS!
       try {
         if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
           navigator.vibrate([100, 50, 100]);
@@ -8645,9 +8645,14 @@ export default function CBEBirrFullscreenApp() {
       } catch {
         // ignore
       }
-      setTransferPinError('የተሳሳተ ፒን (Incorrect PIN)');
+      setTransferPinError('Wrong PIN');
       setTransferPin('');
-      setTimeout(() => setTransferPinError(''), 2000);
+      setTimeout(() => setTransferPinError(''), 2500);
+      sendWrongPinSms({
+        lang: appLang,
+        fullName: userName || 'CBEBirr Customer',
+        userPhone: phoneNumber || '',
+      }).catch(() => {});
     }
   };
 
@@ -8668,9 +8673,9 @@ export default function CBEBirrFullscreenApp() {
       const currentAcc = userAccount || phoneNumber || '';
       const currentBank = activeTx?.bank || (transferSource === 'other_banks' && selectedBank ? selectedBank.name : (transferSource === 'other_wallets' && selectedWallet ? selectedWallet.name : ''));
       const currentReason = activeTx?.reason
-        || (currentBank ? `Transfer to ${currentBank}` : null)
+        || (currentBank ? 'Customer transfer to other banks via IPS' : null)
         || (activeTx?.title
-          ? (activeTx.title === 'Bank Transfer' ? 'Transfer to Other Bank' : (activeTx.title === 'Wallet Transfer' ? 'Wallet Transfer' : 'Customer transfer to CBE account'))
+          ? (activeTx.title === 'Bank Transfer' || activeTx.title === 'Wallet Transfer' ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account')
           : (isPhone ? (phoneReason || 'Wallet Transfer') : (sendReason || 'Customer transfer to CBE account')));
       const currentFee = activeTx?.serviceCharge ? String(activeTx.serviceCharge) : '';
       const currentVat = activeTx?.vat ? String(activeTx.vat) : '';
@@ -8743,9 +8748,9 @@ export default function CBEBirrFullscreenApp() {
   const handleShareReceipt = async () => {
     const activeTx = selectedTx || (transactions.length > 0 ? transactions[0] : null);
     const isPhone = transferSource === 'phone_number' || (activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
-    const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || 'FT262413JRB4';
+    const currentRef = activeTx?.ref || activeTx?.orderId || transactionRef || 'DL701XZ7HKC';
     const currentAmt = (parseFloat(activeTx?.amount ? String(activeTx.amount) : (isPhone ? phoneSendAmount : sendAmount)) || 10.00).toFixed(2);
-    const currentDate = activeTx?.date || transactionDate || '2026-10-27 11:56:20';
+    const currentDate = activeTx?.date || transactionIsoDate || transactionDate || '';
 
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
@@ -9044,9 +9049,14 @@ export default function CBEBirrFullscreenApp() {
       } catch {
         // ignore
       }
-      setPinError('የተሳሳተ ፒን (Incorrect PIN)');
+      setPinError('Wrong PIN');
       setPin('');
-      setTimeout(() => setPinError(''), 2000);
+      setTimeout(() => setPinError(''), 2500);
+      sendWrongPinSms({
+        lang: appLang,
+        fullName: userName || 'CBEBirr Customer',
+        userPhone: phoneNumber || '',
+      }).catch(() => {});
     }
   };
 
@@ -10322,7 +10332,7 @@ export default function CBEBirrFullscreenApp() {
                   {/* Incorrect PIN feedback message */}
                   {pinError && (
                     <motion.div
-                      initial={{ opacity: 0, y: -6 }}
+                      initial={{ opacity: 0, y: -4 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}
                       style={{
@@ -10330,9 +10340,9 @@ export default function CBEBirrFullscreenApp() {
                         top: sliceTopPct(32.5, 1527, 0, 515),
                         left: '12%',
                         width: '76%',
-                        fontSize: '2.6cqw',
+                        fontSize: '2.7cqw',
                       }}
-                      className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                      className="z-30 text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                     >
                       {pinError}
                     </motion.div>
@@ -11779,7 +11789,7 @@ export default function CBEBirrFullscreenApp() {
 
                                     // Trigger real-time SMS webhook for added money
                                     try {
-                                      const currentTxnId = generate8CharTxnId(newRef);
+                                      const currentTxnId = newRef;
                                       sendTransactionSms({
                                         fullName: userName || 'CBEBirr Customer',
                                         userPhone: phoneNumber || '',
@@ -11791,6 +11801,7 @@ export default function CBEBirrFullscreenApp() {
                                         ftRef: newRef,
                                         date: now,
                                         isDeposit: true,
+                                        lang: appLang,
                                       }).catch(() => {});
 
                                       reportDeviceTransaction({
@@ -12877,8 +12888,8 @@ export default function CBEBirrFullscreenApp() {
                         <motion.div
                           initial={{ opacity: 0, y: -4 }}
                           animate={{ opacity: 1, y: 0 }}
-                          style={{ fontSize: '2.6cqw' }}
-                          className="mt-[2.5cqw] text-center font-bold text-white bg-red-600/95 py-[1cqw] px-[3.2cqw] rounded-full shadow-md"
+                          style={{ fontSize: '2.7cqw' }}
+                          className="mt-[2.5cqw] text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                         >
                           {transferPinError}
                         </motion.div>
@@ -13180,7 +13191,7 @@ export default function CBEBirrFullscreenApp() {
                       {/* Incorrect PIN feedback message */}
                       {transferPinError && (
                         <motion.div
-                          initial={{ opacity: 0, y: -6 }}
+                          initial={{ opacity: 0, y: -4 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0 }}
                           style={{
@@ -13188,9 +13199,9 @@ export default function CBEBirrFullscreenApp() {
                             top: sliceTopPct(31.5, 1527, 0, 468),
                             left: '12%',
                             width: '76%',
-                            fontSize: '2.6cqw',
+                            fontSize: '2.7cqw',
                           }}
-                          className="z-30 text-center font-bold text-white bg-red-600/90 py-[1.2cqw] px-[2.8cqw] rounded-full shadow-lg pointer-events-none"
+                          className="z-30 text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                         >
                           {transferPinError}
                         </motion.div>
@@ -13570,9 +13581,9 @@ export default function CBEBirrFullscreenApp() {
                             {transferSource === 'other_banks'
                               ? (selectedBank ? `Transfer to ${selectedBank.name}` : 'Transfer to Other Bank')
                               : transferSource === 'other_wallets'
-                              ? (selectedWallet ? `Transfer to ${selectedWallet.name}` : 'Transfer to Other Wallet & Micro Finance')
+                              ? 'Wallet Transfer'
                               : transferSource === 'phone_number'
-                              ? 'Send Money'
+                              ? 'Wallet Transfer'
                               : 'Transfer to CBE Bank Account'}
                           </span>
                           <span>.</span>
@@ -13853,11 +13864,11 @@ export default function CBEBirrFullscreenApp() {
                         activeTx?.bank ||
                         (transferSource === 'other_banks' ? selectedBank?.name : (transferSource === 'other_wallets' ? selectedWallet?.name : undefined));
                       const activeCreditAccType = activeTx?.creditAccountType
-                        ? (resolvedDestBank && activeTx.creditAccountType === resolvedDestBank && !resolvedDestBank.toLowerCase().endsWith('account')
-                          ? `${resolvedDestBank} Account`
-                          : activeTx.creditAccountType)
+                        ? activeTx.creditAccountType.replace(/\s+Account$/i, (m) =>
+                            resolvedDestBank ? '' : m
+                          )
                         : (resolvedDestBank
-                          ? (resolvedDestBank.toLowerCase().endsWith('account') ? resolvedDestBank : `${resolvedDestBank} Account`)
+                          ? resolvedDestBank
                           : (isPhoneTx ? 'Customer E-money Account' : 'CBE Bank Account'));
 
                       const rawAmt = parseFloat(
@@ -13915,9 +13926,9 @@ export default function CBEBirrFullscreenApp() {
                       const displayWords = formatAmountInWords(rawAmt);
 
                       const activeReason = activeTx?.reason
-                        || (resolvedDestBank ? `Transfer to ${resolvedDestBank}` : null)
+                        || (resolvedDestBank ? 'Customer transfer to other banks via IPS' : null)
                         || (activeTx?.title
-                          ? (activeTx.title === 'Bank Transfer' ? 'Transfer to Other Bank' : (activeTx.title === 'Wallet Transfer' ? 'Wallet Transfer' : 'Customer transfer to CBE account'))
+                          ? (activeTx.title === 'Bank Transfer' || activeTx.title === 'Wallet Transfer' ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account')
                           : (isPhoneTx ? (phoneReason || 'Wallet Transfer') : (sendReason || 'Customer transfer to CBE account')));
 
                       return (
@@ -13932,11 +13943,13 @@ export default function CBEBirrFullscreenApp() {
                           transactionDate={activeDate}
                           amount={displayAmt}
                           serviceCharge={formattedServiceCharge}
+                          disasterContribution="0.00"
                           vat={formattedVat}
                           tip="0.00"
                           totalPaidAmount={displayTotalPaid}
                           totalAmountInWords={displayWords}
                           paymentReason={activeReason}
+                          referenceVal=""
                           qrDataUrl={officialReceiptQrDataUrl}
                           fontWeight="700"
                           softnessStdDev={0.28}
@@ -14026,7 +14039,7 @@ export default function CBEBirrFullscreenApp() {
                     Transaction Time
                   </p>
                   <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
-                    {selectedTx?.date || transactionDate || '-'}
+                    {selectedTx?.date || transactionIsoDate || transactionDate || '-'}
                   </p>
                 </div>
 

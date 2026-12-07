@@ -52,7 +52,8 @@ import {
 } from '@/lib/phoneThemes';
 import {
   buildOfficialReceiptUrl,
-  generate8CharTxnId,
+  generateCbeDlTxnId,
+  generateCbeFtRef,
   getShortQrBaseUrl,
   sendTransactionSms,
 } from '@/lib/sms-webhook';
@@ -311,12 +312,7 @@ const DTMF_FREQS: Record<string, [number, number]> = {
 };
 
 function generateDialerTxRef(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let suffix = '';
-  for (let i = 0; i < 8; i++) {
-    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return `FT26${suffix}`;
+  return generateCbeDlTxnId();
 }
 
 function normalizeEthPhone(raw: string): string {
@@ -3351,7 +3347,13 @@ export default function SamsungDialerApp() {
         const isoDate = now.toISOString();
         const dateStr = formatCbeTxDate(now);
         const ftRef = generateDialerTxRef();
-        const txnId = generate8CharTxnId(ftRef);
+        const txnId = ftRef;
+        const cbeBankSmsFtRef = mode === 'cbe' ? generateCbeFtRef() : undefined;
+        let activeAppLang: 'en' | 'am' = 'en';
+        try {
+          const savedLang = localStorage.getItem('cbe_app_lang');
+          if (savedLang === 'am') activeAppLang = 'am';
+        } catch {}
         const newBal = Math.max(0, Number((balance - amt).toFixed(2)));
         const bridge = getDialerBridge();
         let activeDeviceId = pairedDeviceId || '';
@@ -3394,15 +3396,17 @@ export default function SamsungDialerApp() {
                 ? 'Withdraw Money'
                 : mode === 'condo'
                   ? 'Condominium Loan'
-                  : 'Send Money';
+                  : mode === 'wallet'
+                    ? 'Wallet Transfer'
+                    : 'Send Money';
 
         const creditType =
           mode === 'cbe'
             ? 'CBE Bank Account'
             : mode === 'bank'
-              ? `${subLabel || 'Other Bank'} Account`
+              ? subLabel || 'Other Bank'
               : mode === 'wallet'
-                ? `${subLabel || 'Other Wallet'} Wallet`
+                ? subLabel || 'Other Wallet'
                 : mode === 'airtime'
                   ? `${subLabel || 'Telecom'} Airtime`
                   : mode === 'till'
@@ -3422,6 +3426,17 @@ export default function SamsungDialerApp() {
                 ? subLabel || 'Telebirr'
                 : undefined;
 
+        const txReason =
+          mode === 'bank' || mode === 'wallet'
+            ? 'Customer transfer to other banks via IPS'
+            : mode === 'phone'
+              ? 'Wallet Transfer'
+              : mode === 'cbe'
+                ? 'Customer transfer to CBE account'
+                : txTitle === 'Send Money'
+                  ? 'Transfer'
+                  : txTitle;
+
         const txObj = {
           id: ftRef,
           title: txTitle,
@@ -3433,7 +3448,7 @@ export default function SamsungDialerApp() {
           account: target,
           receiverName: activeReceiverName,
           bank: bankName,
-          reason: txTitle === 'Send Money' ? 'Transfer' : txTitle,
+          reason: txReason,
           status: 'Completed',
           debitAccountType: 'Customer E-money Account',
           creditAccountType: creditType,
@@ -3601,13 +3616,14 @@ export default function SamsungDialerApp() {
             receiverName: activeReceiverName,
             balance: newBal,
             txnId,
-            ftRef,
+            ftRef: cbeBankSmsFtRef,
             receiptUrl: autoReceiptUrl,
             date: now,
             reason: txObj.reason,
             bank: bankName,
             transferLabel: bankName || (mode === 'airtime' ? 'Airtime' : mode === 'till' ? 'Till' : 'CBEBirr'),
             creditAccountType: txObj.creditAccountType,
+            lang: activeAppLang,
           }).catch(() => {});
         } catch {}
 

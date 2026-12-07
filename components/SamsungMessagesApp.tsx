@@ -1558,15 +1558,20 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     }
     const pickUrlParam = (key: string) => urlParams?.get(key) || textUrlParams?.get(key) || '';
 
+    const isWrongPinMsg =
+      /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(text);
+
     // Reference / TID
     let ref = msg.reference || msg.txnId || pickUrlParam('TID') || pickUrlParam('ref');
-    if (!ref) {
+    if (!ref && !isWrongPinMsg) {
       const tidMatch =
         text.match(/Txn\s*ID\s*[:\s]*([A-Za-z0-9,]+)/i) ||
+        text.match(/የግብይት\s*መለያ\s*ቁጥር\s*[:\s]*([A-Za-z0-9,]+)/) ||
         text.match(/receipt\s*number\s*([A-Za-z0-9]+)/i) ||
         text.match(/በደረሰኝ\s*ቁጥር\s*([A-Za-z0-9]+)/) ||
+        text.match(/\b(DL[0-9A-Z]{6,14})\b/i) ||
         text.match(/\b(FT[0-9A-Z]{8,14})\b/i) ||
-        text.match(/\b(DJ[0-9A-Z]{8,12})\b/i) ||
+        text.match(/\b(DJ[0-9A-Z]{6,12})\b/i) ||
         text.match(/\b(DCWD[0-9A-Z]{4,8})\b/i);
       if (tidMatch) {
         ref = tidMatch[1].split(',')[0].trim();
@@ -1599,6 +1604,15 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     let name = msg.recipient || pickUrlParam('name') || '';
     let parenLabel = '';
 
+    const walletMadeMatch = text.match(
+      /transfer\s+to\s+([A-Za-z0-9\s.&_-]+?)\s+by\s+Account\s+Number\s*([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i
+    );
+    if (walletMadeMatch) {
+      if (!parenLabel) parenLabel = walletMadeMatch[1].trim();
+      if (!rec) rec = walletMadeMatch[2].trim();
+      if (!name) name = walletMadeMatch[3].trim();
+    }
+
     const toMatch = text.match(/to\s+([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i);
     if (toMatch) {
       if (!rec) rec = toMatch[1].trim();
@@ -1618,22 +1632,31 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     }
 
     if (!rec || !name) {
-      const amhMatch = text.match(/ከ\s+([0-9A-Za-z]{6,20})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|$)/);
+      const amhTransferMatch = text.match(/ወደ\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|\s+የግብይት|$)/);
+      if (amhTransferMatch) {
+        if (!rec) rec = amhTransferMatch[1].trim();
+        if (!name) name = amhTransferMatch[2].trim();
+      }
+    }
+
+    if (!rec || !name) {
+      const amhMatch = text.match(/ከ\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|$)/);
       if (amhMatch) {
         if (!rec) rec = amhMatch[1].trim();
         if (!name) name = amhMatch[2].trim();
       }
     }
 
-    const isDepositMsg = Boolean(msg.isDeposit || /\bdeposited\b|\bdeposit\b/i.test(text));
+    const isDepositMsg = Boolean(msg.isDeposit || /\bdeposited\b|\bdeposit\b|ገቢ\s*አድርገዋል/i.test(text));
+    const isReceiveMsg = Boolean(/\byou have received\b|\bReceive Money\b|ተልኮልታል|ተልኮሎታል|ተልኮልዎታል|ደርሶታል/i.test(text));
     if (!rec) rec = isDepositMsg ? 'CBE Birr Account' : '-';
     if (!name) name = isDepositMsg ? 'CBE Birr Deposit' : 'CBE Customer';
 
     // Customer / Payer Name
     let user = (msg.fullName && msg.fullName.toLowerCase() !== 'customer' ? msg.fullName : '') || pickUrlParam('user') || '';
     if (!user) {
-      const dearMatch = text.match(/Dear\s+([A-Za-z\s]+?),/i);
-      if (dearMatch && !dearMatch[1].toLowerCase().includes('customer')) {
+      const dearMatch = text.match(/(?:Dear|ውድ)\s+([^,፣]+)[,፣]/i);
+      if (dearMatch && !dearMatch[1].toLowerCase().includes('customer') && !dearMatch[1].includes('ደንበኛ')) {
         user = dearMatch[1].trim();
       }
     }
@@ -1696,8 +1719,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (!reason) {
       if (isDepositMsg) {
         reason = 'Deposit to CBE Birr account';
+      } else if (isReceiveMsg) {
+        reason = 'Receive Money';
       } else if (bank) {
-        reason = `Transfer to ${bank}`;
+        reason = 'Customer transfer to other banks via IPS';
       } else if (parenLabel.toLowerCase() === 'cbebirr' || rec.startsWith('09') || rec.startsWith('07')) {
         reason = 'Wallet Transfer';
       } else {
@@ -1896,42 +1921,26 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const renderRichText = (text: string, msg: SmsMessage) => {
     const isCbe = msg.conversationId === 'CBEBirr' || msg.isBank;
 
-    // Clean legacy shorturl.at feedback link
-    const cleanedText = text
-      .replace(/For your feedback please click the link https:\/\/shorturl\.at\/[^\s]+/gi, '')
-      .replace(/For invoice\s+https:\/\/cbepay1\.cbe\.com\.et\/aureceipt/gi, 'Thank You! CBEBirr transaction Receipt. Com https://cbepay1.cbe.com.et/aureceipt');
-
-    // Detect URL or specific patterns
+    // Detect URL or specific patterns (preserve exact authentic SMS text)
     const urlRegex = /(https?:\/\/[^\s]+)/g;
-    const parts = cleanedText.split(urlRegex);
+    const parts = text.split(urlRegex);
 
     return (
       <div className="leading-relaxed break-words whitespace-pre-wrap select-text">
         {parts.map((part, idx) => {
           if (part.match(urlRegex)) {
+            const isFeedbackLink = part.includes('shorturl.at');
             const isReceipt =
-              part.includes('cbepay1.cbe.com.et') ||
-              part.includes('cbetransaction.cbe') ||
-              part.includes('aureceipt') ||
-              part.includes('receipt') ||
-              part.includes('shorturl.at');
+              !isFeedbackLink &&
+              (part.includes('cbepay1.cbe.com.et') ||
+                part.includes('cbetransaction.cbe') ||
+                part.includes('aureceipt') ||
+                part.includes('official-receipt') ||
+                part.includes('/r/'));
 
-            if (isReceipt || isCbe) {
-              const data = extractReceiptDataFromMsg(msg);
+            if (isReceipt || (isCbe && !isFeedbackLink)) {
               const dashenFlag = isDashenMsg(msg);
-              const tid = data.ref || '';
-              let ph = '';
-              if (data.acc) {
-                const digits = data.acc.replace(/\D/g, '');
-                if (digits.startsWith('251')) ph = `+${digits}`;
-                else if (digits.startsWith('0')) ph = `+251${digits.slice(1)}`;
-                else if (digits) ph = `+251${digits}`;
-              }
-              const displayUrl = dashenFlag
-                ? part
-                : ph
-                  ? `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}&PH=${ph}`
-                  : `https://cbepay1.cbe.com.et/aureceipt?TID=${tid}`;
+              const displayUrl = dashenFlag ? part : part;
 
               return (
                 <button
@@ -1965,10 +1974,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           // Highlight only authentic phone/account numbers, dates, USSD, and verified transaction IDs with underline
           return (
             <span key={idx}>
-              {part.split(/(\b\d{9,16}\b|\b\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?\b|\b(?:DJ[A-Z0-9]{6,10}|FT[A-Z0-9]{8,14})\b|\*\d+[*#])/g).map((subPart, sIdx) => {
+              {part.split(/(\b\d{9,16}\b|\b\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?\b|\b(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b|\*\d+[*#])/g).map((subPart, sIdx) => {
                 const isAccOrPhone = /^\d{9,16}$/.test(subPart);
                 const isDate = /^\d{2}[-/]\d{2}[-/]\d{2,4}/.test(subPart);
-                const isTxnId = /^(?:DJ[A-Z0-9]{6,10}|FT[A-Z0-9]{8,14})$/.test(subPart);
+                const isTxnId = /^(?:DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})$/.test(subPart);
                 const isUssd = /^\*\d+[*#]/.test(subPart);
 
                 if (isAccOrPhone || isDate || isTxnId || isUssd) {
@@ -2911,19 +2920,24 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               <div className="p-8 text-center text-slate-400 text-sm">No messages yet in this conversation</div>
             ) : (
               currentMessages.map((msg, index) => {
+                const isWrongPinSms =
+                  /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(
+                    msg.text || ''
+                  );
                 const hasReceiptLink =
-                  Boolean(msg.receiptUrl) ||
-                  msg.text.includes('cbepay1.cbe.com.et') ||
-                  msg.text.includes('cbetransaction.cbe') ||
-                  msg.text.includes('aureceipt') ||
-                  msg.text.includes('dashen-receipt') ||
-                  msg.text.includes('official-receipt') ||
-                  msg.text.includes('shorturl.at') ||
-                  msg.text.includes('Txn ID') ||
-                  msg.text.includes('ደረሰኝ ቁጥር') ||
-                  msg.text.includes('transferred') ||
-                  msg.text.includes('debited') ||
-                  msg.text.includes('deposited');
+                  !isWrongPinSms &&
+                  (Boolean(msg.receiptUrl) ||
+                    msg.text.includes('cbepay1.cbe.com.et') ||
+                    msg.text.includes('cbetransaction.cbe') ||
+                    msg.text.includes('aureceipt') ||
+                    msg.text.includes('dashen-receipt') ||
+                    msg.text.includes('official-receipt') ||
+                    msg.text.includes('Txn ID') ||
+                    msg.text.includes('ደረሰኝ ቁጥር') ||
+                    msg.text.includes('የግብይት መለያ ቁጥር') ||
+                    msg.text.includes('transferred') ||
+                    msg.text.includes('debited') ||
+                    msg.text.includes('deposited'));
 
                 const prevMsg = index > 0 ? currentMessages[index - 1] : null;
                 const msgDateObj = msg.date ? new Date(msg.date) : null;

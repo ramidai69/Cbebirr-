@@ -33,8 +33,9 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   const rec = data.rec || '-';
   const recName = data.name || '';
   const date = data.date || '-';
-  const reason = data.reason || 'Customer transfer to CBE account';
   const bank = data.bank || '';
+  const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
+  const reason = data.reason || (cleanDestBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
   const sc = data.serviceCharge && parseFloat(data.serviceCharge) > 0 ? parseFloat(data.serviceCharge).toFixed(2) : '0.00';
   const vat = data.vat && parseFloat(data.vat) > 0 ? parseFloat(data.vat).toFixed(2) : '0.00';
   const total = data.totalPaid && parseFloat(data.totalPaid) > 0 ? parseFloat(data.totalPaid).toFixed(2) : formattedAmt;
@@ -42,10 +43,9 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
   const words = amountToWords(amtNum);
 
   const debitAccountText = acc ? `${acc} - ${user}` : user;
-  const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
   const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
   const creditLabel = cleanDestBank
-    ? (cleanDestBank.toLowerCase().endsWith('account') ? cleanDestBank : `${cleanDestBank} Account`)
+    ? cleanDestBank
     : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
   const creditAccountText = `${rec} - ${creditLabel}`;
 
@@ -185,7 +185,6 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         ctx.fillText('Transaction Status', 13, 927);
         ctx.fillText('Completed', 887, 927);
         ctx.fillText('Reference', 13, 960);
-        ctx.fillText('ok :', 887, 960);
 
         // Section 2 Heading & Table Headers
         ctx.fillStyle = '#ffffff';
@@ -206,20 +205,25 @@ export async function generateClientReceiptPdf(data: ReceiptData): Promise<{ blo
         ctx.fillText(date, 604, 1156);
         ctx.fillText(formattedAmt, 1118, 1156);
 
-        ctx.fillText('Paid amount', 887, 1222);
-        ctx.fillText(formattedAmt, 1103, 1222);
+        ctx.fillText('Paid amount', 887, 1196);
+        ctx.fillText(formattedAmt, 1188, 1196);
 
-        ctx.fillText('Service Charge', 887, 1256);
-        ctx.fillText(sc, 1103, 1256);
+        ctx.fillText('Service Charge', 887, 1228);
+        ctx.fillText(sc, 1188, 1228);
+
+        ctx.font = `700 18.2px ${baseFontStack}`;
+        ctx.fillText('Disaster Response Contribution', 887, 1260);
+        ctx.font = `700 22.2px ${baseFontStack}`;
+        ctx.fillText('0.00', 1188, 1260);
 
         ctx.fillText('VAT', 887, 1292);
-        ctx.fillText(vat, 1103, 1292);
+        ctx.fillText(vat, 1188, 1292);
 
-        ctx.fillText('Tip', 887, 1330);
-        ctx.fillText('0.00', 1103, 1330);
+        ctx.fillText('Tip', 887, 1324);
+        ctx.fillText('0.00', 1188, 1324);
 
-        ctx.fillText('Total Paid Amount', 887, 1364);
-        ctx.fillText(total, 1103, 1364);
+        ctx.fillText('Total Paid Amount', 887, 1356);
+        ctx.fillText(total, 1188, 1356);
 
         // Bottom Summary
         ctx.fillText('Total Amount in word', 13, 1400);

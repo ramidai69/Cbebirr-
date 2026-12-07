@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isValidServerDeviceId, smsStore } from '@/lib/sms-store';
 import {
   formatCbeDateTime,
+  formatCbeShortDateTime,
   formatCbeAmount,
-  generate8CharTxnId,
+  generateCbeDlTxnId,
   buildOfficialReceiptUrl,
+  buildCbeSmsText,
 } from '@/lib/sms-webhook';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +32,18 @@ export async function POST(req: NextRequest) {
     const recipient = body.recipient || body.receiverName || 'CBE Customer';
     const recipientAccount = body.recipientAccount || body.receiverAccount || '';
     const senderPhone = body.userPhone || body.phone || '';
-    const txnId = body.txnId ? body.txnId.toUpperCase() : generate8CharTxnId(body.reference);
-    const dateTimeStr = formatCbeDateTime(body.date);
+    const isWrongPin = !!body.isWrongPin;
     const isDeposit = !!body.isDeposit;
+    const lang: 'en' | 'am' = body.lang === 'am' ? 'am' : 'en';
+    const txnId = isWrongPin
+      ? ''
+      : body.txnId
+        ? String(body.txnId).toUpperCase()
+        : body.reference
+          ? String(body.reference).toUpperCase()
+          : generateCbeDlTxnId();
+    const dateTimeStr = formatCbeDateTime(body.date);
+    const shortDateTimeStr = formatCbeShortDateTime(body.date);
 
     const destBank =
       body.destBank ||
@@ -42,20 +53,20 @@ export async function POST(req: NextRequest) {
       (body.transferLabel && String(body.transferLabel).trim()) || destBank || (isPhoneRec ? 'CBEBirr' : 'CBE');
     const reasonText =
       body.reason ||
-      (isDeposit
-        ? 'Deposit to CBE Birr'
-        : destBank
-        ? `Transfer to ${destBank}`
-        : isPhoneRec
-        ? 'Wallet Transfer'
-        : 'Customer transfer to CBE account');
+      (isWrongPin
+        ? 'Invalid PIN attempt'
+        : isDeposit
+          ? 'Deposit to CBE Birr'
+          : destBank || isPhoneRec
+            ? 'Customer transfer to other banks via IPS'
+            : 'Customer transfer to CBE account');
 
     const serviceCharge = body.serviceCharge ? String(body.serviceCharge) : undefined;
     const vat = body.vat ? String(body.vat) : undefined;
     const totalPaid = body.totalPaid ? String(body.totalPaid) : undefined;
 
-    let receiptUrl = body.receiptUrl;
-    if (!receiptUrl) {
+    let receiptUrl = isWrongPin ? '' : body.receiptUrl;
+    if (!receiptUrl && !isWrongPin) {
       receiptUrl = buildOfficialReceiptUrl(
         txnId,
         senderPhone,
@@ -74,11 +85,26 @@ export async function POST(req: NextRequest) {
 
     let text = body.text;
     if (!text) {
-      if (isDeposit) {
-        text = `Dear Customer, you have deposited ${amount}Br. into your CBE Birr account on ${dateTimeStr} with receipt number ${txnId}. Your current balance is ${balance}Br. Thank you!`;
-      } else {
-        text = `Dear ${fullName}, you have successfully transferred ${amount},Br. to ${recipientAccount} - ${recipient} (${transferLabel}) on ${dateTimeStr}.Txn ID ${txnId}.Your balance is ${balance} Br.Thank You! CBEBirr transaction Receipt. Com ${receiptUrl}`;
-      }
+      text = buildCbeSmsText({
+        fullName,
+        amount,
+        receiverAccount: recipientAccount,
+        receiverName: recipient,
+        dateTimeStr,
+        shortDateTimeStr,
+        txnId,
+        ftRef: body.ftRef,
+        balance,
+        receiptUrl,
+        isDeposit,
+        isWrongPin,
+        lang,
+        userPhone: senderPhone,
+        transferLabel,
+        bank: destBank,
+        serviceCharge,
+        vat,
+      });
     }
 
     const created = await smsStore.addMessageAsync({
@@ -86,15 +112,15 @@ export async function POST(req: NextRequest) {
       senderName: bank,
       conversationId: bank,
       text,
-      amount,
-      balance,
-      recipient,
-      recipientAccount,
+      amount: isWrongPin ? '0.00' : amount,
+      balance: isWrongPin ? '' : balance,
+      recipient: isWrongPin ? '' : recipient,
+      recipientAccount: isWrongPin ? '' : recipientAccount,
       fullName,
       userPhone: senderPhone || undefined,
-      serviceCharge,
-      vat,
-      totalPaid,
+      serviceCharge: isWrongPin ? undefined : serviceCharge,
+      vat: isWrongPin ? undefined : vat,
+      totalPaid: isWrongPin ? undefined : totalPaid,
       txnId,
       reference: body.reference || txnId,
       receiptUrl,

@@ -2120,7 +2120,7 @@
             <text x="6.5" y="463.5">Transaction Status</text>
             <text x="443.5" y="463.5">Completed</text>
             <text x="6.5" y="480">Reference</text>
-            <text x="443.5" y="480">ok :</text>
+            <text x="443.5" y="480"></text>
 
             <text x="328.5" y="512.5" fill="#ffffff" font-size="12.5" font-weight="700" text-anchor="middle">Transaction Details</text>
             <g fill="#ffffff" font-size="12.2" font-weight="700">
@@ -2129,20 +2129,22 @@
               <text x="542.5" y="546">Amount</text>
             </g>
 
-            <text id="rc-tbl-ref" x="19.5" y="578">FT263027RY7L</text>
+            <text id="rc-tbl-ref" x="19.5" y="578">DL701XZ7HKC</text>
             <text id="rc-tbl-date" x="302" y="578">29-10-2026 12:40:02</text>
             <text id="rc-tbl-amt" x="559" y="578" text-anchor="start">300.00</text>
 
-            <text x="443.5" y="611">Paid amount</text>
-            <text id="rc-paid-amt" x="551.5" y="611" text-anchor="start">300.00</text>
-            <text x="443.5" y="628">Service Charge</text>
-            <text id="rc-fee" x="551.5" y="628" text-anchor="start">0.00</text>
+            <text x="443.5" y="598">Paid amount</text>
+            <text id="rc-paid-amt" x="594" y="598" text-anchor="end">300.00</text>
+            <text x="443.5" y="614">Service Charge</text>
+            <text id="rc-fee" x="594" y="614" text-anchor="end">0.00</text>
+            <text x="443.5" y="630" font-size="9.1">Disaster Response Contribution</text>
+            <text x="594" y="630" text-anchor="end">0.00</text>
             <text x="443.5" y="646">VAT</text>
-            <text id="rc-vat" x="551.5" y="646" text-anchor="start">0.00</text>
-            <text x="443.5" y="665">Tip</text>
-            <text x="551.5" y="665" text-anchor="start">0.00</text>
-            <text x="443.5" y="682">Total Paid Amount</text>
-            <text id="rc-total-amt" x="551.5" y="682" text-anchor="start">300.00</text>
+            <text id="rc-vat" x="594" y="646" text-anchor="end">0.00</text>
+            <text x="443.5" y="662">Tip</text>
+            <text x="594" y="662" text-anchor="end">0.00</text>
+            <text x="443.5" y="678">Total Paid Amount</text>
+            <text id="rc-total-amt" x="594" y="678" text-anchor="end">300.00</text>
 
             <text x="6.5" y="700">Total Amount in word</text>
             <text id="rc-words" x="185.5" y="700" font-size="10.9">Three Hundred ETB and zero Cents .</text>
@@ -3739,7 +3741,8 @@
 
       html = html.replace(/(?:\+?251\d{9}|09\d{8}|07\d{8}|1000\d{7,11})/g, m => `<span class="${blueClass}">${m}</span>`);
       html = html.replace(/\b\d{2}[-\/]\d{2}[-\/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?\b/g, m => `<span class="${linkClass}">${m}</span>`);
-      html = html.replace(/(Txn\s*ID\s+|receipt\s+number\s+|Ref(?:erence)?\s*)([A-Z0-9]{6,16})/gi, (all, prefix, code) => `${prefix}<span class="${linkClass}">${code}</span>`);
+      html = html.replace(/\b(DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b/g, m => `<span class="${linkClass}">${m}</span>`);
+      html = html.replace(/(Txn\s*ID\s+|receipt\s+number\s+|Ref(?:erence)?\s*|በደረሰኝ\s*ቁጥር\s*|የግብይት\s*መለያ\s*ቁጥር\s*)([A-Z0-9]{6,16})/gi, (all, prefix, code) => `${prefix}<span class="${linkClass}">${code}</span>`);
       if (!isFullView) {
         html = html.replace(/([\d,]+\.\d{2}\s*,?\s*Br\.?)/gi, m => `<span class="blue-link">${m}</span>`);
       }
@@ -4709,8 +4712,13 @@
           if (!isNaN(idMs) && idMs > 1700000000000) msgMs = idMs;
         }
 
-        const txnMatch = rawText.match(/(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?)\s*([A-Z0-9]{6,20})/i);
-        const txnId = item.txnId || item.reference || (txnMatch ? txnMatch[1] : null);
+        const isWrongPinText = /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(rawText);
+        const txnMatch = isWrongPinText ? null : (
+          rawText.match(/(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?|በደረሰኝ\s*ቁጥር|የግብይት\s*መለያ\s*ቁጥር)\s*[:\s]*([A-Z0-9,]{6,32})/i) ||
+          rawText.match(/\b(DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b/i)
+        );
+        const extractedTxnToken = txnMatch ? txnMatch[1].split(',')[0].trim() : null;
+        const txnId = isWrongPinText ? null : (item.txnId || item.reference || extractedTxnToken);
         const nativeId = item.id ? String(item.id) : null;
         const desc = resolveConversationDescriptor(address, rawText, item, sourceTag);
 
@@ -4825,7 +4833,7 @@
         if (alreadyExists) return;
 
         const isOut = item.type === 'sent' || !!item.isOutgoing;
-        const hasReceiptFlag = !!(receiptUrl || (urlMatch && isReceiptUrl(urlMatch[0])) || (desc.isBanking && (rawText.includes('cbepay') || (txnId && rawText.toLowerCase().includes('transferred')))));
+        const hasReceiptFlag = !isWrongPinText && !!(receiptUrl || (urlMatch && isReceiptUrl(urlMatch[0])) || (desc.isBanking && (rawText.includes('cbepay') || (txnId && (rawText.toLowerCase().includes('transferred') || rawText.includes('አስተላልፈዋል') || rawText.includes('ገቢ አድርገዋል') || rawText.includes('ተልኮልታል'))))));
 
         const newMsg = {
           nativeId: nativeId,
@@ -5096,20 +5104,25 @@
           text.match(/deposited\s*([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i) ||
           text.match(/made\s*([\d,]+(?:\.\d{1,2})?)\s*Br/i) ||
           text.match(/([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i);
+        const walletM = text.match(/transfer\s+to\s+([A-Za-z0-9\s.&_-]+?)\s+by\s+Account\s+Number\s*([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i);
         const recM =
           text.match(/to\s+([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i) ||
           text.match(/from\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|$)/i) ||
           text.match(/Account\s*Number\s*([0-9A-Za-z]{6,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i) ||
-          text.match(/ከ\s+([0-9A-Za-z]{6,20})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|$)/);
+          text.match(/ወደ\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|\s+የግብይት|$)/) ||
+          text.match(/ከ\s+([0-9A-Za-z]{5,24})\s*[-–]\s*(.+?)(?=\s+በቀን|\.(?=\s|$)|\s+በደረሰኝ|$)/);
         const dateM =
           text.match(/on\s+(\d{2}[-/]\d{2}[-/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?)/i) ||
           text.match(/በቀን\s+(\d{2}[-/]\d{2}[-/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?)/);
         const txnM =
-          text.match(/Txn\s*ID\s*[:\s]*([A-Z0-9]+)/i) ||
+          text.match(/Txn\s*ID\s*[:\s]*([A-Z0-9,]+)/i) ||
+          text.match(/የግብይት\s*መለያ\s*ቁጥር\s*[:\s]*([A-Z0-9,]+)/i) ||
           text.match(/receipt\s+number\s+([A-Z0-9]+)/i) ||
           text.match(/በደረሰኝ\s*ቁጥር\s*([A-Z0-9]+)/i) ||
-          text.match(/\b(FT[0-9A-Z]{8,14})\b/i);
-        const custM = text.match(/^Dear\s+([^,]+),/i);
+          text.match(/\b(DL[0-9A-Z]{6,14})\b/i) ||
+          text.match(/\b(FT[0-9A-Z]{8,14})\b/i) ||
+          text.match(/\b(DJ[0-9A-Z]{6,12})\b/i);
+        const custM = text.match(/^(?:Dear|ውድ)\s+([^,፣]+)[,፣]/i);
 
         const amtRaw =
           (msg?.amount && String(msg.amount).trim()) ||
@@ -5123,28 +5136,28 @@
           (msg?.txnId && String(msg.txnId).trim()) ||
           pickParamVal('TID') ||
           pickParamVal('ref') ||
-          (txnM ? txnM[1].trim() : '');
+          (txnM ? txnM[1].split(',')[0].trim() : '');
 
         const orderId = pickParamVal('orderId') || ref;
 
-        const isDepositMsg = /\bdeposited\b|\bdeposit\b/i.test(text);
-        const isReceiveMsg = /\byou have received\b|\bReceive Money\b/i.test(text);
+        const isDepositMsg = /\bdeposited\b|\bdeposit\b|ገቢ\s*አድርገዋል/i.test(text);
+        const isReceiveMsg = /\byou have received\b|\bReceive Money\b|ተልኮልታል|ተልኮሎታል|ተልኮልዎታል|ደርሶታል/i.test(text);
         const recAcc =
           (msg?.recipientAccount && String(msg.recipientAccount).trim()) ||
           pickParamVal('rec') ||
-          (recM ? recM[1].trim() : (isDepositMsg ? 'CBE Birr Account' : '-'));
+          (walletM ? walletM[2].trim() : (recM ? recM[1].trim() : (isDepositMsg ? 'CBE Birr Account' : '-')));
         const recName =
           (msg?.recipient && String(msg.recipient).trim()) ||
           pickParamVal('name') ||
-          (recM ? recM[2].trim() : (isDepositMsg ? 'CBE Birr Deposit' : 'CBE Customer'));
-        const parenLabel = (recM && recM[3] ? recM[3].trim() : '') || (msg?.transferLabel ? String(msg.transferLabel).trim() : '');
+          (walletM ? walletM[3].trim() : (recM ? recM[2].trim() : (isDepositMsg ? 'CBE Birr Deposit' : 'CBE Customer')));
+        const parenLabel = (walletM && walletM[1] ? walletM[1].trim() : '') || (recM && recM[3] ? recM[3].trim() : '') || (msg?.transferLabel ? String(msg.transferLabel).trim() : '');
 
         let custName =
           (msg?.fullName && String(msg.fullName).trim() && String(msg.fullName).trim().toLowerCase() !== 'customer'
             ? String(msg.fullName).trim().toUpperCase()
             : '') ||
           (pickParamVal('user') ? pickParamVal('user').trim().toUpperCase() : '') ||
-          ((custM && custM[1].trim().toLowerCase() !== 'customer') ? custM[1].trim().toUpperCase() : '');
+          ((custM && custM[1].trim().toLowerCase() !== 'customer' && !custM[1].includes('ደንበኛ')) ? custM[1].trim().toUpperCase() : '');
         if (!custName) {
           try {
             const cachedName = localStorage.getItem('cbebirr_user_name');
@@ -5205,7 +5218,7 @@
             : (isReceiveMsg
               ? 'Receive Money'
               : (destBank
-                ? 'Transfer to ' + destBank
+                ? 'Customer transfer to other banks via IPS'
                 : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account'))));
 
         const qrBaseOrigin = 'https://cbebirrplusbank.vercel.app';

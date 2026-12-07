@@ -36,7 +36,8 @@ export async function GET(req: NextRequest) {
     }
     const userAcc = rawAcc;
     const bank = searchParams.get('bank') || (stored && stored.bank) || '';
-    const reason = searchParams.get('reason') || (stored && stored.reason) || 'Customer transfer to CBE account';
+    const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
+    const reason = searchParams.get('reason') || (stored && stored.reason) || (cleanDestBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
     const format = searchParams.get('format') || 'pdf';
     const inline = searchParams.get('inline') === '1' || searchParams.get('inline') === 'true';
 
@@ -49,11 +50,10 @@ export async function GET(req: NextRequest) {
     const vatParam = searchParams.get('vat') || (stored && stored.vat);
     const totalPaidParam = searchParams.get('totalPaid') || (stored && stored.totalPaidAmount);
 
-    const cleanDestBank = bank && !/^(all banks|cbebirr|cbe birr|cbe)$/i.test(bank.trim()) ? bank.trim() : '';
     const isBankOrWallet =
       Boolean(cleanDestBank) ||
       Boolean(feeParam && parseFloat(String(feeParam)) > 0) ||
-      (reason && (reason.toLowerCase().includes('bank') || reason.toLowerCase().includes('wallet')));
+      (reason && (reason.toLowerCase().includes('bank') || reason.toLowerCase().includes('wallet') || reason.toLowerCase().includes('ips')));
 
     let serviceCharge = '0.00';
     let vatAmount = '0.00';
@@ -99,7 +99,7 @@ export async function GET(req: NextRequest) {
     const debitAccountText = userAcc ? `${userAcc} - ${upperUser}` : upperUser;
     const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
     const creditLabel = cleanDestBank
-      ? (cleanDestBank.toLowerCase().endsWith('account') ? cleanDestBank : `${cleanDestBank} Account`)
+      ? cleanDestBank
       : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
     const creditAccountText = `${rec} - ${creditLabel}`;
 
@@ -213,7 +213,6 @@ export async function GET(req: NextRequest) {
           <text x="887" y="927">Completed</text>
 
           <text x="13" y="960">Reference</text>
-          <text x="887" y="960">ok :</text>
 
           <text x="657" y="1025" fill="#ffffff" font-size="25" font-weight="700" text-anchor="middle">Transaction Details</text>
 
@@ -227,20 +226,23 @@ export async function GET(req: NextRequest) {
           <text x="604" y="1156">${escapeXml(date)}</text>
           <text x="1118" y="1156" text-anchor="start">${escapeXml(formattedAmt)}</text>
 
-          <text x="887" y="1222">Paid amount</text>
-          <text x="1103" y="1222" text-anchor="start">${escapeXml(formattedAmt)}</text>
+          <text x="887" y="1196">Paid amount</text>
+          <text x="1188" y="1196" text-anchor="start">${escapeXml(formattedAmt)}</text>
 
-          <text x="887" y="1256">Service Charge</text>
-          <text x="1103" y="1256" text-anchor="start">${escapeXml(serviceCharge)}</text>
+          <text x="887" y="1228">Service Charge</text>
+          <text x="1188" y="1228" text-anchor="start">${escapeXml(serviceCharge)}</text>
+
+          <text x="887" y="1260" font-size="18.2">Disaster Response Contribution</text>
+          <text x="1188" y="1260" text-anchor="start">0.00</text>
 
           <text x="887" y="1292">VAT</text>
-          <text x="1103" y="1292" text-anchor="start">${escapeXml(vatAmount)}</text>
+          <text x="1188" y="1292" text-anchor="start">${escapeXml(vatAmount)}</text>
 
-          <text x="887" y="1330">Tip</text>
-          <text x="1103" y="1330" text-anchor="start">0.00</text>
+          <text x="887" y="1324">Tip</text>
+          <text x="1188" y="1324" text-anchor="start">0.00</text>
 
-          <text x="887" y="1364">Total Paid Amount</text>
-          <text x="1103" y="1364" text-anchor="start">${escapeXml(totalPaid)}</text>
+          <text x="887" y="1356">Total Paid Amount</text>
+          <text x="1188" y="1356" text-anchor="start">${escapeXml(totalPaid)}</text>
 
           <text x="13" y="1400">Total Amount in word</text>
           ${wordsLines.map((line, i) => `<text x="371" y="${1400 + i * 23}" font-size="${line.length > 52 ? 19.6 : 21.8}">${escapeXml(line)}</text>`).join('')}

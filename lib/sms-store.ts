@@ -112,13 +112,7 @@ class SmsStore {
       senderName = 'CBEBirr';
     }
 
-    let cleanedText = String(raw.text || '')
-      .replace(/For your feedback please click the link https:\/\/shorturl\.at\/[^\s]+/gi, '')
-      .replace(
-        /For invoice\s+https:\/\/cbepay1\.cbe\.com\.et\/aureceipt/gi,
-        'Thank You! CBEBirr transaction Receipt. Com https://cbepay1.cbe.com.et/aureceipt'
-      )
-      .trim();
+    let cleanedText = String(raw.text || '').trim();
 
     if (!cleanedText) return null;
 
@@ -659,7 +653,12 @@ class SmsStore {
       createdAt: typeof msgInput.createdAt === 'number' ? msgInput.createdAt : refDate.getTime(),
     };
 
-    if (newMsg.txnId) {
+    const isWrongPinMsg =
+      /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(
+        newMsg.text || ''
+      );
+
+    if (newMsg.txnId && !isWrongPinMsg) {
       try {
         const existingReceipt = getReceipt(newMsg.txnId);
         const hasExactSavedReceipt =
@@ -694,10 +693,10 @@ class SmsStore {
             acc: parsedAcc,
             bank: extractedDestBank,
             reason: newMsg.isDeposit
-              ? 'Deposit to CBE Birr'
+              ? 'Deposit to CBE Birr account'
               : newMsg.reason ||
                 (extractedDestBank
-                  ? `Transfer to ${extractedDestBank}`
+                  ? 'Customer transfer to other banks via IPS'
                   : isPhoneRec
                   ? 'Wallet Transfer'
                   : 'Customer transfer to CBE account'),
@@ -723,7 +722,7 @@ class SmsStore {
             reason:
               newMsg.reason ||
               existingReceipt.reason ||
-              (extractedDestBank ? `Transfer to ${extractedDestBank}` : 'Wallet Transfer'),
+              (extractedDestBank ? 'Customer transfer to other banks via IPS' : 'Wallet Transfer'),
           });
         }
       } catch {}
@@ -739,8 +738,12 @@ class SmsStore {
     await this.syncFromFirestoreIfAvailable();
     const created = this.addMessage(msgInput);
 
+    const isWrongPinCreated =
+      /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(
+        created.text || ''
+      );
     let receiptPromise: Promise<unknown> = Promise.resolve();
-    if (created.txnId && created.isBank) {
+    if (created.txnId && created.isBank && !isWrongPinCreated) {
       let parsedAcc = created.userPhone || '';
       if (!parsedAcc && created.receiptUrl) {
         try {
@@ -765,10 +768,10 @@ class SmsStore {
         acc: parsedAcc,
         bank: extractedDestBank,
         reason: created.isDeposit
-          ? 'Deposit to CBE Birr'
+          ? 'Deposit to CBE Birr account'
           : created.reason ||
             (extractedDestBank
-              ? `Transfer to ${extractedDestBank}`
+              ? 'Customer transfer to other banks via IPS'
               : isPhoneRec
               ? 'Wallet Transfer'
               : 'Customer transfer to CBE account'),
