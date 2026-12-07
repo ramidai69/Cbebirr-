@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
 import { jsPDF } from 'jspdf';
-import opentype from 'opentype.js';
+import { parse as parseOpentypeFont, type Font as OpentypeFont } from 'opentype.js';
 
 export const dynamic = 'force-dynamic';
 import { getReceiptAsync } from '@/lib/receipt-store';
@@ -11,13 +11,13 @@ import { generateMatchedSquareQrPngBuffer } from '@/lib/styled-qr';
 import { amountToWords, formatReceiptDateDisplay, wrapReceiptLines } from '@/lib/receipt-format';
 import { LIBERATION_SANS_BOLD_BASE64 } from '@/lib/receipt-font-data';
 
-let cachedReceiptFont: opentype.Font | null = null;
-function getReceiptFont(): opentype.Font | null {
+let cachedReceiptFont: OpentypeFont | null = null;
+function getReceiptFont(): OpentypeFont | null {
   if (cachedReceiptFont) return cachedReceiptFont;
   try {
     const buf = Buffer.from(LIBERATION_SANS_BOLD_BASE64, 'base64');
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    cachedReceiptFont = opentype.parse(ab);
+    cachedReceiptFont = parseOpentypeFont(ab);
     return cachedReceiptFont;
   } catch (err) {
     console.warn('Failed to parse embedded LiberationSans-Bold font:', err);
@@ -26,7 +26,7 @@ function getReceiptFont(): opentype.Font | null {
 }
 
 function svgText(
-  font: opentype.Font | null,
+  font: OpentypeFont | null,
   text: string,
   x: number,
   y: number,
