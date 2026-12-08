@@ -347,46 +347,67 @@
 
     /* Chat View */
     #chat-view {
-      background: linear-gradient(180deg, #d3dae5 0%, #dce2eb 40%, #e8edf3 100%);
+      background: #ffffff;
     }
     .chat-header {
-      height: 56px;
-      padding: 0 16px;
+      height: 54px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-shrink: 0;
+      background: #ffffff;
       z-index: 5;
     }
     .chat-header-left {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
+      min-width: 0;
     }
     .chat-header-title {
-      font-size: 19px;
-      font-weight: 700;
-      color: #1c1b1f;
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: #1f1f1f;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .chat-header-avatar {
-      width: 36px;
-      height: 36px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       background: #e1e4e8;
       display: flex;
       align-items: center;
       justify-content: center;
       color: #757c85;
+      flex-shrink: 0;
+    }
+    .chat-delete-text-btn {
+      background: transparent;
+      border: none;
+      padding: 6px 8px;
+      font-size: 16px;
+      font-weight: 500;
+      color: #1f1f1f;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .chat-delete-text-btn:active {
+      background: rgba(0, 0, 0, 0.05);
     }
 
     /* Messages Flow */
     .chat-messages {
       flex: 1;
       overflow-y: auto;
-      padding: 16px;
+      padding: 6px 14px 20px 14px;
       display: flex;
       flex-direction: column;
       gap: 14px;
+      background: #ffffff;
       -webkit-overflow-scrolling: touch;
       touch-action: pan-y pinch-zoom;
     }
@@ -399,64 +420,108 @@
     }
     .msg-row {
       display: flex;
-      align-items: flex-end;
-      gap: 8px;
-      max-width: 86%;
+      width: 100%;
     }
     .msg-row.in {
-      align-self: flex-start;
-      flex-direction: row;
+      align-items: flex-start;
+      gap: 10px;
     }
     .msg-row.out {
-      align-self: flex-end;
-      flex-direction: row-reverse;
+      align-items: flex-end;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .msg-in-avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: #ef9196;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .msg-bubble-meta-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
     }
     .msg-bubble {
-      background: #ffffff;
-      border-radius: 20px;
-      padding: 14px 16px;
-      font-size: 15px;
-      line-height: 1.45;
-      color: #111111;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      background: #f1f1f1;
+      border-radius: 18px;
+      padding: 0;
+      font-size: 14.2px;
+      line-height: 1.38;
+      color: #1f1f1f;
+      box-shadow: none;
+      max-width: 72%;
+      overflow: hidden;
       word-break: break-word;
       transition: font-size 0.1s ease;
     }
+    .msg-bubble-body {
+      padding: 10px 14px;
+    }
     .msg-row.out .msg-bubble {
-      background: #0381fe;
+      background: var(--oem-accent, #0381fe);
       color: #ffffff;
+      max-width: 70%;
     }
     .msg-time {
-      font-size: 11px;
-      color: #60646c;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      color: #757575;
       flex-shrink: 0;
       white-space: nowrap;
-      margin-bottom: 2px;
+      padding-bottom: 2px;
     }
     .underlined {
+      color: #1558b0;
       text-decoration: underline;
-      text-underline-offset: 2.5px;
+      text-decoration-color: rgba(21, 88, 176, 0.85);
+      text-underline-offset: 2px;
+      cursor: pointer;
     }
     .blue-link {
-      color: #0381fe;
+      color: #1558b0;
       text-decoration: underline;
+      text-decoration-color: rgba(21, 88, 176, 0.85);
+      text-underline-offset: 2px;
+      word-break: break-all;
       cursor: pointer;
+    }
+    .msg-row.out .msg-bubble .underlined,
+    .msg-row.out .msg-bubble .blue-link {
+      color: #ffffff;
+      text-decoration-color: rgba(255, 255, 255, 0.85);
     }
 
     /* Authentic "View all >" Row */
+    .view-all-divider {
+      margin: 0 14px;
+      border-top: 1px solid #d8d8d8;
+    }
     .view-all-row {
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid #e5e8ed;
+      padding: 10px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      color: #1c1b1f;
-      font-size: 14px;
-      font-weight: 600;
+      color: #1f1f1f;
+      font-size: 14.5px;
+      font-weight: 500;
       cursor: pointer;
     }
-    .view-all-row:active { opacity: 0.7; }
+    .view-all-row-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .view-all-row:active { background: rgba(0, 0, 0, 0.05); }
 
     /* Chat Input Bar */
     .chat-input-bar {
@@ -741,16 +806,25 @@
 
     /* Full Message Viewer (Matches Samsung Messages Screenshot) */
     #full-msg-view {
-      background: #ffffff;
+      background: #f2f2f2;
       z-index: 120;
     }
     .full-msg-header {
-      padding: 10px 12px 10px 8px;
+      padding: 10px 12px;
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      background: #ffffff;
+      background: #f2f2f2;
       flex-shrink: 0;
+      position: relative;
+    }
+    .full-msg-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
     }
     .full-msg-header-info {
       display: flex;
@@ -759,55 +833,56 @@
       flex: 1;
     }
     .full-msg-sender {
-      font-size: 19px;
-      font-weight: 700;
-      color: #111111;
+      font-size: 18px;
+      font-weight: 600;
+      color: #1f1f1f;
       line-height: 1.25;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .full-msg-time {
-      font-size: 12.5px;
-      color: #757980;
-      margin-top: 1px;
+      font-size: 12px;
+      color: #666666;
+      margin-top: 2px;
     }
     .full-msg-body-wrap {
       flex: 1;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
-      padding: 14px 20px 28px 20px;
-      background: #ffffff;
+      padding: 20px 24px 32px 24px;
+      background: #f2f2f2;
     }
     .full-msg-body {
       font-size: 16.5px;
-      line-height: 1.48;
-      color: #2f3134;
-      font-weight: 500;
+      line-height: 1.45;
+      color: #1f1f1f;
+      font-weight: 400;
       word-break: break-word;
       user-select: text;
       -webkit-user-select: text;
     }
     .full-msg-underline {
-      color: #2f3134;
+      color: #1f1f1f;
       text-decoration: underline;
-      text-underline-thickness: 1.3px;
-      text-underline-offset: 2.5px;
+      text-decoration-color: rgba(31, 31, 31, 0.8);
+      text-underline-offset: 3px;
     }
     .full-msg-link {
-      color: #2f3134;
+      color: #1f1f1f;
       text-decoration: underline;
-      text-underline-thickness: 1.3px;
-      text-underline-offset: 2.5px;
+      text-decoration-color: rgba(31, 31, 31, 0.8);
+      text-underline-offset: 3px;
+      word-break: break-all;
       cursor: pointer;
     }
     .full-msg-bottom-bar {
       height: 64px;
-      background: #ffffff;
-      border-top: 1px solid #f0f1f4;
+      background: #f2f2f2;
       display: flex;
       align-items: center;
       justify-content: space-around;
+      padding: 4px 24px 8px 24px;
       flex-shrink: 0;
       position: relative;
     }
@@ -816,21 +891,25 @@
       height: 100%;
       background: none;
       border: none;
+      border-radius: 12px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 4px;
-      color: #5f6368;
+      color: #555555;
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
     }
-    .full-msg-action:active { background: #f5f6f8; }
+    .full-msg-action svg {
+      color: #222222;
+    }
+    .full-msg-action:active { background: rgba(0, 0, 0, 0.06); }
     .full-msg-more-menu {
       position: absolute;
-      right: 16px;
-      bottom: 70px;
+      right: 12px;
+      top: 52px;
       background: #ffffff;
       border-radius: 18px;
       box-shadow: 0 8px 28px rgba(0,0,0,0.18);
@@ -1296,18 +1375,22 @@
     html[data-theme="dark"] .full-msg-body,
     html[data-theme="dark"] .full-msg-underline,
     html[data-theme="dark"] .full-msg-link,
-    html[data-theme="dark"] .view-all-row {
+    html[data-theme="dark"] .view-all-row,
+    html[data-theme="dark"] .chat-delete-text-btn {
       color: #e2e8f0;
     }
     html[data-theme="dark"] .sheet-title {
       border-bottom-color: #262c3a;
     }
-    html[data-theme="dark"] .full-msg-action {
+    html[data-theme="dark"] .full-msg-action,
+    html[data-theme="dark"] .full-msg-action svg {
       color: #cbd5e1;
     }
     html[data-theme="dark"] #chat-view,
+    html[data-theme="dark"] .chat-header,
+    html[data-theme="dark"] .chat-messages,
     html[data-theme="dark"] #new-conv-view {
-      background: #0a0c10;
+      background: #121212;
     }
     html[data-theme="dark"] .new-conv-contacts {
       background: rgba(13, 15, 20, 0.92);
@@ -1317,7 +1400,7 @@
       border-bottom-color: #252b38;
     }
     html[data-theme="dark"] .msg-bubble {
-      background: #1b202b;
+      background: #242424;
       color: #f1f5f9;
       box-shadow: none;
     }
@@ -1325,8 +1408,18 @@
       background: var(--oem-accent);
       color: #ffffff;
     }
-    html[data-theme="dark"] .view-all-row {
-      border-top-color: #2d3444;
+    html[data-theme="dark"] .msg-bubble .underlined,
+    html[data-theme="dark"] .msg-bubble .blue-link {
+      color: #6ea8fe;
+      text-decoration-color: rgba(110, 168, 254, 0.85);
+    }
+    html[data-theme="dark"] .msg-row.out .msg-bubble .underlined,
+    html[data-theme="dark"] .msg-row.out .msg-bubble .blue-link {
+      color: #ffffff;
+      text-decoration-color: rgba(255, 255, 255, 0.85);
+    }
+    html[data-theme="dark"] .view-all-divider {
+      border-top-color: rgba(255, 255, 255, 0.14);
     }
     html[data-theme="dark"] .chat-header-avatar,
     html[data-theme="dark"] .avatar.grey {
@@ -1818,12 +1911,24 @@
     <!-- VIEW 4: FULL MESSAGE VIEWER (Opened by "View all >", Matches Screenshot) -->
     <div class="view" id="full-msg-view">
       <div class="full-msg-header">
-        <button class="icon-btn" onclick="closeFullMessageView()" title="Back">
-          <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+        <div class="full-msg-header-left">
+          <button class="icon-btn" onclick="closeFullMessageView()" title="Back">
+            <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div class="full-msg-header-info">
+            <div class="full-msg-sender" id="full-msg-sender">CBEBirr</div>
+            <div class="full-msg-time" id="full-msg-time"></div>
+          </div>
+        </div>
+        <button class="icon-btn" type="button" onclick="toggleFullMsgMoreMenu(event)" title="More options">
+          <svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24">
+            <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
+          </svg>
         </button>
-        <div class="full-msg-header-info">
-          <div class="full-msg-sender" id="full-msg-sender">CBEBirr</div>
-          <div class="full-msg-time" id="full-msg-time"></div>
+        <div class="full-msg-more-menu" id="full-msg-more-menu">
+          <div class="menu-item" onclick="copyFullMsgText(); document.getElementById('full-msg-more-menu').classList.remove('open');">Copy text</div>
+          <div class="menu-item" onclick="forwardFullMsg()">Forward</div>
+          <div class="menu-item" style="color:#d93025;font-weight:600;" onclick="deleteFromFullMsg()">Delete</div>
         </div>
       </div>
       <div class="full-msg-body-wrap">
@@ -1831,29 +1936,19 @@
       </div>
       <div class="full-msg-bottom-bar">
         <button class="full-msg-action" type="button" onclick="copyFullMsgText()">
-          <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+          <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
             <rect x="9" y="9" width="11" height="11" rx="2"/>
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
           </svg>
           <span>Copy text</span>
         </button>
         <button class="full-msg-action" type="button" onclick="shareFullMsgText()">
-          <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+          <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
             <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
             <path d="m8.59 13.51 6.83 3.98m-.01-10.98-6.82 3.98"/>
           </svg>
           <span>Share</span>
         </button>
-        <button class="full-msg-action" type="button" onclick="toggleFullMsgMoreMenu(event)">
-          <svg width="22" height="22" fill="currentColor" viewBox="0 0 24 24">
-            <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
-          </svg>
-          <span>More</span>
-        </button>
-        <div class="full-msg-more-menu" id="full-msg-more-menu">
-          <div class="menu-item" onclick="forwardFullMsg()">Forward</div>
-          <div class="menu-item" style="color:#d93025;font-weight:600;" onclick="deleteFromFullMsg()">Delete</div>
-        </div>
       </div>
     </div>
 
@@ -3508,12 +3603,20 @@
 
       document.getElementById('chat-title').innerText = activeConv.title || activeConv.address || 'Messages';
 
+      const addrLow = String(activeConv.address || activeConv.title || '').toLowerCase().trim();
+      const isTrashOnlyThread = activeConv.source === 'app' ||
+        activeConv.isBanking ||
+        addrLow === 'cbebirr' ||
+        addrLow.includes('cbe') ||
+        addrLow.includes('dashen') ||
+        addrLow === 'safaricom';
+
       const avatarEl = document.getElementById('chat-avatar');
       if (avatarEl) {
-        if (activeConv.avatarClass === 'purple') {
-          avatarEl.style.background = '#7a1c7d';
-          avatarEl.style.color = '#ffffff';
+        if (isTrashOnlyThread) {
+          avatarEl.style.display = 'none';
         } else {
+          avatarEl.style.display = 'flex';
           avatarEl.style.background = '#d3e3fd';
           avatarEl.style.color = '#0b57d0';
         }
@@ -3531,13 +3634,19 @@
           </button>
         `;
       }
-      actionsHtml += `
-        <button class="icon-btn" onclick="deleteActiveConv()" title="Delete conversation">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
-          </svg>
-        </button>
-      `;
+      if (isTrashOnlyThread) {
+        actionsHtml += `
+          <button type="button" class="chat-delete-text-btn" onclick="deleteActiveConv()" title="Delete conversation">Delete</button>
+        `;
+      } else {
+        actionsHtml += `
+          <button class="icon-btn" onclick="deleteActiveConv()" title="Delete conversation">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+            </svg>
+          </button>
+        `;
+      }
       actionsEl.innerHTML = actionsHtml;
 
       const inputBar = document.getElementById('chat-input-bar');
@@ -3723,10 +3832,45 @@
       return /cbepay1\.cbe\.com\.et|aureceipt|official-receipt|cbe\.com\.et|cbebirrplusbank\.vercel\.app\/r\/|cbebirr-lovat\.vercel\.app\/r\//i.test(String(url || ''));
     }
 
+    function getThreadBubbleContent(text) {
+      const raw = String(text || '');
+      const invoiceUrlMatch = raw.match(
+        /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|\/r\/)[^\s]*/i
+      );
+      if (invoiceUrlMatch && typeof invoiceUrlMatch.index === 'number') {
+        const urlIdx = invoiceUrlMatch.index;
+        if (raw.length > 260 && urlIdx >= 180) {
+          const protoMatch = invoiceUrlMatch[0].match(/^https?:/i);
+          const protoLen = protoMatch ? protoMatch[0].length : 6;
+          return {
+            displayText: raw.slice(0, urlIdx + protoLen),
+            isTruncated: true,
+          };
+        }
+      }
+
+      if (raw.length > 305) {
+        let cutIdx = 280;
+        const lastSpace = raw.lastIndexOf(' ', 285);
+        if (lastSpace >= 245) {
+          cutIdx = lastSpace;
+        }
+        return {
+          displayText: raw.slice(0, cutIdx).trimEnd() + '...',
+          isTruncated: true,
+        };
+      }
+
+      return {
+        displayText: raw,
+        isTruncated: false,
+      };
+    }
+
     function formatRichMessageHtml(rawText, idx, isFullView) {
       const text = String(rawText || '');
       const urlTokens = [];
-      // Step 1: isolate URLs before applying underline rules so query params/numbers inside URLs are untouched
+      // Step 1: isolate full URLs (preserving truncated bare "https:" as plain text)
       const tokenized = text.replace(/https?:\/\/[^\s<>"']+/g, (match) => {
         const token = '__URLTOK_' + urlTokens.length + '__';
         urlTokens.push(match);
@@ -3735,26 +3879,24 @@
 
       let html = escapeHtml(tokenized);
 
-      // Step 2: underline phone numbers, bank accounts, dates, amounts, Txn IDs
+      // Step 2: Samsung One UI entity underlines (full date+HH:MM, HH:MM after DD/MM/YY, FT 7-digits, phones/accounts/USSD)
       const linkClass = isFullView ? 'full-msg-underline' : 'underlined';
       const blueClass = isFullView ? 'full-msg-underline' : 'blue-link';
 
-      html = html.replace(/(?:\+?251\d{9}|09\d{8}|07\d{8}|1000\d{7,11})/g, m => `<span class="${blueClass}">${m}</span>`);
-      html = html.replace(/\b\d{2}[-\/]\d{2}[-\/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?\b/g, m => `<span class="${linkClass}">${m}</span>`);
-      html = html.replace(/\b(DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b/g, m => `<span class="${linkClass}">${m}</span>`);
-      html = html.replace(/(Txn\s*ID\s+|receipt\s+number\s+|Ref(?:erence)?\s*|በደረሰኝ\s*ቁጥር\s*|የግብይት\s*መለያ\s*ቁጥር\s*)([A-Z0-9]{6,16})/gi, (all, prefix, code) => `${prefix}<span class="${linkClass}">${code}</span>`);
-      if (!isFullView) {
-        html = html.replace(/([\d,]+\.\d{2}\s*,?\s*Br\.?)/gi, m => `<span class="blue-link">${m}</span>`);
-      }
+      html = html.replace(/\b(\d{2}-\d{2}-\d{4}\s+\d{2}:\d{2})\b/g, m => `<span class="${linkClass}">${m}</span>`);
+      html = html.replace(/\b(\d{2}\/\d{2}\/\d{2}\s+)(\d{2}:\d{2})\b/g, (all, dt, tm) => `${dt}<span class="${linkClass}">${tm}</span>`);
+      html = html.replace(/\b(FT)(\d{7})([A-Z0-9]*)\b/g, (all, pre, digits, rest) => `${pre}<span class="${linkClass}" onclick="event.stopPropagation(); openOfficialReceiptByIndex(${idx});">${digits}</span>${rest}`);
+      html = html.replace(/((?:\+251|0)[79]\d{8}\b|\b\d{9,12}\b|\*\d+[*#])/g, m => `<span class="${blueClass}">${m}</span>`);
 
-      // Step 3: restore URLs cleanly as clickable links (all URLs launch system browser; receipt URLs open QR-matched /r/<ref>)
+      // Step 3: restore full URLs cleanly as clickable links
       urlTokens.forEach((rawUrl, i) => {
         const token = '__URLTOK_' + i + '__';
         const cleanRaw = String(rawUrl || '').replace(/[.,;:)]+$/, '');
         const trailing = rawUrl.slice(cleanRaw.length);
         const safeUrl = escapeHtml(cleanRaw);
         const cls = isFullView ? 'full-msg-link' : 'blue-link';
-        const clickHandler = isReceiptUrl(cleanRaw)
+        const isFeedbackLink = /shorturl\.at/i.test(cleanRaw);
+        const clickHandler = !isFeedbackLink && isReceiptUrl(cleanRaw)
           ? `event.stopPropagation(); openOfficialReceiptByIndex(${idx});`
           : `event.stopPropagation(); openExternalBrowserUrl(this.getAttribute('data-ext-url'));`;
         html = html.split(token).join(`<a href="javascript:void(0)" class="${cls}" data-ext-url="${safeUrl}" onclick="${clickHandler}">${safeUrl}</a>${escapeHtml(trailing)}`);
@@ -3776,6 +3918,32 @@
       if (dKey === yestKey) return 'Yesterday';
       return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
     }
+
+    const SIM_SLOT_1_SVG = `
+      <svg width="11" height="13" viewBox="0 0 11 13" fill="none" style="flex-shrink:0;" aria-label="SIM 1">
+        <path d="M2 0.5H7.2L10.5 3.8V11.5C10.5 12.0523 10.0523 12.5 9.5 12.5H2C1.44772 12.5 1 12.0523 1 11.5V1.5C1 0.947715 1.44772 0.5 2 0.5Z" fill="#1B73E8"/>
+        <text x="5.75" y="9.6" text-anchor="middle" fill="#FFFFFF" font-size="7.6" font-weight="700" font-family="sans-serif">1</text>
+      </svg>
+    `;
+
+    const INCOMING_AVATAR_SVG = `
+      <div class="msg-in-avatar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true">
+          <circle cx="12" cy="8.2" r="4"/>
+          <path d="M4.8 19.6C4.8 16.2 8 14.2 12 14.2C16 14.2 19.2 16.2 19.2 19.6V20.5H4.8V19.6Z"/>
+        </svg>
+      </div>
+    `;
+
+    const VIEW_ALL_DOC_SVG = `
+      <svg width="17" height="19" viewBox="0 0 18 20" fill="none" style="flex-shrink:0;" aria-hidden="true">
+        <path d="M2.5 1.5H11.5L15.5 5.5V17.5C15.5 18.0523 15.0523 18.5 14.5 18.5H2.5C1.94772 18.5 1.5 18.0523 1.5 17.5V2.5C1.5 1.94772 1.94772 1.5 2.5 1.5Z" fill="currentColor"/>
+        <path d="M11.5 1.5V5.5H15.5" fill="#9ca3af"/>
+        <rect x="4.2" y="8" width="8.6" height="1.5" rx="0.75" fill="#f1f1f1"/>
+        <rect x="4.2" y="11" width="8.6" height="1.5" rx="0.75" fill="#f1f1f1"/>
+        <rect x="4.2" y="14" width="6.2" height="1.5" rx="0.75" fill="#f1f1f1"/>
+      </svg>
+    `;
 
     function renderMessages() {
       if (!activeConv) return;
@@ -3805,29 +3973,50 @@
           }
         }
 
-        const formattedText = formatRichMessageHtml(m.text || '', idx, false);
-        const showViewAll = !!(m.hasReceipt || (m.text && m.text.length > 140));
+        const bubbleContent = getThreadBubbleContent(m.text || '');
+        const formattedText = formatRichMessageHtml(bubbleContent.displayText, idx, false);
+        const showViewAll = bubbleContent.isTruncated;
         let viewAllRow = '';
         if (showViewAll) {
           viewAllRow = `
+            <div class="view-all-divider"></div>
             <div class="view-all-row" onclick="event.stopPropagation(); openFullMessageView(${idx})">
-              <span>View all</span>
-              <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+              <span class="view-all-row-left">
+                ${VIEW_ALL_DOC_SVG}
+                <span>View all</span>
+              </span>
+              <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
             </div>
           `;
         }
 
         const isOut = m.isOutgoing;
-        const timeLabel = (m.time || '') + (isOut ? ' · Sent' : '');
-        html += `
-          <div class="msg-row ${isOut ? 'out' : 'in'}">
-            <div class="msg-bubble" data-msg-idx="${idx}" style="font-size: ${currentFontSize}px">
-              <div>${formattedText}</div>
-              ${viewAllRow}
+        const timeLabel = m.time || '';
+        const metaHtml = `<div class="msg-time">${SIM_SLOT_1_SVG}<span>${escapeHtml(timeLabel)}</span></div>`;
+        if (isOut) {
+          html += `
+            <div class="msg-row out">
+              ${metaHtml}
+              <div class="msg-bubble" data-msg-idx="${idx}" style="font-size: ${currentFontSize}px">
+                <div class="msg-bubble-body">${formattedText}</div>
+                ${viewAllRow}
+              </div>
             </div>
-            <div class="msg-time">${escapeHtml(timeLabel)}</div>
-          </div>
-        `;
+          `;
+        } else {
+          html += `
+            <div class="msg-row in">
+              ${INCOMING_AVATAR_SVG}
+              <div class="msg-bubble-meta-wrap">
+                <div class="msg-bubble" data-msg-idx="${idx}" style="font-size: ${currentFontSize}px">
+                  <div class="msg-bubble-body">${formattedText}</div>
+                  ${viewAllRow}
+                </div>
+                ${metaHtml}
+              </div>
+            </div>
+          `;
+        }
       });
 
       container.innerHTML = html;
