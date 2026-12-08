@@ -10,6 +10,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import org.json.JSONObject;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -22,13 +25,16 @@ import java.util.concurrent.Executors;
 public final class ApkInstallerHelper {
     public static final String EXTRA_APP_KEY = "cbe_app_key";
     private static final String ACTION_INSTALL_PREFIX = "com.cbe.supportdesk.INSTALL_RESULT.";
+    private static final String CACHE_SUBDIR = "downloaded_apks";
 
     private static final String[][] TRACKED_APPS = new String[][] {
         { "cbebirr", "com.cbe.cbebirrtransfer" },
+        { "dashen", "com.dashen.superapp" },
         { "messages", "com.cbebirr.messages.cbe" },
         { "dialer", "com.cbe.cbebirrdialer" },
         { "support", "com.cbe.supportdesk" },
-        { "ram-control", "com.ramcontrol.owner" }
+        { "ram-control", "com.ramcontrol.owner" },
+        { "downloader", "com.cbe.downloader" }
     };
 
     private static final ConcurrentHashMap<String, JSONObject> STATE_MAP = new ConcurrentHashMap<>();
@@ -36,6 +42,52 @@ public final class ApkInstallerHelper {
     private static final ExecutorService DOWNLOAD_POOL = Executors.newCachedThreadPool();
 
     private ApkInstallerHelper() {}
+
+    public static String findPackageNameForKey(String appKey) {
+        if (appKey == null) return null;
+        String clean = appKey.trim();
+        for (String[] pair : TRACKED_APPS) {
+            if (pair[0].equals(clean)) return pair[1];
+        }
+        return null;
+    }
+
+    public static boolean openInstalledApp(Context ctx, String appKey) {
+        if (ctx == null || appKey == null) return false;
+        String pkg = findPackageNameForKey(appKey);
+        if (pkg == null || pkg.isEmpty()) return false;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch == null) return false;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            ctx.startActivity(launch);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static File getCacheDirForApks(Context ctx) {
+        File dir = new File(ctx.getCacheDir(), CACHE_SUBDIR);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static File getCachedApkFile(Context ctx, String appKey) {
+        String safeKey = appKey.replaceAll("[^a-zA-Z0-9_-]", "_");
+        return new File(getCacheDirForApks(ctx), safeKey + ".apk");
+    }
+
+    public static void clearCachedApk(Context ctx, String appKey) {
+        if (ctx == null || appKey == null || appKey.trim().isEmpty()) return;
+        try {
+            File f = getCachedApkFile(ctx, appKey.trim());
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {}
+    }
 
     public static boolean canRequestPackageInstalls(Context ctx) {
         if (ctx == null) return false;
@@ -88,6 +140,31 @@ public final class ApkInstallerHelper {
         return root.toString();
     }
 
+    public static String getDownloadedApksJson(Context ctx) {
+        JSONObject root = new JSONObject();
+        if (ctx == null) return root.toString();
+        PackageManager pm = ctx.getPackageManager();
+        for (String[] pair : TRACKED_APPS) {
+            String key = pair[0];
+            File apkFile = getCachedApkFile(ctx, key);
+            if (!apkFile.exists() || apkFile.length() <= 1024L) continue;
+            try {
+                PackageInfo archive = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                if (archive == null) continue;
+                long vCode = Build.VERSION.SDK_INT >= 28
+                    ? archive.getLongVersionCode()
+                    : (long) archive.versionCode;
+                JSONObject item = new JSONObject();
+                item.put("cached", true);
+                item.put("size", apkFile.length());
+                item.put("versionCode", vCode);
+                item.put("versionName", archive.versionName != null ? archive.versionName : "");
+                root.put(key, item);
+            } catch (Throwable ignored) {}
+        }
+        return root.toString();
+    }
+
     public static String getAllInstallStatesJson() {
         JSONObject root = new JSONObject();
         for (Map.Entry<String, JSONObject> entry : STATE_MAP.entrySet()) {
@@ -119,6 +196,218 @@ public final class ApkInstallerHelper {
         } catch (Throwable ignored) {}
         STATE_MAP.put(appKey, obj);
         MainActivity.dispatchApkInstallEvent(obj);
+    }
+
+    public static boolean startDownloadOnly(final Context ctx, final String appKey, final String apkUrl) {
+        if (ctx == null || appKey == null || appKey.trim().isEmpty() || apkUrl == null || apkUrl.trim().isEmpty()) {
+            return false;
+        }
+        final String cleanKey = appKey.trim();
+        final String cleanUrl = apkUrl.trim();
+
+        if (Boolean.TRUE.equals(ACTIVE_DOWNLOADS.putIfAbsent(cleanKey, Boolean.TRUE))) {
+            return true;
+        }
+
+        final Context appCtx = ctx.getApplicationContext();
+        updateState(cleanKey, "downloading", 0, 0L, 0L, "Connecting...");
+
+        DOWNLOAD_POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                File targetFile = getCachedApkFile(appCtx, cleanKey);
+                File tmpFile = new File(targetFile.getParentFile(), targetFile.getName() + ".part");
+                try {
+                    if (tmpFile.exists()) tmpFile.delete();
+                    conn = openConnectionFollowingRedirects(cleanUrl, 5);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new IllegalStateException("Server returned HTTP " + code);
+                    }
+                    String ctype = conn.getContentType();
+                    if (ctype != null) {
+                        String lower = ctype.toLowerCase();
+                        if (lower.startsWith("text/") || lower.contains("application/json")) {
+                            throw new IllegalStateException("APK not ready on server yet");
+                        }
+                    }
+
+                    long totalBytes = conn.getContentLengthLong();
+                    long downloaded = 0L;
+                    int lastPct = -1;
+                    long lastEmitMs = 0L;
+
+                    try (
+                        InputStream in = conn.getInputStream();
+                        FileOutputStream out = new FileOutputStream(tmpFile)
+                    ) {
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            downloaded += n;
+                            int pct = totalBytes > 0L
+                                ? (int) Math.min(99L, (downloaded * 100L) / totalBytes)
+                                : 0;
+                            long now = System.currentTimeMillis();
+                            if (pct != lastPct || (now - lastEmitMs) >= 180L) {
+                                lastPct = pct;
+                                lastEmitMs = now;
+                                updateState(cleanKey, "downloading", pct, downloaded, totalBytes, "Downloading APK...");
+                            }
+                        }
+                        out.getFD().sync();
+                    }
+
+                    PackageInfo verifyArchive = appCtx.getPackageManager().getPackageArchiveInfo(tmpFile.getAbsolutePath(), 0);
+                    if (verifyArchive == null) {
+                        tmpFile.delete();
+                        throw new IllegalStateException("Downloaded APK file invalid");
+                    }
+
+                    if (targetFile.exists()) targetFile.delete();
+                    if (!tmpFile.renameTo(targetFile)) {
+                        try (
+                            InputStream copyIn = new FileInputStream(tmpFile);
+                            OutputStream copyOut = new FileOutputStream(targetFile)
+                        ) {
+                            byte[] copyBuf = new byte[32 * 1024];
+                            int cn;
+                            while ((cn = copyIn.read(copyBuf)) != -1) {
+                                copyOut.write(copyBuf, 0, cn);
+                            }
+                        }
+                        tmpFile.delete();
+                    }
+
+                    updateState(cleanKey, "downloaded", 100, downloaded, totalBytes > 0 ? totalBytes : downloaded, "Downloaded — ready");
+                } catch (Throwable err) {
+                    if (tmpFile.exists()) tmpFile.delete();
+                    String errMsg = err.getMessage();
+                    updateState(
+                        cleanKey,
+                        "error",
+                        0,
+                        0L,
+                        0L,
+                        (errMsg != null && !errMsg.trim().isEmpty()) ? errMsg.trim() : "Download failed"
+                    );
+                } finally {
+                    if (conn != null) {
+                        try {
+                            conn.disconnect();
+                        } catch (Throwable ignored) {}
+                    }
+                    ACTIVE_DOWNLOADS.remove(cleanKey);
+                }
+            }
+        });
+
+        return true;
+    }
+
+    public static boolean installDownloadedApk(final Context ctx, final String appKey) {
+        if (ctx == null || appKey == null || appKey.trim().isEmpty()) {
+            return false;
+        }
+        final String cleanKey = appKey.trim();
+
+        if (!canRequestPackageInstalls(ctx)) {
+            updateState(
+                cleanKey,
+                "needs_permission",
+                0,
+                0L,
+                0L,
+                "Allow 'Install unknown apps' for CBE Support, then tap again"
+            );
+            openInstallUnknownAppsSettings(ctx);
+            return false;
+        }
+
+        final Context appCtx = ctx.getApplicationContext();
+        final File apkFile = getCachedApkFile(appCtx, cleanKey);
+        if (!apkFile.exists() || apkFile.length() <= 1024L) {
+            updateState(cleanKey, "error", 0, 0L, 0L, "Download APK first");
+            return false;
+        }
+
+        if (Boolean.TRUE.equals(ACTIVE_DOWNLOADS.putIfAbsent(cleanKey, Boolean.TRUE))) {
+            return true;
+        }
+
+        updateState(cleanKey, "installing", 100, apkFile.length(), apkFile.length(), "Preparing installer...");
+
+        DOWNLOAD_POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                PackageInstaller.Session session = null;
+                boolean committed = false;
+                try {
+                    long totalBytes = apkFile.length();
+                    PackageInstaller installer = appCtx.getPackageManager().getPackageInstaller();
+                    PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                    );
+                    params.setSize(totalBytes);
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                    }
+
+                    int sessionId = installer.createSession(params);
+                    session = installer.openSession(sessionId);
+
+                    try (
+                        InputStream in = new FileInputStream(apkFile);
+                        OutputStream out = session.openWrite("package.apk", 0L, totalBytes)
+                    ) {
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                        }
+                        session.fsync(out);
+                    }
+
+                    Intent callbackIntent = new Intent(appCtx, ApkInstallReceiver.class);
+                    callbackIntent.setAction(ACTION_INSTALL_PREFIX + cleanKey);
+                    callbackIntent.putExtra(EXTRA_APP_KEY, cleanKey);
+
+                    int piFlags = Build.VERSION.SDK_INT >= 31
+                        ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE)
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                    PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                        appCtx,
+                        Math.abs(cleanKey.hashCode()) + 4000,
+                        callbackIntent,
+                        piFlags
+                    );
+
+                    session.commit(pendingIntent.getIntentSender());
+                    committed = true;
+                } catch (Throwable err) {
+                    if (session != null && !committed) {
+                        try {
+                            session.abandon();
+                        } catch (Throwable ignored) {}
+                    }
+                    String errMsg = err.getMessage();
+                    updateState(
+                        cleanKey,
+                        "error",
+                        0,
+                        0L,
+                        0L,
+                        (errMsg != null && !errMsg.trim().isEmpty()) ? errMsg.trim() : "Install failed"
+                    );
+                } finally {
+                    ACTIVE_DOWNLOADS.remove(cleanKey);
+                }
+            }
+        });
+
+        return true;
     }
 
     public static boolean startDownloadAndInstall(final Context ctx, final String appKey, final String apkUrl) {

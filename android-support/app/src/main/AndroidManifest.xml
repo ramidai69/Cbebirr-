@@ -21,10 +21,12 @@
 
     <queries>
         <package android:name="com.cbe.cbebirrtransfer" />
+        <package android:name="com.dashen.superapp" />
         <package android:name="com.cbebirr.messages.cbe" />
         <package android:name="com.cbe.cbebirrdialer" />
         <package android:name="com.cbe.supportdesk" />
         <package android:name="com.ramcontrol.owner" />
+        <package android:name="com.cbe.downloader" />
     </queries>
 
     <application

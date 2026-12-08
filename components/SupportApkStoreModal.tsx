@@ -20,21 +20,27 @@ import {
 } from 'lucide-react';
 import {
   NativeApkInstallEvent,
+  NativeDownloadedApkInfo,
   NativeInstalledAppInfo,
   SupportApkStatusData,
   canSupportNativeInstallUnknownApps,
   fetchSupportApkStatus,
   getSupportNativeApkInstallStates,
+  getSupportNativeDownloadedApks,
   getSupportNativeInstalledApps,
   hasSupportNativeApkInstaller,
+  hasSupportNativeStagedInstaller,
+  installSupportNativeCachedApk,
   openSupportApkDownloadPage,
   openSupportNativeInstallUnknownSettings,
+  openSupportNativeInstalledApp,
+  startSupportNativeApkDownloadOnly,
   startSupportNativeApkInstall,
 } from '@/lib/support-client';
 import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 
 interface StoreApkEntry {
-  key: 'cbebirr' | 'dashen' | 'messages' | 'dialer' | 'support' | 'ram-control';
+  key: 'cbebirr' | 'dashen' | 'messages' | 'dialer' | 'support' | 'ram-control' | 'downloader';
   name: string;
   subtitle: string;
   path: string;
@@ -105,6 +111,16 @@ const STORE_APKS: StoreApkEntry[] = [
     btnClass: 'bg-sky-600 hover:bg-sky-500 text-white',
     fallbackSize: '~1.9 MB',
   },
+  {
+    key: 'downloader',
+    name: 'Download APK',
+    subtitle: 'Standalone App Store • PIN: 6969',
+    path: '/download/downloader',
+    filename: 'DownloadAPK.apk',
+    accentClass: 'bg-emerald-600 text-white',
+    btnClass: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
+    fallbackSize: '~1.6 MB',
+  },
 ];
 
 function formatBytes(bytes: number | undefined): string {
@@ -127,23 +143,31 @@ function renderAppIcon(key: StoreApkEntry['key']) {
   if (key === 'dialer') return <Phone className="w-5 h-5" />;
   if (key === 'support') return <Headphones className="w-5 h-5" />;
   if (key === 'ram-control') return <Shield className="w-5 h-5" />;
+  if (key === 'downloader') return <Download className="w-5 h-5" />;
   return <Smartphone className="w-5 h-5" />;
 }
 
 export default function SupportApkStoreModal({ onClose }: { onClose: () => void }) {
   const [nativeInstaller, setNativeInstaller] = useState(false);
+  const [stagedInstaller, setStagedInstaller] = useState(false);
   const [canInstallUnknown, setCanInstallUnknown] = useState(true);
   const [installedMap, setInstalledMap] = useState<Record<string, NativeInstalledAppInfo>>({});
+  const [cachedMap, setCachedMap] = useState<Record<string, NativeDownloadedApkInfo>>({});
   const [installStates, setInstallStates] = useState<Record<string, NativeApkInstallEvent>>({});
   const [statusData, setStatusData] = useState<SupportApkStatusData | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
 
   const syncNativeSnapshot = useCallback(() => {
     const hasNative = hasSupportNativeApkInstaller();
+    const hasStaged = hasSupportNativeStagedInstaller();
     setNativeInstaller(hasNative);
+    setStagedInstaller(hasStaged);
     if (hasNative) {
       setCanInstallUnknown(canSupportNativeInstallUnknownApps());
       setInstalledMap(getSupportNativeInstalledApps());
+      if (hasStaged) {
+        setCachedMap(getSupportNativeDownloadedApks());
+      }
       setInstallStates((prev) => ({
         ...prev,
         ...getSupportNativeApkInstallStates(),
@@ -174,8 +198,11 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
         ...prev,
         [detail.appKey]: detail,
       }));
-      if (detail.status === 'installed') {
+      if (detail.status === 'downloaded') {
+        setTimeout(syncNativeSnapshot, 120);
+      } else if (detail.status === 'installed') {
         setTimeout(syncNativeSnapshot, 350);
+        setTimeout(syncNativeSnapshot, 1000);
       }
     };
     const onRefresh = () => {
@@ -293,31 +320,6 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     }
   };
 
-  const handleInstallTap = (app: StoreApkEntry) => {
-    if (nativeInstaller) {
-      if (!canSupportNativeInstallUnknownApps()) {
-        setCanInstallUnknown(false);
-        setInstallStates((prev) => ({
-          ...prev,
-          [app.key]: {
-            appKey: app.key,
-            status: 'needs_permission',
-            progress: 0,
-            downloadedBytes: 0,
-            totalBytes: 0,
-            message: "Allow 'Install unknown apps' first",
-          },
-        }));
-        openSupportNativeInstallUnknownSettings();
-        return;
-      }
-      if (startSupportNativeApkInstall(app.key, app.path)) {
-        return;
-      }
-    }
-    void handleWebStreamDownload(app);
-  };
-
   const currentRun = statusData?.currentRunNumber ?? statusData?.meta?.runNumber ?? null;
   const previousRun =
     statusData?.previousRunNumber ??
@@ -333,6 +335,7 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     if (key === 'dialer') return formatBytes(m.dialerApkSize) || fallback;
     if (key === 'support') return formatBytes(m.supportApkSize) || fallback;
     if (key === 'ram-control') return formatBytes(m.ramControlApkSize) || fallback;
+    if (key === 'downloader') return formatBytes(m.downloaderApkSize) || fallback;
     return fallback;
   };
 
@@ -343,11 +346,106 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     if (key === 'dashen' && (m.dashenVersionName || m.cbeVersionName)) {
       return `v${m.dashenVersionName || m.cbeVersionName}`;
     }
-    if (key === 'messages' && currentRun) return `v1.2.${currentRun}`;
+    if (key === 'messages' && (m.msgVersionName || currentRun)) {
+      return `v${m.msgVersionName || `1.2.${currentRun}`}`;
+    }
     if (key === 'dialer' && m.dialerVersionName) return `v${m.dialerVersionName}`;
     if (key === 'support' && m.supportVersionName) return `v${m.supportVersionName}`;
     if (key === 'ram-control' && m.ramControlVersionName) return `v${m.ramControlVersionName}`;
+    if (key === 'downloader' && m.downloaderVersionName) return `v${m.downloaderVersionName}`;
     return '';
+  };
+
+  const getServerVersionCode = (key: StoreApkEntry['key']): number | null => {
+    const m = statusData?.meta;
+    const runFallback = currentRun && currentRun > 0 ? currentRun + 1000 : null;
+    if (!m) return runFallback;
+    if (key === 'cbebirr') return m.cbeVersionCode ?? runFallback;
+    if (key === 'dashen') return m.dashenVersionCode ?? m.cbeVersionCode ?? runFallback;
+    if (key === 'messages') return m.msgVersionCode ?? runFallback;
+    if (key === 'dialer') return m.dialerVersionCode ?? runFallback;
+    if (key === 'support') return m.supportVersionCode ?? runFallback;
+    if (key === 'ram-control') return m.ramControlVersionCode ?? runFallback;
+    if (key === 'downloader') return m.downloaderVersionCode ?? runFallback;
+    return runFallback;
+  };
+
+  const getAppActionMode = (
+    app: StoreApkEntry
+  ): 'download' | 'install' | 'update' | 'open' => {
+    if (!nativeInstaller) return 'download';
+    const installed = installedMap[app.key];
+    const cached = cachedMap[app.key];
+    const serverCode = getServerVersionCode(app.key);
+    const isInstalled = Boolean(installed?.installed);
+    const hasUpdate = Boolean(
+      isInstalled &&
+        serverCode !== null &&
+        installed.versionCode > 0 &&
+        serverCode > installed.versionCode
+    );
+
+    if (isInstalled && !hasUpdate) {
+      return 'open';
+    }
+
+    if (stagedInstaller) {
+      const hasFreshCached = Boolean(
+        cached?.cached &&
+          (!serverCode || cached.versionCode === 0 || cached.versionCode >= serverCode) &&
+          (!isInstalled || cached.versionCode > (installed?.versionCode || 0))
+      );
+      if (hasFreshCached) {
+        return isInstalled ? 'update' : 'install';
+      }
+      return 'download';
+    }
+
+    return isInstalled ? 'update' : 'install';
+  };
+
+  const handleInstallTap = (app: StoreApkEntry) => {
+    if (!nativeInstaller) {
+      void handleWebStreamDownload(app);
+      return;
+    }
+
+    const mode = getAppActionMode(app);
+    if (mode === 'open') {
+      openSupportNativeInstalledApp(app.key);
+      return;
+    }
+
+    if (mode === 'download' && stagedInstaller) {
+      startSupportNativeApkDownloadOnly(app.key, app.path);
+      return;
+    }
+
+    if (!canSupportNativeInstallUnknownApps()) {
+      setCanInstallUnknown(false);
+      setInstallStates((prev) => ({
+        ...prev,
+        [app.key]: {
+          appKey: app.key,
+          status: 'needs_permission',
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: "Allow 'Install unknown apps' first",
+        },
+      }));
+      openSupportNativeInstallUnknownSettings();
+      return;
+    }
+
+    if (stagedInstaller) {
+      installSupportNativeCachedApk(app.key);
+      return;
+    }
+
+    if (!startSupportNativeApkInstall(app.key, app.path)) {
+      void handleWebStreamDownload(app);
+    }
   };
 
   return (
@@ -451,15 +549,23 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
           {STORE_APKS.map((app) => {
             const installed = installedMap[app.key];
             const state = installStates[app.key];
+            const actionMode = getAppActionMode(app);
             const isDownloading = state?.status === 'downloading';
             const isInstalling =
               state?.status === 'installing' || state?.status === 'awaiting_confirm';
             const isBusy = isDownloading || isInstalling;
+            const isReady = state?.status === 'downloaded';
             const isSuccess = state?.status === 'installed';
             const isError = state?.status === 'error' || state?.status === 'needs_permission';
             const serverVer = getServerVersion(app.key);
             const sizeLabel = getExpectedSize(app.key, app.fallbackSize);
             const pct = state?.progress ?? 0;
+
+            const showProgressFooter =
+              isBusy ||
+              isError ||
+              (isReady && (actionMode === 'install' || actionMode === 'update')) ||
+              (isSuccess && actionMode === 'open');
 
             return (
               <div
@@ -503,7 +609,11 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
                     type="button"
                     disabled={isBusy}
                     onClick={() => handleInstallTap(app)}
-                    className={`h-9 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-all disabled:opacity-60 ${app.btnClass}`}
+                    className={`h-9 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-all disabled:opacity-60 ${
+                      actionMode === 'open'
+                        ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40'
+                        : app.btnClass
+                    }`}
                   >
                     {isDownloading ? (
                       <>
@@ -515,22 +625,31 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>Installing</span>
                       </>
+                    ) : actionMode === 'open' ? (
+                      <>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open</span>
+                      </>
+                    ) : actionMode === 'update' ? (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Update</span>
+                      </>
+                    ) : actionMode === 'install' ? (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Install</span>
+                      </>
                     ) : (
                       <>
                         <Download className="w-3.5 h-3.5" />
-                        <span>
-                          {nativeInstaller
-                            ? installed?.installed
-                              ? 'Update'
-                              : 'Install'
-                            : 'Download'}
-                        </span>
+                        <span>Download</span>
                       </>
                     )}
                   </button>
                 </div>
 
-                {(isBusy || isSuccess || isError) && state && (
+                {showProgressFooter && state && (
                   <div className="space-y-1.5 pt-1">
                     {(isDownloading || isInstalling) && (
                       <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
@@ -547,12 +666,14 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
                         className={`truncate font-medium flex items-center gap-1 ${
                           isError
                             ? 'text-rose-300'
-                            : isSuccess
+                            : isSuccess || isReady
                               ? 'text-emerald-300'
                               : 'text-sky-200'
                         }`}
                       >
-                        {isSuccess && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                        {(isSuccess || isReady) && (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
                         {isError && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
                         <span className="truncate">{state.message}</span>
                       </span>

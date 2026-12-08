@@ -53,6 +53,7 @@ public class ApkInstallReceiver extends BroadcastReceiver {
         }
 
         if (status == PackageInstaller.STATUS_SUCCESS) {
+            ApkInstallerHelper.clearCachedApk(context, appKey);
             ApkInstallerHelper.updateState(
                 appKey,
                 "installed",

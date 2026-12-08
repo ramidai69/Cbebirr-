@@ -3,6 +3,7 @@ package com.cbebirr.messages.cbe
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
@@ -423,6 +424,15 @@ object LocalMessageStore {
     }
 
     fun isDefaultSmsApp(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleHeld(RoleManager.ROLE_SMS)) {
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+        }
         return try {
             Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
         } catch (_: Throwable) {

@@ -243,6 +243,12 @@ supportStampHasher.update(expectedWebStamp);
 hashRecursive(supportDir, supportStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
 const expectedSupportStamp = supportStampHasher.digest('hex');
 
+const downloaderDir = path.join(rootDir, 'android-downloader');
+const downloaderStampHasher = crypto.createHash('sha256');
+downloaderStampHasher.update(expectedWebStamp);
+hashRecursive(downloaderDir, downloaderStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
+const expectedDownloaderStamp = downloaderStampHasher.digest('hex');
+
 const webStageDir = '/tmp/apk_web_build';
 let cachedStaticOutDir = null;
 const ensureStaticWebExport = () => {
@@ -275,6 +281,7 @@ const ensureStaticWebExport = () => {
     path.join(webStageDir, 'app', 'download', 'ram-control'),
     path.join(webStageDir, 'app', 'download', 'dialer'),
     path.join(webStageDir, 'app', 'download', 'support'),
+    path.join(webStageDir, 'app', 'download', 'downloader'),
   ]) {
     fs.rmSync(serverOnly, { recursive: true, force: true });
   }
@@ -1398,7 +1405,6 @@ if (fs.existsSync(supportDir)) {
     }
     for (const unusedRel of [
       'screens',
-      'dashen-assets',
       'index.html',
       'index.txt',
       'dashen.html',
@@ -1431,6 +1437,14 @@ if (fs.existsSync(supportDir)) {
       'sw.js',
     ]) {
       fs.rmSync(path.join(supportAssetsWebDir, unusedRel), { recursive: true, force: true });
+    }
+    const supportDashenAssetsDir = path.join(supportAssetsWebDir, 'dashen-assets');
+    if (fs.existsSync(supportDashenAssetsDir)) {
+      for (const entry of fs.readdirSync(supportDashenAssetsDir)) {
+        if (entry !== 'DashenLogo2.png') {
+          fs.rmSync(path.join(supportDashenAssetsDir, entry), { recursive: true, force: true });
+        }
+      }
     }
     const supportAssetsPublicDir = path.join(supportAssetsWebDir, 'assets');
     if (fs.existsSync(supportAssetsPublicDir)) {
@@ -1519,6 +1533,178 @@ if (fs.existsSync(supportDir)) {
   }
 }
 
+// 3d. Build & sign standalone Download APK store from android-downloader/
+console.log('[CI] Step 3d/4: Checking & building DownloadAPK.apk...');
+const downloaderOutApk = path.join(rootDir, 'public', 'DownloadAPK.apk');
+if (fs.existsSync(downloaderDir)) {
+  let downloaderUpToDate = false;
+  if (fs.existsSync(downloaderOutApk)) {
+    try {
+      const existingDownloaderStamp = execSync(
+        `unzip -p "${downloaderOutApk}" assets/web/build-stamp.txt 2>/dev/null || true`,
+        { encoding: 'utf8' }
+      ).trim();
+      if (existingDownloaderStamp === expectedDownloaderStamp) {
+        downloaderUpToDate = true;
+      }
+    } catch {
+      downloaderUpToDate = false;
+    }
+  }
+
+  if (downloaderUpToDate) {
+    console.log('DownloadAPK.apk already matches latest stamp. Skipping rebuild.');
+  } else {
+    console.log('Building DownloadAPK.apk from android-downloader/...');
+    const outWebDir = ensureStaticWebExport();
+    fs.writeFileSync(path.join(downloaderDir, 'local.properties'), `sdk.dir=${sdkDir}\n`);
+
+    const dlAssetsWebDir = path.join(downloaderDir, 'app', 'src', 'main', 'assets', 'web');
+    fs.rmSync(dlAssetsWebDir, { recursive: true, force: true });
+    fs.cpSync(outWebDir, dlAssetsWebDir, { recursive: true });
+
+    const rawNextDir = path.join(dlAssetsWebDir, '_next');
+    const safeNextDir = path.join(dlAssetsWebDir, 'next_bundle');
+    if (fs.existsSync(rawNextDir)) {
+      fs.rmSync(safeNextDir, { recursive: true, force: true });
+      fs.renameSync(rawNextDir, safeNextDir);
+    }
+
+    for (const rootEntry of fs.readdirSync(dlAssetsWebDir)) {
+      if (rootEntry.endsWith('.idsig')) {
+        fs.rmSync(path.join(dlAssetsWebDir, rootEntry), { force: true });
+      }
+    }
+    for (const unusedRel of [
+      'screens',
+      'index.html',
+      'index.txt',
+      'dashen.html',
+      'dashen.txt',
+      'dashen',
+      'dashen-receipt.html',
+      'dashen-receipt.txt',
+      'dashen-receipt',
+      'dashen-preview.html',
+      'dashen-preview.txt',
+      'dashen-preview',
+      'dialer.html',
+      'dialer.txt',
+      'dialer',
+      'messages.html',
+      'messages.txt',
+      'messages',
+      'ram-control.html',
+      'ram-control.txt',
+      'ram-control',
+      'support.html',
+      'support.txt',
+      'support',
+      'aureceipt.html',
+      'aureceipt.txt',
+      'aureceipt',
+      'official-receipt.html',
+      'official-receipt.txt',
+      'official-receipt',
+      'sw.js',
+    ]) {
+      fs.rmSync(path.join(dlAssetsWebDir, unusedRel), { recursive: true, force: true });
+    }
+    const dlDashenAssetsDir = path.join(dlAssetsWebDir, 'dashen-assets');
+    if (fs.existsSync(dlDashenAssetsDir)) {
+      for (const entry of fs.readdirSync(dlDashenAssetsDir)) {
+        if (entry !== 'DashenLogo2.png') {
+          fs.rmSync(path.join(dlDashenAssetsDir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+    const dlAssetsPublicDir = path.join(dlAssetsWebDir, 'assets');
+    if (fs.existsSync(dlAssetsPublicDir)) {
+      const keepDlAssets = new Set(['cbe_birr_logo.png', 'cbe_birr_logo_192.png']);
+      for (const entry of fs.readdirSync(dlAssetsPublicDir)) {
+        if (!keepDlAssets.has(entry)) {
+          fs.rmSync(path.join(dlAssetsPublicDir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+    const dlAppChunksDir = path.join(safeNextDir, 'static', 'chunks', 'app');
+    if (fs.existsSync(dlAppChunksDir)) {
+      for (const entry of fs.readdirSync(dlAppChunksDir)) {
+        const keepChunk =
+          entry.startsWith('download') ||
+          entry.startsWith('layout-') ||
+          entry.startsWith('error-') ||
+          entry.startsWith('global-error-') ||
+          entry.startsWith('not-found-') ||
+          entry.startsWith('_not-found');
+        if (!keepChunk) {
+          fs.rmSync(path.join(dlAppChunksDir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+    await optimizePngsInDir(dlAssetsWebDir);
+    fs.writeFileSync(path.join(dlAssetsWebDir, 'build-stamp.txt'), expectedDownloaderStamp, 'utf8');
+
+    runGradleAssembleRelease(downloaderDir, 'DownloadAPK');
+
+    const dlReleaseDir = path.join(downloaderDir, 'app', 'build', 'outputs', 'apk', 'release');
+    const dlUnsignedApk = path.join(dlReleaseDir, 'app-release-unsigned.apk');
+    const dlGradleApk = path.join(dlReleaseDir, 'app-release.apk');
+    const dlInputApk = fs.existsSync(dlUnsignedApk) ? dlUnsignedApk : dlGradleApk;
+    if (!fs.existsSync(dlInputApk)) {
+      throw new Error(`DownloadAPK release APK output not found in ${dlReleaseDir}`);
+    }
+
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import re, sys, zipfile',
+          'apk = sys.argv[1]',
+          'with zipfile.ZipFile(apk, "r") as z:',
+          '    names = set(z.namelist())',
+          '    assert "classes.dex" in names, "Missing classes.dex"',
+          '    assert "assets/web/download.html" in names, "Missing assets/web/download.html"',
+          '    html = z.read("assets/web/download.html").decode("utf-8", "replace")',
+          '    refs = set(re.findall(r"static/(?:chunks|css)/[^\\\"\\\'\\\\\\\\]+", html))',
+          '    assert refs, "No static chunks found in download.html"',
+          '    missing = [r for r in sorted(refs) if f"assets/web/next_bundle/{r}" not in names]',
+          '    assert not missing, f"DownloadAPK missing referenced chunks: {missing}"',
+          'print(f"Verified DownloadAPK: all {len(refs)} referenced Next.js chunks/CSS present.")',
+        ].join('\n'),
+        dlInputApk,
+      ],
+      { env, stdio: 'inherit' }
+    );
+
+    const dlAlignedApk = '/tmp/cbe-downloader-aligned.apk';
+    execSync(`"${zipalignBin}" -f -p 4 "${dlInputApk}" "${dlAlignedApk}"`, { env, stdio: 'inherit' });
+
+    const cbeKeyPk8Dl = path.join(keystoresDir, 'cbe-banking.pk8');
+    const cbeCertPemDl = path.join(keystoresDir, 'cbe-banking.pem');
+    const usePermanentDlKey = fs.existsSync(cbeKeyPk8Dl) && fs.existsSync(cbeCertPemDl);
+    const dlFallbackKs = '/tmp/cbe-downloader-release.jks';
+    if (!usePermanentDlKey && !fs.existsSync(dlFallbackKs)) {
+      execSync(
+        `keytool -genkeypair -v -keystore "${dlFallbackKs}" -alias downloaderkey -keyalg RSA -keysize 2048 -validity 10000 -storepass downloader123 -keypass downloader123 -dname "CN=DownloadAPK, OU=Store, O=CBE, L=AddisAbaba, C=ET"`,
+        { env, stdio: 'inherit' }
+      );
+    }
+    const dlSignArgs = usePermanentDlKey
+      ? `--key "${cbeKeyPk8Dl}" --cert "${cbeCertPemDl}"`
+      : `--ks "${dlFallbackKs}" --ks-pass pass:downloader123 --key-pass pass:downloader123 --ks-key-alias downloaderkey`;
+    execSync(
+      `"${apksignerBin}" sign ${dlSignArgs} --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "${downloaderOutApk}" "${dlAlignedApk}"`,
+      { env, stdio: 'inherit' }
+    );
+    execSync(`"${apksignerBin}" verify --print-certs "${downloaderOutApk}"`, { env, stdio: 'inherit' });
+    fs.rmSync(dlAssetsWebDir, { recursive: true, force: true });
+    fs.rmSync(dlAlignedApk, { force: true });
+    console.log('Successfully compiled and signed public/DownloadAPK.apk!');
+  }
+}
+
 fs.rmSync(webStageDir, { recursive: true, force: true });
 
 // 4. Write consolidated public/apk-version.json metadata
@@ -1534,12 +1720,14 @@ const msgBuf = fs.existsSync(cbeOutApk) ? fs.readFileSync(cbeOutApk) : null;
 const ramBuf = fs.existsSync(ramControlOutApk) ? fs.readFileSync(ramControlOutApk) : null;
 const dialerBuf = fs.existsSync(dialerOutApk) ? fs.readFileSync(dialerOutApk) : null;
 const supportBuf = fs.existsSync(supportOutApk) ? fs.readFileSync(supportOutApk) : null;
+const downloaderBuf = fs.existsSync(downloaderOutApk) ? fs.readFileSync(downloaderOutApk) : null;
 const cbeApkSha256 = cbeBuf ? crypto.createHash('sha256').update(cbeBuf).digest('hex') : '';
 const dashenApkSha256 = dashenBuf ? crypto.createHash('sha256').update(dashenBuf).digest('hex') : '';
 const msgApkSha256 = msgBuf ? crypto.createHash('sha256').update(msgBuf).digest('hex') : '';
 const ramControlApkSha256 = ramBuf ? crypto.createHash('sha256').update(ramBuf).digest('hex') : '';
 const dialerApkSha256 = dialerBuf ? crypto.createHash('sha256').update(dialerBuf).digest('hex') : '';
 const supportApkSha256 = supportBuf ? crypto.createHash('sha256').update(supportBuf).digest('hex') : '';
+const downloaderApkSha256 = downloaderBuf ? crypto.createHash('sha256').update(downloaderBuf).digest('hex') : '';
 let prevMeta = null;
 try {
   if (fs.existsSync(apkVersionPath)) {
@@ -1573,11 +1761,13 @@ if (
   prevMeta.ramControlApkSha256 !== ramControlApkSha256 ||
   prevMeta.dialerApkSha256 !== dialerApkSha256 ||
   prevMeta.supportApkSha256 !== supportApkSha256 ||
+  prevMeta.downloaderApkSha256 !== downloaderApkSha256 ||
   prevMeta.webStamp !== expectedCbeStamp ||
   prevMeta.dashenStamp !== expectedDashenStamp ||
   prevMeta.ramControlStamp !== expectedRamControlStamp ||
   prevMeta.dialerStamp !== expectedDialerStamp ||
   prevMeta.supportStamp !== expectedSupportStamp ||
+  prevMeta.downloaderStamp !== expectedDownloaderStamp ||
   (nextRunNum !== null && prevRunNum !== nextRunNum)
 ) {
   const versionMeta = {
@@ -1589,6 +1779,8 @@ if (
     dashenVersionName: cbeVersionNameMeta,
     dashenApkSha256,
     dashenApkSize: dashenBuf ? dashenBuf.length : 0,
+    msgVersionCode: versionCodeMeta,
+    msgVersionName: Number.isFinite(ciRunNumMeta) ? `1.2.${ciRunNumMeta + 90}` : '1.2.95',
     msgApkSha256,
     msgApkSize: msgBuf ? msgBuf.length : 0,
     ramControlVersionCode: versionCodeMeta,
@@ -1603,11 +1795,16 @@ if (
     supportVersionName: versionNameMeta,
     supportApkSha256,
     supportApkSize: supportBuf ? supportBuf.length : 0,
+    downloaderVersionCode: versionCodeMeta,
+    downloaderVersionName: versionNameMeta,
+    downloaderApkSha256,
+    downloaderApkSize: downloaderBuf ? downloaderBuf.length : 0,
     webStamp: expectedCbeStamp,
     dashenStamp: expectedDashenStamp,
     ramControlStamp: expectedRamControlStamp,
     dialerStamp: expectedDialerStamp,
     supportStamp: expectedSupportStamp,
+    downloaderStamp: expectedDownloaderStamp,
     previousRunNumber,
     runNumber: nextRunNum,
     ...(ciCommitSha ? { commitSha: ciCommitSha } : {}),

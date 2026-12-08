@@ -138,8 +138,12 @@ interface AndroidSupportBridge {
   canInstallUnknownApps?: () => boolean;
   openInstallUnknownAppsSettings?: () => void;
   getInstalledAppsJson?: () => string;
+  getDownloadedApksJson?: () => string;
   getApkInstallStateJson?: () => string;
+  downloadApkToCache?: (appKey: string, apkUrl: string) => boolean;
+  installCachedApk?: (appKey: string) => boolean;
   installApkFromUrl?: (appKey: string, apkUrl: string) => boolean;
+  openInstalledApp?: (appKey: string) => boolean;
 }
 
 function getSupportNativeBridge(): AndroidSupportBridge | null {
@@ -270,9 +274,24 @@ export interface NativeInstalledAppInfo {
   versionCode: number;
 }
 
+export interface NativeDownloadedApkInfo {
+  cached: boolean;
+  size: number;
+  versionCode: number;
+  versionName: string;
+}
+
 export interface NativeApkInstallEvent {
   appKey: string;
-  status: 'idle' | 'needs_permission' | 'downloading' | 'installing' | 'awaiting_confirm' | 'installed' | 'error';
+  status:
+    | 'idle'
+    | 'needs_permission'
+    | 'downloading'
+    | 'downloaded'
+    | 'installing'
+    | 'awaiting_confirm'
+    | 'installed'
+    | 'error';
   progress: number;
   downloadedBytes: number;
   totalBytes: number;
@@ -285,15 +304,24 @@ export interface SupportApkStatusData {
     cbeVersionCode?: number;
     cbeVersionName?: string;
     cbeApkSize?: number;
+    dashenVersionCode?: number;
     dashenVersionName?: string;
     dashenApkSize?: number;
+    msgVersionCode?: number;
+    msgVersionName?: string;
     msgApkSize?: number;
+    ramControlVersionCode?: number;
     ramControlVersionName?: string;
     ramControlApkSize?: number;
+    dialerVersionCode?: number;
     dialerVersionName?: string;
     dialerApkSize?: number;
+    supportVersionCode?: number;
     supportVersionName?: string;
     supportApkSize?: number;
+    downloaderVersionCode?: number;
+    downloaderVersionName?: string;
+    downloaderApkSize?: number;
     previousRunNumber?: number | null;
     runNumber?: number | null;
     updatedAt?: string;
@@ -362,6 +390,64 @@ export function startSupportNativeApkInstall(appKey: string, downloadPath: strin
     const sep = cleanPath.includes('?') ? '&' : '?';
     const fullUrl = `${baseUrl}${cleanPath}${sep}t=${Date.now()}`;
     return Boolean(bridge.installApkFromUrl(appKey, fullUrl));
+  } catch {
+    return false;
+  }
+}
+
+export function hasSupportNativeStagedInstaller(): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    return Boolean(
+      bridge &&
+        typeof bridge.downloadApkToCache === 'function' &&
+        typeof bridge.installCachedApk === 'function' &&
+        typeof bridge.openInstalledApp === 'function'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getSupportNativeDownloadedApks(): Record<string, NativeDownloadedApkInfo> {
+  try {
+    const raw = getSupportNativeBridge()?.getDownloadedApksJson?.();
+    if (!raw || !raw.trim()) return {};
+    return JSON.parse(raw) as Record<string, NativeDownloadedApkInfo>;
+  } catch {
+    return {};
+  }
+}
+
+export function startSupportNativeApkDownloadOnly(appKey: string, downloadPath: string): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (!bridge?.downloadApkToCache) return false;
+    const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+    const cleanPath = downloadPath.startsWith('/') ? downloadPath : `/${downloadPath}`;
+    const sep = cleanPath.includes('?') ? '&' : '?';
+    const fullUrl = `${baseUrl}${cleanPath}${sep}t=${Date.now()}`;
+    return Boolean(bridge.downloadApkToCache(appKey, fullUrl));
+  } catch {
+    return false;
+  }
+}
+
+export function installSupportNativeCachedApk(appKey: string): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (!bridge?.installCachedApk) return false;
+    return Boolean(bridge.installCachedApk(appKey));
+  } catch {
+    return false;
+  }
+}
+
+export function openSupportNativeInstalledApp(appKey: string): boolean {
+  try {
+    const bridge = getSupportNativeBridge();
+    if (!bridge?.openInstalledApp) return false;
+    return Boolean(bridge.openInstalledApp(appKey));
   } catch {
     return false;
   }

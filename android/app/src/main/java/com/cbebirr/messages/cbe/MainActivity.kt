@@ -339,23 +339,39 @@ class MainActivity : AppCompatActivity() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val rm = getSystemService(RoleManager::class.java)
-                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_SMS) && !rm.isRoleHeld(RoleManager.ROLE_SMS)) {
+                if (rm != null && rm.isRoleHeld(RoleManager.ROLE_SMS)) {
+                    permissionFlowRunning = false
+                    refreshWebViewMessages()
+                    return
+                }
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_SMS)) {
                     permissionFlowRunning = true
                     smsRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_SMS))
                     return
                 }
-            } else {
-                if (!LocalMessageStore.isDefaultSmsApp(this)) {
+            }
+            if (!LocalMessageStore.isDefaultSmsApp(this)) {
+                try {
                     val intent = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
                         putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName)
                     }
                     permissionFlowRunning = true
                     smsRoleLauncher.launch(intent)
                     return
+                } catch (_: Throwable) {
+                    val settingsIntent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                    permissionFlowRunning = true
+                    smsRoleLauncher.launch(settingsIntent)
+                    return
                 }
             }
         } catch (_: Throwable) {
             permissionFlowRunning = false
+            try {
+                val fallback = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                startActivity(fallback)
+            } catch (_: Throwable) {
+            }
         }
     }
 

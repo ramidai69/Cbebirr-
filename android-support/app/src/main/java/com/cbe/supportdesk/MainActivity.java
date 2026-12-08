@@ -455,13 +455,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getDownloadedApksJson() {
+            return ApkInstallerHelper.getDownloadedApksJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public String getApkInstallStateJson() {
             return ApkInstallerHelper.getAllInstallStatesJson();
         }
 
         @JavascriptInterface
+        public boolean downloadApkToCache(String appKey, String apkUrl) {
+            return ApkInstallerHelper.startDownloadOnly(MainActivity.this, appKey, apkUrl);
+        }
+
+        @JavascriptInterface
+        public boolean installCachedApk(String appKey) {
+            return ApkInstallerHelper.installDownloadedApk(MainActivity.this, appKey);
+        }
+
+        @JavascriptInterface
         public boolean installApkFromUrl(String appKey, String apkUrl) {
             return ApkInstallerHelper.startDownloadAndInstall(MainActivity.this, appKey, apkUrl);
+        }
+
+        @JavascriptInterface
+        public boolean openInstalledApp(String appKey) {
+            return ApkInstallerHelper.openInstalledApp(MainActivity.this, appKey);
         }
     }
 }
