@@ -1033,6 +1033,51 @@ interface TransactionItem {
 
 const DEFAULT_TRANSACTIONS: TransactionItem[] = [];
 
+const RECENT_TRANSFER_TTL_MS = 24 * 60 * 60 * 1000;
+
+function normalizeInstitutionKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function getRecentTxTimestampMs(tx: TransactionItem): number {
+  const idMatch = typeof tx.id === 'string' ? tx.id.match(/^tx-(\d{13})$/) : null;
+  if (idMatch) {
+    const parsedIdMs = Number(idMatch[1]);
+    if (Number.isFinite(parsedIdMs) && parsedIdMs > 0) return parsedIdMs;
+  }
+  if (typeof tx.date === 'string' && tx.date.trim()) {
+    const parsedDateMs = Date.parse(tx.date.trim().replace(' ', 'T'));
+    if (Number.isFinite(parsedDateMs) && parsedDateMs > 0) return parsedDateMs;
+  }
+  return 0;
+}
+
+function resolveRecentBankLogo(bankName?: string): string {
+  const raw = (bankName || '').trim().toLowerCase();
+  if (!raw) return '/assets/cbe_recent_coin_icon.png';
+  const norm = normalizeInstitutionKey(raw);
+  const matched = ALL_BANKS.find(
+    (b) =>
+      b.name.toLowerCase() === raw ||
+      b.id.toLowerCase() === raw ||
+      normalizeInstitutionKey(b.name) === norm
+  );
+  return matched ? matched.image : '/assets/cbe_recent_coin_icon.png';
+}
+
+function resolveRecentWalletLogo(walletName?: string): string {
+  const raw = (walletName || '').trim().toLowerCase();
+  if (!raw) return '/assets/cbe_recent_coin_icon.png';
+  const norm = normalizeInstitutionKey(raw);
+  const matched = ALL_WALLETS.find(
+    (w) =>
+      w.name.toLowerCase() === raw ||
+      w.id.toLowerCase() === raw ||
+      normalizeInstitutionKey(w.name) === norm
+  );
+  return matched ? matched.image : '/assets/cbe_recent_coin_icon.png';
+}
+
 const DEFAULT_SAVED_ACCOUNT_RECEIVERS: SavedReceiver[] = [];
 
 const DEFAULT_SAVED_PHONE_RECEIVERS: SavedReceiver[] = [];
@@ -1215,6 +1260,24 @@ export default function CBEBirrFullscreenApp() {
   const [supportNumber, setSupportNumber] = useState<string>('');
   const [supportNumberCopied, setSupportNumberCopied] = useState<boolean>(false);
   const [transactions, setTransactions] = useState<TransactionItem[]>(DEFAULT_TRANSACTIONS);
+  const [recentNowMs, setRecentNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const syncNow = () => setRecentNowMs(Date.now());
+    const immediateTimer = setTimeout(syncNow, 0);
+    const interval = setInterval(syncNow, 60_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearTimeout(immediateTimer);
+      clearInterval(interval);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentStep, transactions.length]);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -6317,12 +6380,14 @@ export default function CBEBirrFullscreenApp() {
     setDismissedRecentKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
   }, []);
 
-  // Recent Recipients strictly from completed real debit transactions (NEVER saved accounts)
+  // Recent Recipients strictly from completed real debit transactions within the last 24 hours (max 2 items)
   const cbeRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
     const seen = new Set<string>();
     const out: RecentTransferRecipient[] = [];
     for (const tx of transactions) {
       if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Send Money') continue;
+      const txTimeMs = getRecentTxTimestampMs(tx);
+      if (!txTimeMs || recentNowMs - txTimeMs >= RECENT_TRANSFER_TTL_MS) continue;
       const digits = (tx.account || '').replace(/\D/g, '');
       if (!digits || digits.length !== 13 || digits.startsWith('09') || digits.startsWith('07')) continue;
       if (tx.bank === 'CBEBirr') continue;
@@ -6333,16 +6398,20 @@ export default function CBEBirrFullscreenApp() {
         id: tx.id || key,
         name: sanitizeResolvedReceiverName(tx.receiverName || '') || 'CBE CUSTOMER',
         accountNumber: digits,
+        logoSrc: '/assets/cbe_recent_coin_icon.png',
       });
+      if (out.length >= 2) break;
     }
     return out;
-  }, [transactions, dismissedRecentKeys]);
+  }, [transactions, dismissedRecentKeys, recentNowMs]);
 
   const phoneRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
     const seen = new Set<string>();
     const out: RecentTransferRecipient[] = [];
     for (const tx of transactions) {
       if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Send Money') continue;
+      const txTimeMs = getRecentTxTimestampMs(tx);
+      if (!txTimeMs || recentNowMs - txTimeMs >= RECENT_TRANSFER_TTL_MS) continue;
       const raw = (tx.account || '').replace(/\D/g, '');
       const isPhoneAccount = tx.bank === 'CBEBirr' || raw.startsWith('09') || raw.startsWith('07') || raw.startsWith('251');
       if (!raw || !isPhoneAccount) continue;
@@ -6354,16 +6423,20 @@ export default function CBEBirrFullscreenApp() {
         id: tx.id || key,
         name: tx.receiverName || 'CBEBIRR CUSTOMER',
         accountNumber: formatted,
+        logoSrc: '/assets/cbe_recent_coin_icon.png',
       });
+      if (out.length >= 2) break;
     }
     return out;
-  }, [transactions, dismissedRecentKeys]);
+  }, [transactions, dismissedRecentKeys, recentNowMs]);
 
   const bankRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
     const seen = new Set<string>();
     const out: RecentTransferRecipient[] = [];
     for (const tx of transactions) {
       if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Bank Transfer') continue;
+      const txTimeMs = getRecentTxTimestampMs(tx);
+      if (!txTimeMs || recentNowMs - txTimeMs >= RECENT_TRANSFER_TTL_MS) continue;
       const acc = (tx.account || '').trim();
       if (!acc) continue;
       const key = `bank:${acc}`;
@@ -6374,16 +6447,20 @@ export default function CBEBirrFullscreenApp() {
         name: tx.receiverName || tx.bank || 'BANK RECIPIENT',
         accountNumber: acc,
         subtitle: tx.bank,
+        logoSrc: resolveRecentBankLogo(tx.bank),
       });
+      if (out.length >= 2) break;
     }
     return out;
-  }, [transactions, dismissedRecentKeys]);
+  }, [transactions, dismissedRecentKeys, recentNowMs]);
 
   const walletRecentRecipients = useMemo<RecentTransferRecipient[]>(() => {
     const seen = new Set<string>();
     const out: RecentTransferRecipient[] = [];
     for (const tx of transactions) {
       if (tx.type !== 'debit' || tx.status === 'Failed' || tx.title !== 'Wallet Transfer') continue;
+      const txTimeMs = getRecentTxTimestampMs(tx);
+      if (!txTimeMs || recentNowMs - txTimeMs >= RECENT_TRANSFER_TTL_MS) continue;
       const acc = (tx.account || '').trim();
       if (!acc) continue;
       const key = `wallet:${acc}`;
@@ -6394,10 +6471,12 @@ export default function CBEBirrFullscreenApp() {
         name: tx.receiverName || tx.bank || 'WALLET RECIPIENT',
         accountNumber: acc,
         subtitle: tx.bank,
+        logoSrc: resolveRecentWalletLogo(tx.bank),
       });
+      if (out.length >= 2) break;
     }
     return out;
-  }, [transactions, dismissedRecentKeys]);
+  }, [transactions, dismissedRecentKeys, recentNowMs]);
 
   const restoreTransferAmountKeyboard = useCallback((target: 'cbe_account' | 'phone_number' | 'other_banks' | 'other_wallets') => {
     const attemptFocus = () => {
@@ -12370,7 +12449,7 @@ export default function CBEBirrFullscreenApp() {
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden"
             >
               <div
-                className="w-full h-full overflow-y-auto overflow-x-hidden"
+                className={`w-full h-full overflow-y-auto overflow-x-hidden ${isTransferring ? 'pointer-events-none select-none' : ''}`}
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
                 <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
@@ -12654,6 +12733,21 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Send Money"
                           className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
                         />
+
+                        {isTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(43.8, 1527, 0, cbeTopSliceH),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </>
                     )}
                   </PngSlice>
@@ -12723,13 +12817,31 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Send Money"
                           className={`cursor-pointer bg-transparent border-0 outline-none active:brightness-90 active:scale-[0.99] transition-all z-20 rounded-2xl ${isTransferring ? 'pointer-events-none' : ''}`}
                         />
+
+                        {isTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(43.8, 1527, 665, 155),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </PngSlice>
                     </>
                   )}
 
-                  {/* Recent Previous Transfers ONLY (No Saved Accounts) */}
+                  {/* Recent Previous Transfers ONLY (Max 2, 24h auto-reset -> Empty recent records) */}
                   <RecentTransferAccountsList
                     items={cbeRecentRecipients}
+                    maxItems={2}
+                    showEmptyState={true}
+                    topPaddingClass="pt-[12cqw]"
                     onSelect={(item) => {
                       setTransferError('');
                       setReceiverAccount(item.accountNumber);
@@ -12740,27 +12852,11 @@ export default function CBEBirrFullscreenApp() {
                     onDelete={(item) => dismissRecentAccount('cbe', item.accountNumber)}
                   />
 
-                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  {cbeRecentRecipients.length > 0 && (
+                    <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  )}
                 </div>
               </div>
-
-              {/* CBE Birr Authenticated Transfer Loading Box (matching loding___1__43a62bed.png & wallet_transfer_loding_page___1__b5910de2.png) */}
-              <AnimatePresence>
-                {isTransferring && (
-                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
-                    <motion.div
-                      key="transfer-loading-popup"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={{ duration: 0.16 }}
-                      style={{ width: '27.7778cqw' }}
-                    >
-                      <CBETransferLoadingBox className="w-full" />
-                    </motion.div>
-                  </div>
-                )}
-              </AnimatePresence>
 
             </motion.div>
             );
@@ -15484,7 +15580,7 @@ export default function CBEBirrFullscreenApp() {
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
               <div
-                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                className={`w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee] ${isPhoneTransferring ? 'pointer-events-none select-none' : ''}`}
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
                 <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
@@ -15794,6 +15890,21 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Send Money"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isPhoneTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(43.0, 1527, 0, phoneTopSliceH),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </>
                     )}
                   </PngSlice>
@@ -15882,13 +15993,31 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Send Money"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isPhoneTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(43.0, 1527, 650, 150),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </PngSlice>
                     </>
                   )}
 
-                  {/* Recent Previous Phone Transfers ONLY (No Saved Accounts) */}
+                  {/* Recent Previous Phone Transfers ONLY (Max 2, 24h auto-reset -> Empty recent records) */}
                   <RecentTransferAccountsList
                     items={phoneRecentRecipients}
+                    maxItems={2}
+                    showEmptyState={true}
+                    topPaddingClass="pt-[12cqw]"
                     onSelect={(item) => {
                       setPhoneTransferError('');
                       setPhoneReceiverNumber(item.accountNumber);
@@ -15899,27 +16028,11 @@ export default function CBEBirrFullscreenApp() {
                     onDelete={(item) => dismissRecentAccount('phone', item.accountNumber)}
                   />
 
-                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  {phoneRecentRecipients.length > 0 && (
+                    <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  )}
                 </div>
               </div>
-
-              {/* AUTHENTIC CBE LOADING BOX FOR PHONE NUMBER SEND MONEY (Post-PIN) */}
-              <AnimatePresence>
-                {isPhoneTransferring && (
-                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
-                    <motion.div
-                      key="phone-loading-popup"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={{ duration: 0.16 }}
-                      style={{ width: '27.7778cqw' }}
-                    >
-                      <CBETransferLoadingBox className="w-full" />
-                    </motion.div>
-                  </div>
-                )}
-              </AnimatePresence>
 
               {/* Toast Message */}
               {receiptToast && (
@@ -15953,7 +16066,7 @@ export default function CBEBirrFullscreenApp() {
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
               <div
-                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                className={`w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee] ${isBankTransferring ? 'pointer-events-none select-none' : ''}`}
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
                 <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
@@ -16265,6 +16378,21 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Proceed to Bank Transfer PIN"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isBankTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(51.0, 1527, 0, bankTopSliceH),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </>
                     )}
                   </PngSlice>
@@ -16324,13 +16452,31 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Proceed to Bank Transfer PIN"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isBankTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(51.0, 1527, 772, 130),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </PngSlice>
                     </>
                   )}
 
-                  {/* Recent Previous Bank Transfers ONLY (No Saved Accounts) */}
+                  {/* Recent Previous Bank Transfers ONLY (Max 2, 24h auto-reset -> Empty recent records) */}
                   <RecentTransferAccountsList
                     items={bankRecentRecipients}
+                    maxItems={2}
+                    showEmptyState={true}
+                    topPaddingClass="pt-[12cqw]"
                     onSelect={(item) => {
                       setBankTransferError('');
                       setBankAccountNumber(item.accountNumber);
@@ -16347,11 +16493,13 @@ export default function CBEBirrFullscreenApp() {
                     onDelete={(item) => dismissRecentAccount('bank', item.accountNumber)}
                   />
 
-                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  {bankRecentRecipients.length > 0 && (
+                    <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  )}
                 </div>
               </div>
 
-              {/* AUTHENTIC CBE LOADING BOX FOR BANK TRANSFER */}
+              {/* AUTHENTIC CBE LOADING BOX FOR BANK TRANSFER (Account Resolve Only) */}
               <AnimatePresence>
                 {isBankConfirming && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
@@ -16370,20 +16518,6 @@ export default function CBEBirrFullscreenApp() {
                       <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
-                    </motion.div>
-                  </div>
-                )}
-                {isBankTransferring && (
-                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
-                    <motion.div
-                      key="bank-loading-popup"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={{ duration: 0.16 }}
-                      style={{ width: '27.7778cqw' }}
-                    >
-                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}
@@ -16512,7 +16646,7 @@ export default function CBEBirrFullscreenApp() {
               className="absolute inset-0 w-full h-full bg-[#eeeeee] flex flex-col overflow-hidden select-none"
             >
               <div
-                className="w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee]"
+                className={`w-full h-full overflow-y-auto overflow-x-hidden bg-[#eeeeee] ${isWalletTransferring ? 'pointer-events-none select-none' : ''}`}
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
                 <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
@@ -16824,6 +16958,21 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Proceed to Wallet Transfer PIN"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isWalletTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(50.0, 1280, 0, walletTopSliceH),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </>
                     )}
                   </PngSlice>
@@ -16883,13 +17032,31 @@ export default function CBEBirrFullscreenApp() {
                           aria-label="Proceed to Wallet Transfer PIN"
                           className="cursor-pointer bg-transparent border-0 outline-none active:opacity-70 transition-opacity z-20 rounded-2xl"
                         />
+
+                        {isWalletTransferring && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: sliceTopPct(50.0, 1280, 628, 112),
+                              left: '50%',
+                              transform: 'translateX(-50%)',
+                              width: '27.7778cqw',
+                            }}
+                            className="z-40 pointer-events-none"
+                          >
+                            <CBETransferLoadingBox className="w-full" />
+                          </div>
+                        )}
                       </PngSlice>
                     </>
                   )}
 
-                  {/* Recent Previous Wallet Transfers ONLY (No Saved Accounts) */}
+                  {/* Recent Previous Wallet Transfers ONLY (Max 2, 24h auto-reset -> Empty recent records) */}
                   <RecentTransferAccountsList
                     items={walletRecentRecipients}
+                    maxItems={2}
+                    showEmptyState={true}
+                    topPaddingClass="pt-[12cqw]"
                     onSelect={(item) => {
                       setWalletTransferError('');
                       setWalletAccountNumber(item.accountNumber);
@@ -16906,11 +17073,13 @@ export default function CBEBirrFullscreenApp() {
                     onDelete={(item) => dismissRecentAccount('wallet', item.accountNumber)}
                   />
 
-                  <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  {walletRecentRecipients.length > 0 && (
+                    <div className="flex-1 min-h-0 w-full bg-[#eeeeee]" />
+                  )}
                 </div>
               </div>
 
-              {/* AUTHENTIC CBE LOADING BOX FOR WALLET TRANSFER */}
+              {/* AUTHENTIC CBE LOADING BOX FOR WALLET TRANSFER (Account Resolve Only) */}
               <AnimatePresence>
                 {isWalletConfirming && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
@@ -16929,20 +17098,6 @@ export default function CBEBirrFullscreenApp() {
                       <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
-                    </motion.div>
-                  </div>
-                )}
-                {isWalletTransferring && (
-                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-auto">
-                    <motion.div
-                      key="wallet-loading-popup"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={{ duration: 0.16 }}
-                      style={{ width: '27.7778cqw' }}
-                    >
-                      <CBETransferLoadingBox className="w-full" />
                     </motion.div>
                   </div>
                 )}

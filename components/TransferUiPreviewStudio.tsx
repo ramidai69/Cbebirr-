@@ -1,27 +1,48 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { PngSlice, sliceHeightPct, sliceTopPct } from './PngSlice';
 import ChangeLanguageScreen from './ChangeLanguageScreen';
-import RecentTransferAccountsList, {
-  RecentTransferRecipient,
-} from './RecentTransferAccountsList';
+import CBETransferLoadingBox from './CBETransferLoadingBox';
 import { CbeLang } from '@/lib/cbe-ui-i18n';
 
 type PreviewTab = 'transfer' | 'change_language' | 'login_language';
 type TransferPageKind = 'cbe' | 'phone' | 'bank' | 'wallet';
 
-const INITIAL_SAMPLE_RECENT: Record<TransferPageKind, RecentTransferRecipient[]> = {
+interface PreviewRecentItem {
+  id: string;
+  name: string;
+  accountNumber: string;
+  subtitle?: string;
+  logoSrc: string;
+  ageMs: number;
+}
+
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+const INITIAL_SAMPLE_RECENT: Record<TransferPageKind, PreviewRecentItem[]> = {
   cbe: [
     {
       id: 'rec-cbe-1',
       name: 'SAMUEL KEBEDE KAMA',
       accountNumber: '1000402251402',
+      logoSrc: '/assets/cbe_recent_coin_icon.png',
+      ageMs: 2 * 60 * 60 * 1000,
     },
     {
       id: 'rec-cbe-2',
       name: 'ABDU SIRAJ SEID',
       accountNumber: '1000662711199',
+      logoSrc: '/assets/cbe_recent_coin_icon.png',
+      ageMs: 5 * 60 * 60 * 1000,
+    },
+    {
+      id: 'rec-cbe-3',
+      name: 'EXTRA THIRD RECORD HIDDEN',
+      accountNumber: '1000141457547',
+      logoSrc: '/assets/cbe_recent_coin_icon.png',
+      ageMs: 8 * 60 * 60 * 1000,
     },
   ],
   phone: [
@@ -29,11 +50,15 @@ const INITIAL_SAMPLE_RECENT: Record<TransferPageKind, RecentTransferRecipient[]>
       id: 'rec-phone-1',
       name: 'DAWIT MEKONNEN TADESSE',
       accountNumber: '0911223344',
+      logoSrc: '/assets/cbe_recent_coin_icon.png',
+      ageMs: 1 * 60 * 60 * 1000,
     },
     {
       id: 'rec-phone-2',
       name: 'SARA TESFAYE ALEMU',
       accountNumber: '0912345678',
+      logoSrc: '/assets/cbe_recent_coin_icon.png',
+      ageMs: 4 * 60 * 60 * 1000,
     },
   ],
   bank: [
@@ -41,16 +66,203 @@ const INITIAL_SAMPLE_RECENT: Record<TransferPageKind, RecentTransferRecipient[]>
       id: 'rec-bank-1',
       name: 'BEKELE WORKU',
       accountNumber: '01320845123400',
+      subtitle: 'Awash International Bank',
+      logoSrc: '/assets/banks/bank_awash.png',
+      ageMs: 3 * 60 * 60 * 1000,
+    },
+    {
+      id: 'rec-bank-2',
+      name: 'MEKONNEN TADESSE',
+      accountNumber: '5019283746512',
+      subtitle: 'Dashen Bank',
+      logoSrc: '/assets/banks/bank_dashen.png',
+      ageMs: 6 * 60 * 60 * 1000,
     },
   ],
   wallet: [
     {
       id: 'rec-wallet-1',
+      name: 'ABDU SIRAJ SEID',
+      accountNumber: '0726288057',
+      subtitle: 'MPESA',
+      logoSrc: '/assets/wallets/wallet_mpesa.png',
+      ageMs: 2 * 60 * 60 * 1000,
+    },
+    {
+      id: 'rec-wallet-2',
       name: 'HASSEN AHMED',
       accountNumber: '0969096909',
+      subtitle: 'TELEBIRR',
+      logoSrc: '/assets/wallets/wallet_telebirr.png',
+      ageMs: 7 * 60 * 60 * 1000,
     },
   ],
 };
+
+function EmptyRecentRecordsView() {
+  return (
+    <div className="flex-1 min-h-[42cqw] w-full flex flex-col items-center justify-center px-[6cqw] pb-[4cqw] select-none pointer-events-none">
+      {/* Exact purple stacked-wallet + person badge icon matching IMG_20261208_163034_971.jpg */}
+      <div className="relative flex flex-col items-center">
+        <svg
+          viewBox="0 0 110 96"
+          style={{ width: '22cqw', height: '19.2cqw' }}
+          className="block"
+          aria-hidden="true"
+        >
+          {/* Top narrow stacked bar */}
+          <rect x="30" y="6" width="52" height="6.5" rx="3.25" fill="#8b278e" />
+          {/* Second wider stacked bar */}
+          <rect x="23" y="16" width="66" height="7.5" rx="3.75" fill="#8b278e" />
+          {/* Main purple rounded wallet/card body */}
+          <rect x="16" y="27" width="80" height="58" rx="11" fill="#8b278e" />
+          {/* Bottom-left circular person badge with crisp grey cutout border matching #eeeeee background */}
+          <circle cx="20" cy="73" r="17.5" fill="#eeeeee" />
+          <circle cx="20" cy="73" r="14.2" fill="#8b278e" />
+          {/* White person head & shoulders inside badge */}
+          <circle cx="20" cy="68.8" r="4.2" fill="#ffffff" />
+          <path
+            d="M11.8 80.5 C11.8 75.8 15.4 74.2 20 74.2 C24.6 74.2 28.2 75.8 28.2 80.5 Z"
+            fill="#ffffff"
+          />
+        </svg>
+
+        {/* White rounded pill directly tucked beneath icon ("Empty recent records") */}
+        <div className="-mt-[1.4cqw] bg-white rounded-[2.6cqw] px-[5.4cqw] py-[2.8cqw] shadow-[0_2px_10px_rgba(0,0,0,0.08)]">
+          <span
+            style={{ fontSize: '2.95cqw', fontWeight: 400 }}
+            className="text-[#1c1b1f] whitespace-nowrap leading-none block"
+          >
+            Empty recent records
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PreviewRecentList({
+  items,
+  onSelect,
+  onDelete,
+}: {
+  items: PreviewRecentItem[];
+  onSelect: (item: PreviewRecentItem) => void;
+  onDelete: (item: PreviewRecentItem) => void;
+}) {
+  const visibleItems = items.slice(0, 2);
+  if (visibleItems.length === 0) {
+    return <EmptyRecentRecordsView />;
+  }
+
+  return (
+    <div className="w-full px-[4.6cqw] pt-[12cqw] pb-[6cqw] select-none">
+      <div
+        style={{ fontSize: '2.75cqw', fontWeight: 500 }}
+        className="text-[#18181b] mb-[2.4cqw] pl-[1cqw] leading-none"
+      >
+        Recent
+      </div>
+
+      <div className="space-y-[2.2cqw]">
+        {visibleItems.map((item) => (
+          <div
+            key={item.id}
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelect(item)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect(item);
+              }
+            }}
+            className="w-full bg-white rounded-[2.6cqw] px-[3.6cqw] py-[3.1cqw] shadow-[0_1px_5px_rgba(0,0,0,0.07)] flex items-center gap-[3.4cqw] active:bg-[#faf8fb] transition-colors cursor-pointer"
+          >
+            {/* Bank / Wallet Specific Logo */}
+            <div
+              style={{ width: '5.8cqw', height: '5.8cqw' }}
+              className="rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-white pointer-events-none select-none"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={item.logoSrc}
+                alt={item.subtitle || item.name}
+                className="w-full h-full object-contain pointer-events-none select-none"
+                draggable={false}
+              />
+            </div>
+
+            {/* Recipient Name & Account Number */}
+            <div className="flex-1 min-w-0 text-left">
+              <div
+                style={{ fontSize: '2.45cqw', fontWeight: 700 }}
+                className="text-[#18181b] uppercase tracking-wide truncate leading-tight"
+              >
+                {item.name}
+              </div>
+              <div
+                style={{ fontSize: '2.4cqw', fontWeight: 400 }}
+                className="text-[#27272a] mt-[0.55cqw] truncate leading-tight"
+              >
+                {item.accountNumber}
+              </div>
+            </div>
+
+            {/* Right Actions: Delete Sweep Icon + Chevron */}
+            <div className="flex items-center gap-[3.2cqw] shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onDelete(item);
+                }}
+                aria-label={`Remove ${item.name} from recent`}
+                className="p-[1cqw] text-[#7c7c85] hover:text-[#dc2626] active:scale-90 transition-all cursor-pointer bg-transparent border-0 outline-none flex items-center justify-center"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  style={{ width: '4.0cqw', height: '4.0cqw' }}
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M9 3h6l1 1h3v2H5V4h3l1-1zm-3 5h9v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8z" />
+                  <rect x="17" y="9" width="5" height="2" rx="0.6" />
+                  <rect x="17" y="13" width="4" height="2" rx="0.6" />
+                  <rect x="17" y="17" width="3" height="2" rx="0.6" />
+                </svg>
+              </button>
+
+              <ChevronRight
+                style={{ width: '3.6cqw', height: '3.6cqw' }}
+                className="text-[#71717a] pointer-events-none"
+                strokeWidth={2}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ButtonAnchoredLoadingBox({ topPct }: { topPct: string }) {
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        top: topPct,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        width: '27.7778cqw',
+      }}
+      className="z-40 pointer-events-none"
+    >
+      <CBETransferLoadingBox className="w-full" />
+    </div>
+  );
+}
 
 export default function TransferUiPreviewStudio() {
   const [activeTab, setActiveTab] = useState<PreviewTab>('transfer');
@@ -62,6 +274,13 @@ export default function TransferUiPreviewStudio() {
 
   // Reason input hidden by default on ALL transfer pages!
   const [showReason, setShowReason] = useState<boolean>(false);
+
+  // Post-PIN loading preview toggle (positioned directly on each page's purple action button)
+  const [showPostPinLoading, setShowPostPinLoading] = useState<boolean>(false);
+  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Simulated clock offset for testing 24-hour auto-clear
+  const [simulatedAgeMs, setSimulatedAgeMs] = useState<number>(0);
 
   // Per-page interactive inputs
   const [cbeAcc, setCbeAcc] = useState<string>('');
@@ -86,7 +305,32 @@ export default function TransferUiPreviewStudio() {
 
   const [recentByKind, setRecentByKind] = useState(INITIAL_SAMPLE_RECENT);
 
-  const handleSelectRecent = (item: RecentTransferRecipient) => {
+  useEffect(() => {
+    return () => {
+      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    };
+  }, []);
+
+  const triggerLoadingPreview = () => {
+    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    setShowPostPinLoading((prev) => {
+      const next = !prev;
+      if (next) {
+        loadingTimerRef.current = setTimeout(() => {
+          setShowPostPinLoading(false);
+        }, 3000);
+      }
+      return next;
+    });
+  };
+
+  const getActiveRecentItems = (kind: TransferPageKind) => {
+    return recentByKind[kind]
+      .filter((item) => item.ageMs + simulatedAgeMs < TWENTY_FOUR_HOURS_MS)
+      .slice(0, 2);
+  };
+
+  const handleSelectRecent = (item: PreviewRecentItem) => {
     if (transferKind === 'cbe') {
       setCbeAcc(item.accountNumber);
       setCbeName(
@@ -118,7 +362,7 @@ export default function TransferUiPreviewStudio() {
     }
   };
 
-  const handleDeleteRecent = (item: RecentTransferRecipient) => {
+  const handleDeleteRecent = (item: PreviewRecentItem) => {
     setRecentByKind((prev) => ({
       ...prev,
       [transferKind]: prev[transferKind].filter((x) => x.id !== item.id),
@@ -127,6 +371,7 @@ export default function TransferUiPreviewStudio() {
 
   const renderCbeTransferPreview = () => {
     const topSliceH = showReason ? 820 : 500;
+    const cbeRecent = getActiveRecentItems('cbe');
     return (
       <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
         <PngSlice
@@ -272,6 +517,10 @@ export default function TransferUiPreviewStudio() {
               />
             </>
           )}
+
+          {showReason && showPostPinLoading && (
+            <ButtonAnchoredLoadingBox topPct={sliceTopPct(43.8, 1527, 0, topSliceH)} />
+          )}
         </PngSlice>
 
         {/* When Reason is hidden: exact "⊕ Add Reason +" strip + bottom PNG slice of original Send Money button */}
@@ -315,13 +564,30 @@ export default function TransferUiPreviewStudio() {
               naturalHeight={1527}
               sliceY={665}
               sliceHeight={155}
-            />
+            >
+              <button
+                type="button"
+                onClick={triggerLoadingPreview}
+                style={{
+                  position: 'absolute',
+                  top: sliceTopPct(44.3, 1527, 665, 155),
+                  left: '8.0%',
+                  width: '84.0%',
+                  height: sliceHeightPct(5.2, 1527, 155),
+                }}
+                aria-label="Preview Loading on Send Money Button"
+                className="cursor-pointer bg-transparent border-0 outline-none z-20 rounded-2xl"
+              />
+              {showPostPinLoading && (
+                <ButtonAnchoredLoadingBox topPct={sliceTopPct(43.8, 1527, 665, 155)} />
+              )}
+            </PngSlice>
           </>
         )}
 
-        {/* Recent Transfers Section (ONLY previously transferred accounts - zero saved accounts!) */}
-        <RecentTransferAccountsList
-          items={recentByKind.cbe}
+        {/* Recent Transfers Section (Max 2, 24h auto-reset -> Empty recent records) */}
+        <PreviewRecentList
+          items={cbeRecent}
           onSelect={handleSelectRecent}
           onDelete={handleDeleteRecent}
         />
@@ -331,6 +597,7 @@ export default function TransferUiPreviewStudio() {
 
   const renderPhoneTransferPreview = () => {
     const topSliceH = showReason ? 800 : 492;
+    const phoneRecent = getActiveRecentItems('phone');
     return (
       <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
         <PngSlice
@@ -446,6 +713,10 @@ export default function TransferUiPreviewStudio() {
               />
             </>
           )}
+
+          {showReason && showPostPinLoading && (
+            <ButtonAnchoredLoadingBox topPct={sliceTopPct(43.0, 1527, 0, topSliceH)} />
+          )}
         </PngSlice>
 
         {!showReason && (
@@ -488,12 +759,29 @@ export default function TransferUiPreviewStudio() {
               naturalHeight={1527}
               sliceY={650}
               sliceHeight={150}
-            />
+            >
+              <button
+                type="button"
+                onClick={triggerLoadingPreview}
+                style={{
+                  position: 'absolute',
+                  top: sliceTopPct(43.5, 1527, 650, 150),
+                  left: '9.2%',
+                  width: '81.5%',
+                  height: sliceHeightPct(5.2, 1527, 150),
+                }}
+                aria-label="Preview Loading on Send Money Button"
+                className="cursor-pointer bg-transparent border-0 outline-none z-20 rounded-2xl"
+              />
+              {showPostPinLoading && (
+                <ButtonAnchoredLoadingBox topPct={sliceTopPct(43.0, 1527, 650, 150)} />
+              )}
+            </PngSlice>
           </>
         )}
 
-        <RecentTransferAccountsList
-          items={recentByKind.phone}
+        <PreviewRecentList
+          items={phoneRecent}
           onSelect={handleSelectRecent}
           onDelete={handleDeleteRecent}
         />
@@ -503,6 +791,7 @@ export default function TransferUiPreviewStudio() {
 
   const renderBankTransferPreview = () => {
     const topSliceH = showReason ? 905 : 632;
+    const bankRecent = getActiveRecentItems('bank');
     return (
       <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
         <PngSlice
@@ -618,6 +907,10 @@ export default function TransferUiPreviewStudio() {
               />
             </>
           )}
+
+          {showReason && showPostPinLoading && (
+            <ButtonAnchoredLoadingBox topPct={sliceTopPct(51.0, 1527, 0, topSliceH)} />
+          )}
         </PngSlice>
 
         {!showReason && (
@@ -660,12 +953,29 @@ export default function TransferUiPreviewStudio() {
               naturalHeight={1527}
               sliceY={772}
               sliceHeight={130}
-            />
+            >
+              <button
+                type="button"
+                onClick={triggerLoadingPreview}
+                style={{
+                  position: 'absolute',
+                  top: sliceTopPct(51.5, 1527, 772, 130),
+                  left: '8.0%',
+                  width: '84.0%',
+                  height: sliceHeightPct(5.5, 1527, 130),
+                }}
+                aria-label="Preview Loading on Bank Transfer Button"
+                className="cursor-pointer bg-transparent border-0 outline-none z-20 rounded-2xl"
+              />
+              {showPostPinLoading && (
+                <ButtonAnchoredLoadingBox topPct={sliceTopPct(51.0, 1527, 772, 130)} />
+              )}
+            </PngSlice>
           </>
         )}
 
-        <RecentTransferAccountsList
-          items={recentByKind.bank}
+        <PreviewRecentList
+          items={bankRecent}
           onSelect={handleSelectRecent}
           onDelete={handleDeleteRecent}
         />
@@ -675,6 +985,7 @@ export default function TransferUiPreviewStudio() {
 
   const renderWalletTransferPreview = () => {
     const topSliceH = showReason ? 740 : 510;
+    const walletRecent = getActiveRecentItems('wallet');
     return (
       <div className="min-h-full w-full flex flex-col bg-[#eeeeee]">
         <PngSlice
@@ -790,6 +1101,10 @@ export default function TransferUiPreviewStudio() {
               />
             </>
           )}
+
+          {showReason && showPostPinLoading && (
+            <ButtonAnchoredLoadingBox topPct={sliceTopPct(50.0, 1280, 0, topSliceH)} />
+          )}
         </PngSlice>
 
         {!showReason && (
@@ -832,12 +1147,29 @@ export default function TransferUiPreviewStudio() {
               naturalHeight={1280}
               sliceY={628}
               sliceHeight={112}
-            />
+            >
+              <button
+                type="button"
+                onClick={triggerLoadingPreview}
+                style={{
+                  position: 'absolute',
+                  top: sliceTopPct(50.31, 1280, 628, 112),
+                  left: '7.95%',
+                  width: '84.11%',
+                  height: sliceHeightPct(5.31, 1280, 112),
+                }}
+                aria-label="Preview Loading on Wallet Transfer Button"
+                className="cursor-pointer bg-transparent border-0 outline-none z-20 rounded-2xl"
+              />
+              {showPostPinLoading && (
+                <ButtonAnchoredLoadingBox topPct={sliceTopPct(50.0, 1280, 628, 112)} />
+              )}
+            </PngSlice>
           </>
         )}
 
-        <RecentTransferAccountsList
-          items={recentByKind.wallet}
+        <PreviewRecentList
+          items={walletRecent}
           onSelect={handleSelectRecent}
           onDelete={handleDeleteRecent}
         />
@@ -889,31 +1221,76 @@ export default function TransferUiPreviewStudio() {
         </div>
 
         {activeTab === 'transfer' && (
-          <div className="flex items-center justify-between gap-1.5 bg-[#1e1e26] border border-white/10 rounded-xl p-1.5">
-            {(
-              [
-                { id: 'cbe', label: 'CBE Send' },
-                { id: 'phone', label: 'Send Phone' },
-                { id: 'bank', label: 'Other Bank' },
-                { id: 'wallet', label: 'Other Wallet' },
-              ] as const
-            ).map((opt) => (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-1.5 bg-[#1e1e26] border border-white/10 rounded-xl p-1.5">
+              {(
+                [
+                  { id: 'cbe', label: 'CBE Send' },
+                  { id: 'phone', label: 'Send Phone' },
+                  { id: 'bank', label: 'Other Bank' },
+                  { id: 'wallet', label: 'Other Wallet' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setTransferKind(opt.id);
+                    setShowReason(false);
+                    setShowPostPinLoading(false);
+                  }}
+                  className={`flex-1 py-1.5 px-1.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                    transferKind === opt.id
+                      ? 'bg-white/15 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 bg-[#1e1e26] border border-white/10 rounded-xl p-1.5">
               <button
-                key={opt.id}
                 type="button"
                 onClick={() => {
-                  setTransferKind(opt.id);
-                  setShowReason(false);
+                  setSimulatedAgeMs(0);
+                  setRecentByKind(INITIAL_SAMPLE_RECENT);
                 }}
-                className={`flex-1 py-1.5 px-1.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  transferKind === opt.id
-                    ? 'bg-white/15 text-white'
-                    : 'text-gray-400 hover:text-white'
+                className={`py-1.5 px-2 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                  simulatedAgeMs === 0
+                    ? 'bg-[#8d288e] text-white'
+                    : 'text-gray-300 hover:text-white'
                 }`}
               >
-                {opt.label}
+                Recent (2 Max)
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setSimulatedAgeMs(TWENTY_FOUR_HOURS_MS + 1000)}
+                className={`py-1.5 px-2 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                  simulatedAgeMs > 0
+                    ? 'bg-[#8d288e] text-white'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+              >
+                After 24h (Empty)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+                  setShowPostPinLoading((p) => !p);
+                }}
+                className={`py-1.5 px-2 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                  showPostPinLoading
+                    ? 'bg-[#f2cd18] text-[#1c1b1f]'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+              >
+                {showPostPinLoading ? 'Hide Loading' : 'Loading on Btn'}
+              </button>
+            </div>
           </div>
         )}
       </div>
