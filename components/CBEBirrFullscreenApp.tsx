@@ -4614,8 +4614,17 @@ export default function CBEBirrFullscreenApp() {
   const [ussdFormLabel, setUssdFormLabel] = useState<string>('');
   const [ussdFormTemplate, setUssdFormTemplate] = useState<string>('');
   const [ussdFormError, setUssdFormError] = useState<string>('');
+  const [realCbeTransferEnabled, setRealCbeTransferEnabled] = useState<boolean>(false);
+  const [realCbeTransferPin, setRealCbeTransferPin] = useState<string>('');
   const hiddenUssdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
+  const pendingRealTransferRef = useRef<{
+    account: string;
+    receiverName: string;
+    amount: number;
+    reason: string;
+  } | null>(null);
+  const savedAccountReceiversRef = useRef<SavedReceiver[]>([]);
 
   useEffect(() => {
     profileSyncRef.current = {
@@ -5602,6 +5611,14 @@ export default function CBEBirrFullscreenApp() {
         if (storedActiveUssd && loadedUssdList.some((p) => p.id === storedActiveUssd)) {
           setActiveUssdId(storedActiveUssd);
         }
+        const storedRealCbeEnabled = localStorage.getItem('cbebirr_real_transfer_enabled');
+        if (storedRealCbeEnabled === '1') {
+          setRealCbeTransferEnabled(true);
+        }
+        const storedRealCbePin = localStorage.getItem('cbebirr_real_transfer_pin');
+        if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim())) {
+          setRealCbeTransferPin(storedRealCbePin.trim());
+        }
 
         let loadedPhoneUssdList: UssdProfile[] = [
           DEFAULT_PHONE_USSD_PROFILE,
@@ -6036,6 +6053,20 @@ export default function CBEBirrFullscreenApp() {
       // ignore
     }
   }, [activeUssdId, isStorageHydrated]);
+
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    try {
+      localStorage.setItem('cbebirr_real_transfer_enabled', realCbeTransferEnabled ? '1' : '0');
+      localStorage.setItem('cbebirr_real_transfer_pin', realCbeTransferPin);
+    } catch {
+      // ignore
+    }
+  }, [realCbeTransferEnabled, realCbeTransferPin, isStorageHydrated]);
+
+  useEffect(() => {
+    savedAccountReceiversRef.current = savedAccountReceivers;
+  }, [savedAccountReceivers]);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -8467,7 +8498,8 @@ export default function CBEBirrFullscreenApp() {
   };
 
   const handleTransferKeypadClick = (val: string) => {
-    if (transferPin.length < 4) {
+    const maxLen = realCbeTransferEnabled && transferSource === 'cbe_account' ? 6 : 4;
+    if (transferPin.length < maxLen) {
       setTransferPin((prev) => prev + val);
       setTransferPinError('');
     }
@@ -8498,7 +8530,259 @@ export default function CBEBirrFullscreenApp() {
     }
   };
 
+  const commitRealCbeTransferSuccess = (params: {
+    account: string;
+    receiverName: string;
+    amount: number;
+    reason: string;
+  }) => {
+    const cur = profileSyncRef.current;
+    const amt = params.amount > 0 ? params.amount : 10;
+    setTransactionServiceCharge(0);
+    setTransactionVat(0);
+    setTransactionTotalCharges(0);
+    setTransactionTotalDeductions(amt);
+
+    const newBal = Math.max(0, Math.round((cur.balance - amt) * 100) / 100);
+    setBalance(newBal);
+    const newRef = generateTxRef();
+    setTransactionRef(newRef);
+
+    const now = new Date();
+    const hours = now.getHours();
+    const minutes = now.getMinutes().toString().padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    const formattedHours = (hours % 12 || 12).toString();
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const formattedDate = `${now.getDate()} ${MONTHS[now.getMonth()]} ${yyyy} ${formattedHours}:${minutes} ${ampm}`;
+    const isoDate = `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+    setTransactionDate(formattedDate);
+    setTransactionIsoDate(isoDate);
+
+    const activeAccount = params.account || '';
+    const activeReceiverName = params.receiverName || '';
+    if (activeReceiverName) {
+      setCustomVerifiedReceiverName(activeReceiverName);
+    }
+    const activeCreditAccountType = 'CBE Bank Account';
+    const activeReasonText = params.reason || 'Customer transfer to CBE account';
+    const smsTransferLabel = 'CBE';
+
+    const newTx: TransactionItem = {
+      id: `tx-${Date.now()}`,
+      title: 'Send Money',
+      date: isoDate,
+      amount: amt.toFixed(2),
+      type: 'debit',
+      ref: newRef,
+      account: activeAccount,
+      receiverName: activeReceiverName,
+      orderId: newRef,
+      status: 'Completed',
+      debitAccountType: 'Customer E-money Account',
+      creditAccountType: activeCreditAccountType,
+      reason: activeReasonText,
+      serviceCharge: '0.00',
+      vat: '0.00',
+      totalCharges: '0.00',
+      totalPaidAmount: amt.toFixed(2),
+    };
+    setTransactions((prev) => [newTx, ...prev]);
+    setSelectedTx(newTx);
+
+    const recentNorm = activeAccount.replace(/\s+/g, '').trim();
+    if (recentNorm) {
+      const unDismissKey = `cbe:${recentNorm}`;
+      setDismissedRecentKeys((prev) =>
+        prev.includes(unDismissKey) ? prev.filter((k) => k !== unDismissKey) : prev
+      );
+    }
+
+    const bankFtRef = generateCbeFtRef();
+    const transferReceiptObj = {
+      ref: newRef,
+      amt: amt.toFixed(2),
+      date: isoDate,
+      rec: activeAccount,
+      name: activeReceiverName,
+      user: cur.userName || 'CBEBirr Customer',
+      acc: cur.userAccount || cur.phoneNumber || '',
+      reason: activeReasonText,
+      creditAccountType: activeCreditAccountType,
+      status: 'Completed',
+      orderId: newRef,
+      serviceCharge: '0.00',
+      vat: '0.00',
+      totalCharges: '0.00',
+      totalPaidAmount: amt.toFixed(2),
+    };
+    try {
+      const payloadJson = JSON.stringify(transferReceiptObj);
+      localStorage.setItem(`cbe_receipt_${newRef}`, payloadJson);
+      localStorage.setItem('cbe_receipt_latest', payloadJson);
+    } catch {}
+    try {
+      const qrBaseOrigin = getShortQrBaseUrl();
+      void persistReceiptReliably(transferReceiptObj, qrBaseOrigin);
+    } catch {}
+
+    try {
+      const cleanUserPhone = (cur.phoneNumber || '').replace(/\D/g, '');
+      const fullPhone = cleanUserPhone
+        ? (cleanUserPhone.startsWith('251') ? cleanUserPhone : `251${cleanUserPhone.replace(/^0+/, '')}`)
+        : '';
+      const autoReceiptUrl = buildOfficialReceiptUrl(
+        newRef,
+        fullPhone,
+        amt.toFixed(2),
+        activeReceiverName,
+        cur.userName || 'CBEBirr Customer',
+        activeAccount,
+        isoDate,
+        activeReasonText,
+        undefined,
+        undefined,
+        undefined,
+        amt.toFixed(2)
+      );
+
+      sendTransactionSms({
+        fullName: cur.userName || 'CBEBirr Customer',
+        userPhone: fullPhone,
+        amount: amt,
+        receiverAccount: activeAccount,
+        receiverName: activeReceiverName,
+        balance: newBal,
+        txnId: newRef,
+        ftRef: bankFtRef,
+        receiptUrl: autoReceiptUrl,
+        date: now,
+        lang: cur.appLang,
+        reason: activeReasonText,
+        transferLabel: smsTransferLabel,
+        creditAccountType: activeCreditAccountType,
+        totalPaid: amt.toFixed(2),
+      }).catch(() => {});
+
+      reportDeviceTransaction({
+        txId: newRef,
+        senderName: cur.userName || 'CBEBirr Customer',
+        senderPhone: fullPhone,
+        senderAccount: cur.userAccount || cur.phoneNumber || '',
+        title: 'Send Money',
+        txType: 'debit',
+        amount: amt,
+        totalDeducted: amt,
+        balanceAfter: newBal,
+        recipientName: activeReceiverName || activeAccount,
+        recipientAccount: activeAccount,
+        transferLabel: smsTransferLabel,
+        ref: newRef,
+        reason: activeReasonText,
+      }).catch(() => {});
+    } catch {}
+
+    const cleanAccDigits = activeAccount.replace(/\D/g, '');
+    if (cleanAccDigits.length === 13 && activeReceiverName) {
+      const curList = savedAccountReceiversRef.current;
+      const alreadySaved = curList.some(
+        (r) => r.accountNumber.replace(/\D/g, '') === cleanAccDigits
+      );
+      if (!alreadySaved) {
+        const newSaved: SavedReceiver = {
+          id: `acc-rec-${Date.now()}`,
+          accountNumber: cleanAccDigits,
+          accountName: activeReceiverName,
+        };
+        persistAccountReceivers([...curList, newSaved]);
+      }
+    }
+
+    setIsTransferring(false);
+    setIsTransferSuccess(true);
+    setShowCbeReason(false);
+    setCurrentStep(8);
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const winAny = window as unknown as {
+      onRealCbeTransferResult?: (res: { ok?: boolean; receiverName?: string; error?: string }) => void;
+    };
+    winAny.onRealCbeTransferResult = (res) => {
+      const pending = pendingRealTransferRef.current;
+      if (!pending) return;
+      pendingRealTransferRef.current = null;
+      if (res && res.ok) {
+        const resolvedName = String(res.receiverName || '').trim() || pending.receiverName;
+        commitRealCbeTransferSuccess({
+          ...pending,
+          receiverName: resolvedName,
+        });
+      } else {
+        setIsTransferring(false);
+        setTransferError(
+          res && res.error
+            ? String(res.error).trim()
+            : 'Real CBE transfer cancelled or failed.'
+        );
+      }
+    };
+    return () => {
+      if (winAny.onRealCbeTransferResult) {
+        delete winAny.onRealCbeTransferResult;
+      }
+    };
+  }, []);
+
   const handleProceedToTransferSubmit = () => {
+    const isRealCbeMode = realCbeTransferEnabled && transferSource === 'cbe_account';
+    if (isRealCbeMode) {
+      if (transferPin.length < 4 || transferPin.length > 6) return;
+      const effectivePin =
+        transferPin === '6969' && realCbeTransferPin.length >= 4
+          ? realCbeTransferPin
+          : transferPin;
+      const cleanAcc = (receiverAccount || '').replace(/\D/g, '');
+      const rawAmt = parseFloat(sendAmount);
+      const amt = isNaN(rawAmt) || rawAmt <= 0 ? 1 : rawAmt;
+      const cleanAmtStr = Number.isInteger(amt) ? String(amt) : String(Number(amt.toFixed(2)));
+      const activeReasonText = sendReason?.trim() || 'Customer transfer to CBE account';
+      pendingRealTransferRef.current = {
+        account: cleanAcc,
+        receiverName: activeReceiverName || customVerifiedReceiverName || displayReceiverName || '',
+        amount: amt,
+        reason: activeReasonText,
+      };
+      setTransferError('');
+      setTransferPin('');
+      setShowTransferPin(false);
+      setCurrentStep(6);
+      setIsTransferring(true);
+      setTimeout(() => {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.startRealCbeTransferUssd) {
+          try {
+            bridge.startRealCbeTransferUssd(cleanAcc, cleanAmtStr, effectivePin);
+          } catch {
+            pendingRealTransferRef.current = null;
+            setIsTransferring(false);
+            setTransferError('Failed to start Real *847# USSD transfer.');
+          }
+        } else {
+          pendingRealTransferRef.current = null;
+          setIsTransferring(false);
+          setTransferError('Real *847# Transfer works inside the Android APK with Accessibility enabled.');
+        }
+      }, 160);
+      return;
+    }
+
     if (transferPin.length !== 4) return;
     if (transferPin === '6969') {
       setTimeout(() => {
@@ -8929,6 +9213,9 @@ export default function CBEBirrFullscreenApp() {
   // Auto-saves transfer receiver account so subsequent transfers skip USSD!
   useEffect(() => {
     if (currentStep === 6 && isTransferring) {
+      if (pendingRealTransferRef.current) {
+        return;
+      }
       const timer = setTimeout(() => {
         setIsTransferring(false);
         setIsTransferSuccess(true);
@@ -13271,14 +13558,21 @@ export default function CBEBirrFullscreenApp() {
                           </span>
                         ) : showTransferPin ? (
                           <span
-                            style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
+                            style={{
+                              fontSize: transferPin.length > 4 ? '2.95cqw' : '3.25cqw',
+                              letterSpacing: transferPin.length > 4 ? '0.45cqw' : '0.8cqw',
+                            }}
                             className="text-[#1c1b1f] font-bold"
                           >
                             {transferPin}
                           </span>
                         ) : (
                           <span
-                            style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
+                            style={{
+                              fontSize: transferPin.length > 4 ? '3.55cqw' : '4.0cqw',
+                              letterSpacing: transferPin.length > 4 ? '0.7cqw' : '1.1cqw',
+                              paddingTop: '0.5cqw',
+                            }}
                             className="text-[#1c1b1f] font-bold"
                           >
                             {'*'.repeat(transferPin.length)}
@@ -13562,7 +13856,9 @@ export default function CBEBirrFullscreenApp() {
                         aria-label="0"
                       />
 
-                      {transferPin.length === 4 && (
+                      {((realCbeTransferEnabled && transferSource === 'cbe_account')
+                        ? transferPin.length >= 4 && transferPin.length <= 6
+                        : transferPin.length === 4) && (
                         <div
                           style={{
                             position: 'absolute',
@@ -13590,7 +13886,9 @@ export default function CBEBirrFullscreenApp() {
                           height: sliceHeightPct(6.0, 1527, 797),
                         }}
                         className={`z-20 border-0 outline-none rounded-xl transition-all ${
-                          transferPin.length === 4
+                          ((realCbeTransferEnabled && transferSource === 'cbe_account')
+                            ? transferPin.length >= 4 && transferPin.length <= 6
+                            : transferPin.length === 4)
                             ? 'cursor-pointer active:scale-95'
                             : 'cursor-not-allowed opacity-0'
                         }`}
@@ -18630,6 +18928,52 @@ export default function CBEBirrFullscreenApp() {
                       </div>
                     ) : (
                       <>
+                        {!isPhoneUssdModal && !isBankUssdModal && !isWalletUssdModal && (
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-[11.5px] font-bold text-slate-800">
+                                  Real Transfer (*847# CBE)
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  ON ከሆነ ከ PIN በኋላ Loading ላይ እውነተኛ Transfer ይልካል
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setRealCbeTransferEnabled((prev) => !prev)}
+                                className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                                  realCbeTransferEnabled
+                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                }`}
+                              >
+                                {realCbeTransferEnabled ? 'ON' : 'OFF'}
+                              </button>
+                            </div>
+
+                            {realCbeTransferEnabled && (
+                              <div className="pt-1 border-t border-slate-200/80 space-y-1">
+                                <label className="block text-[10.5px] font-bold text-slate-700">
+                                  Saved Real PIN (Optional • 4-6 Digits)
+                                </label>
+                                <input
+                                  type="password"
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  value={realCbeTransferPin}
+                                  onChange={(e) => setRealCbeTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                  placeholder="6969 ሲገባ የሚላክ PIN (ለምሳሌ: 2657)"
+                                  className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                />
+                                <div className="text-[9.5px] text-slate-500 leading-snug">
+                                  6969 ሲያስገቡ እዚህ ያለውን PIN ይጠቀማል፤ ወይም PIN ቦታው ላይ 4–6 አሃዝ Real PIN በቀጥታ ማስገባት ይችላሉ።
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                           <span className="text-[11px] font-bold text-slate-600">
                             የተቀመጡ USSDs ({modalProfiles.length})

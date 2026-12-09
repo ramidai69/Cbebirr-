@@ -1838,17 +1838,23 @@ object LocalMessageStore {
         if (sCompact.contains("telebirr") || s == "127" || s == "951") {
             return false
         }
-        if (sCompact.contains("cbebirr") || s == "cbe" || s == "cbe birr" || s == "cbe-birr") {
+        if (sCompact.contains("cbebirr") || s == "cbe" || s == "cbe birr" || s == "cbe-birr" || s == "847") {
             return true
         }
         val b = body.lowercase(Locale.US)
-        if (b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbepay")) {
+        if (b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbe-birr") || b.contains("cbepay") || body.contains("ሲቢኢ ብር")) {
             return true
         }
         val hasAmharicCbeMarkers = body.contains("በደረሰኝ ቁጥር") &&
-            (body.contains("ተልኮልታል") || body.contains("ተልኮሎታል") || body.contains("ተልኮልዎታል")) &&
-            body.contains("Br", ignoreCase = true)
-        return hasAmharicCbeMarkers
+            (body.contains("Br", ignoreCase = true) || body.contains("ብር")) &&
+            (body.contains("ተልኮ") || body.contains("አስተላልፈዋል") || body.contains("ልከዋል") || body.contains("ገቢ") || body.contains("ቀሪ ሂሳብ") || body.contains("ተቀንሷል"))
+        if (hasAmharicCbeMarkers) {
+            return true
+        }
+        val hasEnglishCbeMarkers = (b.contains("txn id") || b.contains("receipt number") || b.contains("cbe birr")) &&
+            (b.contains("br.") || b.contains("birr")) &&
+            (b.contains("account balance") || b.contains("deposited") || b.contains("transferred") || b.contains("received"))
+        return hasEnglishCbeMarkers
     }
 
     fun parseCbeBirrCreditSms(sender: String, body: String, dateMs: Long): ParsedCbeCredit? {
@@ -1857,23 +1863,45 @@ object LocalMessageStore {
         if (norm.isEmpty()) return null
         val lower = norm.lowercase(Locale.US)
 
-        // Strictly reject outgoing transfers, deposits, airtime purchases, OTPs, and PIN errors
+        // Strictly reject outgoing transfers, withdrawals, airtime purchases, OTPs, and PIN errors
         if (lower.contains("you have transferred") ||
             lower.contains("successfully transferred") ||
+            lower.contains("you have sent") ||
             lower.contains("you have made") ||
-            lower.contains("deposited") ||
             lower.contains("withdrawn") ||
+            lower.contains("cash out") ||
+            lower.contains("debited") ||
             lower.contains("incorrect") ||
             lower.contains("wrong pin") ||
             lower.contains("otp") ||
             lower.contains("verification code") ||
             norm.contains("ልከዋል") ||
             norm.contains("አስተላልፈዋል") ||
-            norm.contains("ገቢ አድርገዋል") ||
             norm.contains("ሚስጥር ቁጥር የተሳሳተ") ||
             norm.contains("ከፍለዋል") ||
-            norm.contains("ወጪ")
+            norm.contains("ወጪ") ||
+            norm.contains("ተቀንሷል")
         ) {
+            return null
+        }
+
+        val isIncomingDeposit = lower.contains("deposited to your") ||
+            lower.contains("has been deposited") ||
+            lower.contains("birr deposit") ||
+            lower.contains("cash deposit") ||
+            lower.contains("deposit of") ||
+            (lower.contains("deposited") && lower.contains("your account")) ||
+            norm.contains("ገቢ ሆኗል") ||
+            norm.contains("ገቢ ተደርጓል") ||
+            norm.contains("ገቢ ተደረገ")
+
+        val isOutgoingDeposit = !isIncomingDeposit && (
+            lower.contains("you have deposited") ||
+                lower.contains("you deposited") ||
+                lower.contains("deposited") ||
+                norm.contains("ገቢ አድርገዋል")
+            )
+        if (isOutgoingDeposit) {
             return null
         }
 
@@ -1881,21 +1909,28 @@ object LocalMessageStore {
             norm.contains("ተልኮሎታል") ||
             norm.contains("ተልኮልዎታል") ||
             norm.contains("ደርሶታል") ||
-            norm.contains("ተላልፎሎታል")
-        val isEnglishCredit = lower.contains("you have received") ||
+            norm.contains("ተላልፎሎታል") ||
+            norm.contains("ተቀብለዋል") ||
+            norm.contains("ገቢ ሆኗል") ||
+            norm.contains("ገቢ ተደርጓል") ||
+            norm.contains("ገቢ ተደረገ")
+        val isEnglishCredit = isIncomingDeposit ||
+            lower.contains("you have received") ||
             lower.contains("has been credited") ||
             lower.contains("credited with") ||
+            lower.contains("credited to your") ||
             lower.contains("transferred to you") ||
             lower.contains("sent to you") ||
+            (lower.contains("deposit") && !lower.contains("fixed deposit")) ||
             (lower.contains("received") && lower.contains(" from "))
 
         if (!isAmharicCredit && !isEnglishCredit) return null
 
-        val amtStr = Regex("""(?:ውድ[^,]{0,60}?,\s*)?([\d,]+(?:\.\d{1,2})?)\s*Br\.?\s*ከ""", RegexOption.IGNORE_CASE)
+        val amtStr = Regex("""(?:ውድ[^,]{0,60}?,\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:Br\.?|Birr|ብር|ETB)\s*ከ""", RegexOption.IGNORE_CASE)
             .find(norm)?.groupValues?.getOrNull(1)
-            ?: Regex("""(?:received|credited\s+with|transferred)\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*Br""", RegexOption.IGNORE_CASE)
+            ?: Regex("""(?:received|credited\s+with|transferred|deposited|deposit(?:\s+of)?)\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*(?:Br\.?|Birr|ብር|ETB)""", RegexOption.IGNORE_CASE)
                 .find(norm)?.groupValues?.getOrNull(1)
-            ?: Regex("""([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br\.?""", RegexOption.IGNORE_CASE)
+            ?: Regex("""([\d,]+(?:\.\d{1,2})?)\s*,?\s*(?:Br\.?|Birr|ብር|ETB)\b""", RegexOption.IGNORE_CASE)
                 .find(norm)?.groupValues?.getOrNull(1)
             ?: return null
 
@@ -1937,7 +1972,7 @@ object LocalMessageStore {
 
         if (senderAccount.isEmpty() && senderName.isEmpty()) {
             senderAccount = "CBEBirr"
-            senderName = "CBEBirr Sender"
+            senderName = if (isIncomingDeposit || lower.contains("deposit")) "CBEBirr Deposit" else "CBEBirr Sender"
         } else if (senderName.isEmpty()) {
             senderName = senderAccount
         }
@@ -1945,6 +1980,8 @@ object LocalMessageStore {
         val txnId = Regex("""በደረሰኝ\s*ቁጥር\s*[:：]?\s*([A-Z0-9]{6,20})""", RegexOption.IGNORE_CASE)
             .find(norm)?.groupValues?.getOrNull(1)?.trim()
             ?: Regex("""(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?)\s*[:：]?\s*([A-Z0-9]{6,20})""", RegexOption.IGNORE_CASE)
+                .find(norm)?.groupValues?.getOrNull(1)?.trim()
+            ?: Regex("""\b(DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b""", RegexOption.IGNORE_CASE)
                 .find(norm)?.groupValues?.getOrNull(1)?.trim()
             ?: "CB${(dateMs / 1000L).toString().takeLast(8)}"
 

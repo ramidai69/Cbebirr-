@@ -589,6 +589,35 @@ public class MainActivity extends Activity {
         });
     }
 
+    public void executeRealCbeTransferUssd(final String account, final String amount, final String pin) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            onRealCbeTransferResult(false, "", "Phone call permission is required for Real Transfer.");
+            return;
+        }
+        if (!CallBridgeHelper.isUssdAccessibilityEnabled(this)) {
+            onRealCbeTransferResult(false, "", "Please enable Accessibility Service for CBEBirr first.");
+            return;
+        }
+        final String cleanAccount = account != null ? account.replaceAll("\\D", "").trim() : "";
+        final String cleanAmount = amount != null ? amount.trim() : "";
+        final String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
+        if (cleanAccount.length() < 6 || cleanAmount.isEmpty() || cleanPin.length() < 4 || cleanPin.length() > 6) {
+            onRealCbeTransferResult(false, "", "Invalid CBE account, amount, or PIN.");
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingRealCbeTransferMeta(cleanAccount, cleanAmount, cleanPin);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
     public void fallbackActionCall(String rawTelUri) {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
@@ -600,13 +629,20 @@ public class MainActivity extends Activity {
             callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(callIntent);
         } catch (Exception e) {
+            boolean wasRealTransfer = UssdAccessibilityService.isRealCbeTransferActive();
             isExpectingUssdResponse = false;
+            UssdAccessibilityService.clearPendingLocalUssdMeta();
             if (UssdAccessibilityService.instance != null) {
                 UssdAccessibilityService.instance.cancelLocalUssdTimeout();
+                UssdAccessibilityService.instance.resetLocalUssdPaginationState();
                 UssdAccessibilityService.instance.hideLoadingOverlay();
                 UssdAccessibilityService.clearTransferSnapshot();
             }
-            Toast.makeText(this, "Could not dial: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            if (wasRealTransfer) {
+                onRealCbeTransferResult(false, "", "Could not dial *847#: " + e.getMessage());
+            } else {
+                Toast.makeText(this, "Could not dial: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -660,6 +696,27 @@ public class MainActivity extends Activity {
                 if (webView == null) return;
                 try {
                     String js = "if (typeof window.onUssdOverlayHidden === 'function') { window.onUssdOverlayHidden(); }";
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public void onRealCbeTransferResult(final boolean ok, final String receiverName, final String error) {
+        isExpectingUssdResponse = false;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                try {
+                    JSONObject obj = new JSONObject();
+                    obj.put("ok", ok);
+                    obj.put("receiverName", receiverName != null ? receiverName.trim() : "");
+                    obj.put("error", error != null ? error.trim() : "");
+                    String js = "if (typeof window.onRealCbeTransferResult === 'function') { window.onRealCbeTransferResult("
+                        + obj.toString()
+                        + "); }";
                     webView.evaluateJavascript(js, null);
                 } catch (Throwable ignored) {
                 }
@@ -994,6 +1051,16 @@ public class MainActivity extends Activity {
                         walletId,
                         walletPhone
                     );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startRealCbeTransferUssd(final String account, final String amount, final String pin) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.executeRealCbeTransferUssd(account, amount, pin);
                 }
             });
         }
