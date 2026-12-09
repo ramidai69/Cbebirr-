@@ -600,6 +600,10 @@ public class MainActivity extends Activity {
             onRealCbeTransferResult(false, "", "Please enable Accessibility Service for CBEBirr first.");
             return;
         }
+        if (UssdAccessibilityService.instance == null) {
+            onRealCbeTransferResult(false, "", "CBEBirr Accessibility Service is not active. Please toggle it OFF and ON in Settings.");
+            return;
+        }
         final String cleanAccount = account != null ? account.replaceAll("\\D", "").trim() : "";
         final String cleanAmount = amount != null ? amount.trim() : "";
         final String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";

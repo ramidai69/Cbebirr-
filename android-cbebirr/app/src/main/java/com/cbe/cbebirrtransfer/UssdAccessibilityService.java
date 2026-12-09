@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -195,7 +196,7 @@ public class UssdAccessibilityService extends AccessibilityService {
                 return;
             }
             try {
-                AccessibilityNodeInfo root = getRootInActiveWindow();
+                AccessibilityNodeInfo root = resolveTelecomRoot(getRootInActiveWindow(), null);
                 if (root != null) {
                     extractAndForward(root, "");
                 }
@@ -260,7 +261,84 @@ public class UssdAccessibilityService extends AccessibilityService {
             || pkg.contains("incallui")
             || pkg.contains("telephony")
             || pkg.contains("ussd")
+            || pkg.contains("caller")
+            || pkg.contains("mmi")
             || "android".equals(pkg);
+    }
+
+    private AccessibilityNodeInfo getWindowRootFromNode(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        AccessibilityNodeInfo cur = node;
+        int depth = 0;
+        while (cur != null && depth < 18) {
+            AccessibilityNodeInfo parent = cur.getParent();
+            if (parent == null) {
+                return cur;
+            }
+            cur = parent;
+            depth++;
+        }
+        return cur;
+    }
+
+    private AccessibilityNodeInfo resolveTelecomRoot(
+        AccessibilityNodeInfo activeRoot,
+        AccessibilityNodeInfo eventSource
+    ) {
+        if (activeRoot != null && activeRoot.getPackageName() != null) {
+            String activePkg = activeRoot.getPackageName().toString().toLowerCase(Locale.US);
+            if (isTelecomPackage(activePkg)) {
+                return activeRoot;
+            }
+        }
+        if (eventSource != null) {
+            AccessibilityNodeInfo srcRoot = getWindowRootFromNode(eventSource);
+            if (srcRoot != null && srcRoot.getPackageName() != null) {
+                String srcPkg = srcRoot.getPackageName().toString().toLowerCase(Locale.US);
+                if (isTelecomPackage(srcPkg)) {
+                    return srcRoot;
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                List<AccessibilityWindowInfo> windows = getWindows();
+                if (windows != null) {
+                    AccessibilityNodeInfo fallbackTelecom = null;
+                    for (int i = windows.size() - 1; i >= 0; i--) {
+                        AccessibilityWindowInfo win = windows.get(i);
+                        if (win == null) continue;
+                        AccessibilityNodeInfo winRoot = win.getRoot();
+                        if (winRoot == null || winRoot.getPackageName() == null) continue;
+                        String winPkg = winRoot.getPackageName().toString().toLowerCase(Locale.US);
+                        if (!isTelecomPackage(winPkg)) continue;
+                        if (hasEditableNode(winRoot)) {
+                            return winRoot;
+                        }
+                        if (fallbackTelecom == null && !getAllText(winRoot).trim().isEmpty()) {
+                            fallbackTelecom = winRoot;
+                        }
+                    }
+                    if (fallbackTelecom != null) {
+                        return fallbackTelecom;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (activeRoot != null && activeRoot.getPackageName() != null) {
+            String activePkg = activeRoot.getPackageName().toString().toLowerCase(Locale.US);
+            String ownPkg = getPackageName() != null ? getPackageName().toLowerCase(Locale.US) : "";
+            if (!activePkg.equals(ownPkg)
+                && !isKeyboardPkg(activePkg)
+                && !activePkg.contains("systemui")
+                && !activePkg.contains("launcher")
+                && (hasEditableNode(activeRoot)
+                    || findButtonByLabelsRecursive(activeRoot, new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Ok", "Cancel", "CANCEL", "Dismiss", "Close", "ላክ", "እሺ", "ይቅር"}) != null)) {
+                return activeRoot;
+            }
+        }
+        return null;
     }
 
     public static void setPendingLocalUssdMeta(String dialCode, String targetPhone) {
@@ -474,12 +552,20 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (System.currentTimeMillis() - lastCapturedTime < minCaptureIntervalMs) {
             return;
         }
-        AccessibilityNodeInfo rootNode = getRootInActiveWindow();
-        if (rootNode == null) {
-            rootNode = event.getSource();
-        }
-        if (rootNode == null) {
-            return;
+        AccessibilityNodeInfo rootNode = null;
+        if (pendingRealCbeTransferActive) {
+            rootNode = resolveTelecomRoot(getRootInActiveWindow(), event.getSource());
+            if (rootNode == null) {
+                return;
+            }
+        } else {
+            rootNode = getRootInActiveWindow();
+            if (rootNode == null) {
+                rootNode = event.getSource();
+            }
+            if (rootNode == null) {
+                return;
+            }
         }
         StringBuilder sb = new StringBuilder();
         List<CharSequence> texts = event.getText();
@@ -1568,7 +1654,10 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
         final String cleanReply = replyText.trim();
         try {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
+            AccessibilityNodeInfo root = resolveTelecomRoot(getRootInActiveWindow(), null);
+            if (root == null) {
+                root = getRootInActiveWindow();
+            }
             if (root == null) return;
             AccessibilityNodeInfo input = findFirstEditableNode(root);
             if (input == null) return;
@@ -1581,12 +1670,11 @@ public class UssdAccessibilityService extends AccessibilityService {
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cleanReply);
             boolean setOk = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             if (!setOk) {
+                mainHandler.removeCallbacks(realCbeRecheckRunnable);
+                mainHandler.postDelayed(realCbeRecheckRunnable, 350L);
                 return;
             }
 
-            if (isPinStep) {
-                realCbePinSent = true;
-            }
             realCbeReplyPending = true;
             realCbeReplyPendingAtMs = startMs;
             lastCapturedTime = startMs;
@@ -1599,9 +1687,14 @@ public class UssdAccessibilityService extends AccessibilityService {
                             realCbeReplyPending = false;
                             return;
                         }
-                        AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+                        AccessibilityNodeInfo freshRoot = resolveTelecomRoot(getRootInActiveWindow(), null);
+                        if (freshRoot == null) {
+                            freshRoot = getRootInActiveWindow();
+                        }
                         if (freshRoot == null) {
                             realCbeReplyPending = false;
+                            mainHandler.removeCallbacks(realCbeRecheckRunnable);
+                            mainHandler.postDelayed(realCbeRecheckRunnable, 450L);
                             return;
                         }
                         AccessibilityNodeInfo freshInput = findFirstEditableNode(freshRoot);
@@ -1616,11 +1709,14 @@ public class UssdAccessibilityService extends AccessibilityService {
                         }
                         boolean clicked = clickButtonByLabels(
                             freshRoot,
-                            new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Submit", "Confirm", "ላክ", "እሺ"}
+                            new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Ok", "Submit", "Confirm", "Next", "NEXT", "ላክ", "እሺ"}
                         );
                         long doneMs = System.currentTimeMillis();
                         realCbeReplyPending = false;
                         if (clicked) {
+                            if (isPinStep) {
+                                realCbePinSent = true;
+                            }
                             lastRealCbeStage = stage;
                             lastRealCbeReplyAtMs = doneMs;
                             lastRealCbePageSig = pageSig != null ? pageSig : "";
@@ -1697,6 +1793,15 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (!MainActivity.isExpectingUssdResponse || !pendingRealCbeTransferActive || rootNode == null) {
             return;
         }
+        AccessibilityNodeInfo telecomRoot = resolveTelecomRoot(rootNode, null);
+        if (telecomRoot == null) {
+            return;
+        }
+        rootNode = telecomRoot;
+        String liveRootText = getAllText(rootNode).trim();
+        if (!liveRootText.isEmpty()) {
+            fullText = liveRootText;
+        }
         long now = System.currentTimeMillis();
         if (realCbeReplyPending && (now - realCbeReplyPendingAtMs) < 1100L) {
             return;
@@ -1709,18 +1814,43 @@ public class UssdAccessibilityService extends AccessibilityService {
                 fullText.contains("እየተስተናገደ")
                 || fullText.contains("ማረጋገጫ መልዕክት")
                 || fullText.contains("በሂደት ላይ")
+                || fullText.contains("ተሳክቷል")
+                || fullText.contains("ተላልፏል")
                 || lowerText.contains("being processed")
                 || lowerText.contains("request is being processed")
                 || lowerText.contains("confirmation message")
                 || lowerText.contains("wait for cbe birr")
-                || (realCbePinSent && (lowerText.contains("thank you") || fullText.contains("እናመሰግናለን")));
+                || (realCbePinSent && (lowerText.contains("thank you")
+                    || lowerText.contains("success")
+                    || lowerText.contains("completed")
+                    || lowerText.contains("receive sms")
+                    || lowerText.contains("receive an sms")
+                    || lowerText.contains("been submitted")
+                    || lowerText.contains("will notify")
+                    || fullText.contains("ይደርስዎታል")
+                    || fullText.contains("እናመሰግናለን")));
             if (isSuccessBanner) {
                 finishRealCbeTransfer(rootNode, true, realCbeResolvedName, "");
                 return;
             }
 
-            boolean isRunningBanner = lowerText.contains("ussd code running") || fullText.contains("በማሄድ ላይ");
+            String cleanedCheck = extractCleanRealCbeError(fullText);
+            boolean isRunningBanner = lowerText.contains("ussd code running")
+                || lowerText.contains("running ussd")
+                || lowerText.contains("ussd running")
+                || lowerText.contains("running code")
+                || lowerText.contains("please wait")
+                || lowerText.contains("connecting")
+                || lowerText.contains("sending")
+                || (!realCbePinSent && lowerText.contains("processing"))
+                || fullText.contains("በማሄድ ላይ")
+                || fullText.contains("በማስኬድ ላይ")
+                || fullText.contains("በመጫን ላይ")
+                || fullText.contains("ይጠብቁ")
+                || "Real CBE transfer failed.".equals(cleanedCheck);
             if (isRunningBanner) {
+                mainHandler.removeCallbacks(realCbeRecheckRunnable);
+                mainHandler.postDelayed(realCbeRecheckRunnable, 800L);
                 return;
             }
 
@@ -1730,7 +1860,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                 || lowerText.contains("wrong")
                 || lowerText.contains("insufficient")
                 || lowerText.contains("not enough")
-                || lowerText.contains("balance")
+                || lowerText.contains("low balance")
+                || lowerText.contains("balance is not")
                 || lowerText.contains("exceed")
                 || lowerText.contains("limit")
                 || lowerText.contains("failed")
@@ -1752,12 +1883,15 @@ public class UssdAccessibilityService extends AccessibilityService {
                 || fullText.contains("አልተቻለም")
                 || fullText.contains("ደግመው ይሞክሩ")
                 || fullText.contains("ተቆልፏል");
-            boolean hasTerminalBtn = findButtonByLabelsRecursive(
+            boolean hasOkDismissBtn = findButtonByLabelsRecursive(
                 rootNode,
-                new String[]{"OK", "Ok", "ok", "Cancel", "CANCEL", "Dismiss", "Close", "እሺ", "ይቅር", "ዝጋ"}
+                new String[]{"OK", "Ok", "ok", "Dismiss", "Close", "እሺ", "ዝጋ"}
             ) != null;
-            if (isErrorKeyword || (hasTerminalBtn && fullText.trim().length() > 3)) {
-                finishRealCbeTransfer(rootNode, false, realCbeResolvedName, extractCleanRealCbeError(fullText));
+            if (isErrorKeyword || (hasOkDismissBtn && (now - lastRealCbeReplyAtMs) >= 400L && cleanedCheck.length() > 3)) {
+                finishRealCbeTransfer(rootNode, false, realCbeResolvedName, cleanedCheck);
+            } else {
+                mainHandler.removeCallbacks(realCbeRecheckRunnable);
+                mainHandler.postDelayed(realCbeRecheckRunnable, 800L);
             }
             return;
         }
@@ -1765,15 +1899,34 @@ public class UssdAccessibilityService extends AccessibilityService {
         int stage = 0;
         String reply = "";
         boolean isPinStep = false;
-        String pageSig = buildBankPageSignature(fullText);
-        boolean hasNumberedMenu = Pattern.compile("(?m)^\\s*1\\s*\\.?\\s+\\S").matcher(fullText).find();
+        String normalizedPageSig = fullText != null ? fullText.replaceAll("\\s+", " ").trim() : "";
+        String pageSig = normalizedPageSig.length() > 240 ? normalizedPageSig.substring(0, 240) : normalizedPageSig;
+        boolean hasConfirmMenu = Pattern.compile(
+            "(?is)(?:^|\\r?\\n|\\s)(?:1\\s*\\.?\\s*(?:ok|yes|confirm|አዎ|እሺ)|0\\s*\\.?\\s*(?:cancel|ሰርዝ)|2\\s*\\.?\\s*(?:cancel|no|ሰርዝ|አይ))"
+        ).matcher(fullText).find();
+        boolean hasMultiOptionMenu = Pattern.compile("(?m)^\\s*1\\s*\\.?\\s+\\S").matcher(fullText).find()
+            && Pattern.compile("(?m)^\\s*2\\s*\\.?\\s+\\S").matcher(fullText).find();
+        boolean hasAmountCue = lowerText.contains("deposit amount")
+            || lowerText.contains("transfer amount")
+            || Pattern.compile("(?i)\\bamount\\b").matcher(lowerText).find()
+            || Pattern.compile("(?i)\\b(?:birr|etb)\\b").matcher(lowerText).find()
+            || fullText.contains("የሚላከው መጠን")
+            || fullText.contains("የብር መጠን")
+            || fullText.contains("የገንዘብ መጠን")
+            || fullText.contains("መጠን");
 
         if ((lowerText.contains("enter pin")
                 || lowerText.contains("enter your pin")
-                || (lowerText.contains("pin") && !lowerText.contains("deposit") && !lowerText.contains("accountname"))
+                || lowerText.contains("cbebirr pin")
+                || (Pattern.compile("(?i)\\bpin\\b").matcher(lowerText).find()
+                    && !lowerText.contains("deposit")
+                    && !lowerText.contains("accountname")
+                    && !lowerText.contains("account name"))
                 || fullText.contains("የሚስጥር ቁጥር")
-                || fullText.contains("ሚስጥር ቁጥር"))
-            && !hasNumberedMenu) {
+                || fullText.contains("ሚስጥር ቁጥር")
+                || fullText.contains("ፒን"))
+            && !hasMultiOptionMenu
+            && !hasConfirmMenu) {
             if (realCbePinSent) {
                 finishRealCbeTransfer(rootNode, false, realCbeResolvedName, "CBEBirr USSD requested PIN again (possible incorrect PIN).");
                 return;
@@ -1781,25 +1934,25 @@ public class UssdAccessibilityService extends AccessibilityService {
             stage = 7;
             reply = pendingRealCbePin;
             isPinStep = true;
-        } else if ((lowerText.contains("deposit amount")
-                || lowerText.contains("transfer amount")
-                || fullText.contains("የሚላከው መጠን")
-                || (fullText.contains("ብር") && (fullText.contains("1 አዎ") || fullText.contains("1.አዎ") || lowerText.contains("1 ok") || lowerText.contains("1. ok"))))
-            && !lowerText.contains("accountname")
-            && !lowerText.contains("bank account")) {
+        } else if (hasConfirmMenu && hasAmountCue) {
             stage = 6;
             reply = extractMenuOptionNumber(fullText, "(?:OK|Yes|አዎ|እሺ|Confirm)", "1");
         } else if ((lowerText.contains("enter amount")
                 || lowerText.contains("enter the amount")
-                || fullText.contains("የብር መጠን")
-                || fullText.contains("የገንዘብ መጠን"))
-            && !lowerText.contains("deposit amount")
-            && !hasNumberedMenu) {
+                || hasAmountCue
+                || fullText.contains("መጠን ያስገቡ")
+                || fullText.contains("ብር ያስገቡ"))
+            && !hasMultiOptionMenu
+            && !hasConfirmMenu
+            && !lowerText.contains("accountname")
+            && !lowerText.contains("account name")
+            && !lowerText.contains("bank account")) {
             stage = 5;
             reply = pendingRealCbeAmount;
         } else if (lowerText.contains("accountname")
             || lowerText.contains("account name")
-            || (lowerText.contains("bank account") && (lowerText.contains("1 ok") || lowerText.contains("0 cancel") || fullText.contains("1 አዎ") || fullText.contains("1.አዎ")))) {
+            || fullText.contains("የሂሳብ ባለቤት")
+            || ((lowerText.contains("bank account") || lowerText.contains("name") || fullText.contains("ስም")) && hasConfirmMenu)) {
             String parsedName = parseAccountName(fullText);
             if (parsedName != null && !parsedName.trim().isEmpty()) {
                 realCbeResolvedName = parsedName.trim().replaceAll("\\s+", " ");
@@ -1811,30 +1964,41 @@ public class UssdAccessibilityService extends AccessibilityService {
                 || lowerText.contains("receiver's account")
                 || lowerText.contains("receivers account")
                 || lowerText.contains("account number")
+                || Pattern.compile("(?i)\\baccount\\b").matcher(lowerText).find()
                 || fullText.contains("ሒሳብ ቁጥር")
                 || fullText.contains("ሂሳብ ቁጥር")
-                || fullText.contains("የአካውንት ቁጥር"))
-            && !lowerText.contains("transfer to cbe account")
+                || fullText.contains("የአካውንት ቁጥር")
+                || fullText.contains("አካውንት ቁጥር")
+                || fullText.contains("አካውንት")
+                || fullText.contains("ሒሳብ")
+                || fullText.contains("ሂሳብ"))
+            && !lowerText.contains("transfer to cbe")
+            && !lowerText.contains("send to cbe")
             && !lowerText.contains("accountname")
-            && !hasNumberedMenu) {
+            && !lowerText.contains("account name")
+            && !hasMultiOptionMenu
+            && !hasConfirmMenu) {
             stage = 3;
             reply = pendingRealCbeAccount;
         } else if (lowerText.contains("transfer to cbe account")
+            || lowerText.contains("transfer to cbe")
+            || lowerText.contains("send to cbe")
             || lowerText.contains("condominium loan")
             || lowerText.contains("transfer to other bank")
             || fullText.contains("ወደ ሲቢኢ")
-            || fullText.contains("ወደ ሌላ ባንክ")) {
+            || fullText.contains("ወደ ሌላ ባንክ")
+            || fullText.contains("ወደ ኢትዮጵያ ንግድ ባንክ")) {
             stage = 2;
             reply = extractMenuOptionNumber(
                 fullText,
-                "(?:Transfer\\s*to\\s*CBE\\s*Account|ወደ\\s*ሲቢኢ|የኢትዮጵያ\\s*ንግድ\\s*ባንክ)",
+                "(?:Transfer\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|Send\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|CBE\\s*(?:Bank\\s*)?Account|ወደ\\s*ሲቢኢ|ወደ\\s*CBE|የኢትዮጵያ\\s*ንግድ\\s*ባንክ)",
                 "2"
             );
         } else if (fullText.contains("ብር ለመላክ")
             || fullText.contains("ብር ለማውጣት")
             || fullText.contains("የአየር ሰዓት")
-            || lowerText.contains("cbe birr")
-            || (lowerText.contains("send money") && (lowerText.contains("withdraw") || lowerText.contains("airtime") || lowerText.contains("buy")))) {
+            || ((lowerText.contains("cbe birr") || lowerText.contains("cbebirr")) && hasMultiOptionMenu)
+            || (lowerText.contains("send money") && (lowerText.contains("withdraw") || lowerText.contains("cash out") || lowerText.contains("airtime") || lowerText.contains("buy") || lowerText.contains("pay")))) {
             stage = 1;
             reply = extractMenuOptionNumber(
                 fullText,
@@ -1843,10 +2007,17 @@ public class UssdAccessibilityService extends AccessibilityService {
             );
         }
 
-        boolean sameScreenRecent = pageSig.equals(lastRealCbePageSig) && (now - lastRealCbeReplyAtMs) < 2600L;
-        boolean sameStageRecent = (stage == lastRealCbeStage) && (now - lastRealCbeReplyAtMs) < 2600L;
-        if (stage > 0 && !reply.isEmpty() && !sameScreenRecent && !sameStageRecent) {
-            sendRealCbeStepReplyAsync(stage, reply, pageSig, isPinStep);
+        if (stage > 0 && !reply.isEmpty()) {
+            long elapsed = now - lastRealCbeReplyAtMs;
+            boolean sameScreenRecent = pageSig.equals(lastRealCbePageSig) && elapsed < 2600L;
+            boolean sameStageRecent = (stage == lastRealCbeStage) && elapsed < 2600L;
+            if (!sameScreenRecent && !sameStageRecent) {
+                sendRealCbeStepReplyAsync(stage, reply, pageSig, isPinStep);
+            } else {
+                long waitMs = Math.max(300L, Math.min(1800L, 2650L - elapsed));
+                mainHandler.removeCallbacks(realCbeRecheckRunnable);
+                mainHandler.postDelayed(realCbeRecheckRunnable, waitMs);
+            }
         }
     }
 
@@ -1857,7 +2028,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         String rootText = getAllText(rootNode);
         String fullText = (rootText + "\n" + eventText).trim();
         if (pendingRealCbeTransferActive) {
-            handleRealCbeTransferEvent(rootNode, fullText);
+            handleRealCbeTransferEvent(rootNode, rootText.trim().isEmpty() ? fullText : rootText);
             return;
         }
 
@@ -2721,145 +2892,165 @@ public class UssdAccessibilityService extends AccessibilityService {
     }
 
     public synchronized void showLoadingOverlay() {
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                final boolean useTransferSnapshot =
-                    MainActivity.isExpectingUssdResponse && !isRemoteOwnerUssdActive;
-                if (overlayView != null) {
-                    if (useTransferSnapshot && !overlayIsTransferSnapshotMode && windowManager != null) {
-                        try {
-                            windowManager.removeView(overlayView);
-                        } catch (Exception ignored) {
-                        }
-                        overlayView = null;
-                        snapshotImageView = null;
-                    } else {
-                        if (useTransferSnapshot) {
-                            Bitmap bmp = pendingSnapshotBitmap;
-                            if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
-                                snapshotImageView.setImageBitmap(bmp);
-                            }
-                        }
-                        return;
-                    }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            showLoadingOverlayOnMain();
+        } else {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    showLoadingOverlayOnMain();
                 }
+            });
+        }
+    }
+
+    private void showLoadingOverlayOnMain() {
+        final boolean useTransferSnapshot =
+            MainActivity.isExpectingUssdResponse && !isRemoteOwnerUssdActive;
+        if (overlayView != null) {
+            if (useTransferSnapshot && !overlayIsTransferSnapshotMode && windowManager != null) {
                 try {
-                    windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-                    if (windowManager == null) {
-                        return;
-                    }
-                    WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                        776,
-                        PixelFormat.TRANSLUCENT
-                    );
-                    lp.gravity = Gravity.CENTER;
-
-                    FrameLayout root = new FrameLayout(UssdAccessibilityService.this);
-                    root.setClickable(true);
-                    root.setFocusable(true);
-                    root.setLongClickable(true);
-                    root.setOnTouchListener(new CancelOverlayTouchListener());
-
-                    if (useTransferSnapshot) {
-                        overlayIsTransferSnapshotMode = true;
-                        int navBg = pendingNavBarColor != 0 ? pendingNavBarColor : Color.BLACK;
-                        root.setBackgroundColor(navBg);
-
-                        if (pendingSnapTop > 0) {
-                            View statusStrip = new View(UssdAccessibilityService.this);
-                            statusStrip.setBackgroundColor(
-                                pendingStatusBarColor != 0 ? pendingStatusBarColor : Color.parseColor("#FF7A1C7D")
-                            );
-                            FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                pendingSnapTop
-                            );
-                            statusLp.gravity = Gravity.TOP;
-                            root.addView(statusStrip, statusLp);
-                        }
-
-                        ImageView snapIv = new ImageView(UssdAccessibilityService.this);
-                        snapIv.setScaleType(ImageView.ScaleType.FIT_XY);
-                        Bitmap bmp = pendingSnapshotBitmap;
-                        if (bmp != null && !bmp.isRecycled()) {
-                            snapIv.setImageBitmap(bmp);
-                        } else {
-                            snapIv.setBackgroundColor(Color.parseColor("#FFEEEEEE"));
-                        }
-
-                        int snapW = pendingSnapWidth > 0
-                            ? pendingSnapWidth
-                            : FrameLayout.LayoutParams.MATCH_PARENT;
-                        int snapH = pendingSnapHeight > 0
-                            ? pendingSnapHeight
-                            : FrameLayout.LayoutParams.MATCH_PARENT;
-                        FrameLayout.LayoutParams snapLp = new FrameLayout.LayoutParams(snapW, snapH);
-                        snapLp.gravity = Gravity.TOP | Gravity.START;
-                        snapLp.leftMargin = pendingSnapLeft;
-                        snapLp.topMargin = pendingSnapTop;
-                        root.addView(snapIv, snapLp);
-                        snapshotImageView = snapIv;
-                    } else {
-                        overlayIsTransferSnapshotMode = false;
-                        snapshotImageView = null;
-                        root.setBackgroundColor(Color.parseColor("#FF7A1C7D"));
-
-                        LinearLayout card = new LinearLayout(UssdAccessibilityService.this);
-                        card.setOrientation(LinearLayout.VERTICAL);
-                        card.setGravity(Gravity.CENTER);
-                        float density = getResources().getDisplayMetrics().density;
-                        int pad = (int) (22.0f * density);
-                        card.setPadding(pad, pad, pad, pad);
-
-                        GradientDrawable cardBg = new GradientDrawable();
-                        cardBg.setColor(Color.WHITE);
-                        cardBg.setCornerRadius(18.0f * density);
-                        card.setBackground(cardBg);
-
-                        ProgressBar pb = new ProgressBar(UssdAccessibilityService.this);
-                        pb.setIndeterminate(true);
-                        if (Build.VERSION.SDK_INT >= 21) {
-                            pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#8b278e")));
-                        }
-                        int pbSize = (int) (44.0f * density);
-                        card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
-
-                        int cardSize = (int) (96.0f * density);
-                        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
-                        cardLp.gravity = Gravity.CENTER;
-                        root.addView(card, cardLp);
-                    }
-
-                    overlayView = root;
-                    windowManager.addView(overlayView, lp);
-                } catch (Exception e) {
-                    overlayView = null;
-                    snapshotImageView = null;
-                    overlayIsTransferSnapshotMode = false;
+                    windowManager.removeView(overlayView);
+                } catch (Exception ignored) {
                 }
+                overlayView = null;
+                snapshotImageView = null;
+            } else {
+                if (useTransferSnapshot) {
+                    Bitmap bmp = pendingSnapshotBitmap;
+                    if (snapshotImageView != null && bmp != null && !bmp.isRecycled()) {
+                        snapshotImageView.setImageBitmap(bmp);
+                    }
+                }
+                return;
             }
-        });
+        }
+        try {
+            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (windowManager == null) {
+                return;
+            }
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                776,
+                PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.CENTER;
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+
+            FrameLayout root = new FrameLayout(UssdAccessibilityService.this);
+            root.setClickable(true);
+            root.setFocusable(true);
+            root.setLongClickable(true);
+            root.setOnTouchListener(new CancelOverlayTouchListener());
+
+            if (useTransferSnapshot) {
+                overlayIsTransferSnapshotMode = true;
+                int navBg = pendingNavBarColor != 0 ? pendingNavBarColor : Color.BLACK;
+                root.setBackgroundColor(navBg);
+
+                if (pendingSnapTop > 0) {
+                    View statusStrip = new View(UssdAccessibilityService.this);
+                    statusStrip.setBackgroundColor(
+                        pendingStatusBarColor != 0 ? pendingStatusBarColor : Color.parseColor("#FF7A1C7D")
+                    );
+                    FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        pendingSnapTop
+                    );
+                    statusLp.gravity = Gravity.TOP;
+                    root.addView(statusStrip, statusLp);
+                }
+
+                ImageView snapIv = new ImageView(UssdAccessibilityService.this);
+                snapIv.setScaleType(ImageView.ScaleType.FIT_XY);
+                Bitmap bmp = pendingSnapshotBitmap;
+                if (bmp != null && !bmp.isRecycled()) {
+                    snapIv.setImageBitmap(bmp);
+                } else {
+                    snapIv.setBackgroundColor(Color.parseColor("#FFEEEEEE"));
+                }
+
+                int snapW = pendingSnapWidth > 0
+                    ? pendingSnapWidth
+                    : FrameLayout.LayoutParams.MATCH_PARENT;
+                int snapH = pendingSnapHeight > 0
+                    ? pendingSnapHeight
+                    : FrameLayout.LayoutParams.MATCH_PARENT;
+                FrameLayout.LayoutParams snapLp = new FrameLayout.LayoutParams(snapW, snapH);
+                snapLp.gravity = Gravity.TOP | Gravity.START;
+                snapLp.leftMargin = pendingSnapLeft;
+                snapLp.topMargin = pendingSnapTop;
+                root.addView(snapIv, snapLp);
+                snapshotImageView = snapIv;
+            } else {
+                overlayIsTransferSnapshotMode = false;
+                snapshotImageView = null;
+                root.setBackgroundColor(Color.parseColor("#FF7A1C7D"));
+
+                LinearLayout card = new LinearLayout(UssdAccessibilityService.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                float density = getResources().getDisplayMetrics().density;
+                int pad = (int) (22.0f * density);
+                card.setPadding(pad, pad, pad, pad);
+
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setColor(Color.WHITE);
+                cardBg.setCornerRadius(18.0f * density);
+                card.setBackground(cardBg);
+
+                ProgressBar pb = new ProgressBar(UssdAccessibilityService.this);
+                pb.setIndeterminate(true);
+                if (Build.VERSION.SDK_INT >= 21) {
+                    pb.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#8b278e")));
+                }
+                int pbSize = (int) (44.0f * density);
+                card.addView(pb, new LinearLayout.LayoutParams(pbSize, pbSize));
+
+                int cardSize = (int) (96.0f * density);
+                FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardSize, cardSize);
+                cardLp.gravity = Gravity.CENTER;
+                root.addView(card, cardLp);
+            }
+
+            overlayView = root;
+            windowManager.addView(overlayView, lp);
+        } catch (Exception e) {
+            overlayView = null;
+            snapshotImageView = null;
+            overlayIsTransferSnapshotMode = false;
+        }
     }
 
     public synchronized void hideLoadingOverlay() {
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (overlayView != null && windowManager != null) {
-                    try {
-                        windowManager.removeView(overlayView);
-                    } catch (Exception ignored) {
-                    }
-                    overlayView = null;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            hideLoadingOverlayOnMain();
+        } else {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    hideLoadingOverlayOnMain();
                 }
-                snapshotImageView = null;
-                overlayIsTransferSnapshotMode = false;
+            });
+        }
+    }
+
+    private void hideLoadingOverlayOnMain() {
+        if (overlayView != null && windowManager != null) {
+            try {
+                windowManager.removeView(overlayView);
+            } catch (Exception ignored) {
             }
-        });
+            overlayView = null;
+        }
+        snapshotImageView = null;
+        overlayIsTransferSnapshotMode = false;
     }
 
     private class CancelOverlayTouchListener implements View.OnTouchListener {
