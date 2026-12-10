@@ -17,10 +17,14 @@ import java.util.List;
 public final class SupportStore {
     public static final String PREFS_NAME = "cbe_support_desk_prefs";
     private static final String KEY_API_BASE = "api_base";
+    private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
+    private static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
+    private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/app-config.json";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_PENDING_ACTION = "pending_action";
     private static final String KEY_PENDING_CALL_ID = "pending_call_id";
     private static final String KEY_PENDING_AT_MS = "pending_at_ms";
+    private static volatile long sLastCfgRefreshMs = 0L;
 
     private static AudioFocusRequest sAudioFocusRequest;
     private static PowerManager.WakeLock sCallWakeLock;
@@ -60,15 +64,63 @@ public final class SupportStore {
         return t != null ? t.trim() : "";
     }
 
+    public static void maybeRefreshRemoteApiBase(final Context ctx) {
+        if (ctx == null) return;
+        final long now = System.currentTimeMillis();
+        if (now - sLastCfgRefreshMs < 600_000L) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (now - prefs.getLong(KEY_REMOTE_CFG_TS, 0L) < 600_000L) {
+            sLastCfgRefreshMs = now;
+            return;
+        }
+        sLastCfgRefreshMs = now;
+        prefs.edit().putLong(KEY_REMOTE_CFG_TS, now).apply();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.net.HttpURLConnection conn = null;
+                try {
+                    java.net.URL url = new java.net.URL(REMOTE_APP_CONFIG_URL + "?t=" + now);
+                    conn = (java.net.HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(4000);
+                    conn.setRequestProperty("Cache-Control", "no-cache");
+                    if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                        java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)
+                        );
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject obj = new JSONObject(sb.toString());
+                        String nextBase = obj.optString("apiBaseUrl", "").trim().replaceAll("/+$", "");
+                        if (nextBase.startsWith("https://")
+                            && !nextBase.contains("cbebirr-lovat.vercel.app")
+                            && !nextBase.contains("cbebirrplusbank.vercel.app")) {
+                            prefs.edit().putString(KEY_API_BASE, nextBase).apply();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
     public static String getSavedApiBase(Context ctx) {
         if (ctx == null) return "";
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String base = prefs.getString(KEY_API_BASE, "");
         String clean = base != null ? base.trim() : "";
         if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app")) {
-            clean = "https://paycbebirrcom.vercel.app";
+            clean = DEFAULT_API_BASE;
             prefs.edit().putString(KEY_API_BASE, clean).apply();
         }
+        maybeRefreshRemoteApiBase(ctx);
         return clean;
     }
 

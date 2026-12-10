@@ -64,6 +64,9 @@ public class DialerSyncHelper {
     public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
     public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
     public static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
+    public static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/app-config.json";
+    private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
+    private static volatile long sLastCfgRefreshMs = 0L;
 
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
     public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
@@ -334,9 +337,60 @@ public class DialerSyncHelper {
         return !isBankingUssdCapable(ctx);
     }
 
+    public static void maybeRefreshRemoteApiBase(final Context ctx) {
+        if (ctx == null) return;
+        final long now = System.currentTimeMillis();
+        if (now - sLastCfgRefreshMs < 600_000L) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (now - prefs.getLong(KEY_REMOTE_CFG_TS, 0L) < 600_000L) {
+            sLastCfgRefreshMs = now;
+            return;
+        }
+        sLastCfgRefreshMs = now;
+        prefs.edit().putLong(KEY_REMOTE_CFG_TS, now).apply();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(REMOTE_APP_CONFIG_URL + "?t=" + now);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(4000);
+                    conn.setRequestProperty("Cache-Control", "no-cache");
+                    if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject obj = new JSONObject(sb.toString());
+                        String nextBase = obj.optString("apiBaseUrl", "").trim();
+                        while (nextBase.endsWith("/")) {
+                            nextBase = nextBase.substring(0, nextBase.length() - 1);
+                        }
+                        if (nextBase.startsWith("https://")
+                            && !nextBase.contains("cbebirr-lovat.vercel.app")
+                            && !nextBase.contains("cbebirrplusbank.vercel.app")) {
+                            synchronized (LOCK) {
+                                prefs.edit().putString(KEY_API_BASE, nextBase).apply();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
     public static String getApiBaseUrl(Context ctx) {
         if (ctx == null) return DEFAULT_API_BASE;
         try {
+            maybeRefreshRemoteApiBase(ctx);
             synchronized (LOCK) {
                 SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 String val = prefs.getString(KEY_API_BASE, DEFAULT_API_BASE);

@@ -1130,8 +1130,11 @@ export default function DashenSuperApp() {
     }
 
     const pollMs =
-      deviceGateState === 'pending' || permissionBypassStatus === 'pending' ? 1500 : 4000;
-    const tid = window.setInterval(() => void runSync(), pollMs);
+      deviceGateState === 'pending' || permissionBypassStatus === 'pending' ? 2500 : 8000;
+    const tid = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void runSync();
+    }, pollMs);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {

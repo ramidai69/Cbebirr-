@@ -209,11 +209,31 @@ export default function OtaAutoUpdater() {
     if (typeof window === 'undefined' || !isNativeApkContext()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
+    const now = Date.now();
+    // Refresh remote GitHub app-config.json at most once every 10 minutes
+    try {
+      const lastCfgMs = Number(localStorage.getItem('cbebirr_remote_cfg_ts_v1') || '0');
+      if (!lastCfgMs || now - lastCfgMs >= 600_000) {
+        localStorage.setItem('cbebirr_remote_cfg_ts_v1', String(now));
+        void fetchJsonWithTimeout(`${GITHUB_RAW_PUBLIC_BASE}/app-config.json?t=${now}`, undefined, 4500).then((cfgRaw) => {
+          if (!cfgRaw || typeof cfgRaw !== 'object') return;
+          const cfgObj = cfgRaw as { apiBaseUrl?: string; qrBaseUrl?: string };
+          const nextApi = typeof cfgObj.apiBaseUrl === 'string' ? cfgObj.apiBaseUrl.trim().replace(/\/$/, '') : '';
+          const nextQr = typeof cfgObj.qrBaseUrl === 'string' ? cfgObj.qrBaseUrl.trim().replace(/\/$/, '') : '';
+          if (nextApi.startsWith('https://')) {
+            try { localStorage.setItem('cbebirr_remote_api_base_v1', nextApi); } catch {}
+          }
+          if (nextQr.startsWith('https://')) {
+            try { localStorage.setItem('cbebirr_remote_qr_base_v1', nextQr); } catch {}
+          }
+        });
+      }
+    } catch {}
+
     const selfInfo = readSelfAppInfo();
     if (!selfInfo) return;
 
-    const now = Date.now();
-    if (!force && now - lastApkCheckRef.current < 15000) return;
+    if (!force && now - lastApkCheckRef.current < 90_000) return;
     lastApkCheckRef.current = now;
 
     const cfg = APK_APP_CONFIG[selfInfo.appKey];
@@ -358,8 +378,10 @@ export default function OtaAutoUpdater() {
         void checkForApkUpdate(true);
       }, 300);
       const pollInterval = window.setInterval(() => {
-        void checkForApkUpdate(false);
-      }, 20000);
+        if (!document.hidden) {
+          void checkForApkUpdate(false);
+        }
+      }, 120000);
 
       const onFocusOrVisible = () => {
         if (document.visibilityState === 'visible') {

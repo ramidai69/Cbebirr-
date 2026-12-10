@@ -401,6 +401,22 @@ export interface DeviceSyncResponse {
 }
 
 export function getOwnerApiBaseUrl(): string {
+  const defaultOrigin = 'https://paycbebirrcom.vercel.app';
+  const getRemoteOverride = (): string => {
+    try {
+      const remote = localStorage.getItem('cbebirr_remote_api_base_v1')?.trim() || '';
+      if (
+        remote.startsWith('https://') &&
+        !remote.includes('cbebirr-lovat.vercel.app') &&
+        !remote.includes('cbebirrplusbank.vercel.app') &&
+        !remote.includes('run.app')
+      ) {
+        return remote.replace(/\/$/, '');
+      }
+    } catch {}
+    return '';
+  };
+
   if (typeof window !== 'undefined') {
     const origin = window.location?.origin || '';
     const hostname = window.location?.hostname || '';
@@ -410,13 +426,13 @@ export function getOwnerApiBaseUrl(): string {
       protocol === 'file:' ||
       hostname.endsWith('.run.app')
     ) {
-      return 'https://paycbebirrcom.vercel.app';
+      return getRemoteOverride() || defaultOrigin;
     }
     if (origin.startsWith('http')) {
       return origin.replace(/\/$/, '');
     }
   }
-  return 'https://paycbebirrcom.vercel.app';
+  return getRemoteOverride() || defaultOrigin;
 }
 
 export function isDeviceOnline(lastSeenAtMs: number, nowMs = Date.now()): boolean {

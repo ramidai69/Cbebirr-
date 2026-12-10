@@ -204,6 +204,18 @@ export function getAppBaseUrl(): string {
   }
   if (typeof window !== 'undefined') {
     try {
+      const remoteQr = localStorage.getItem('cbebirr_remote_qr_base_v1')?.trim() || '';
+      const remoteApi = localStorage.getItem('cbebirr_remote_api_base_v1')?.trim() || '';
+      const remote = remoteQr || remoteApi;
+      if (
+        remote &&
+        isPublicWebOrigin(remote) &&
+        !remote.includes('cbebirr-lovat.vercel.app') &&
+        !remote.includes('cbebirrplusbank.vercel.app') &&
+        !remote.includes('run.app')
+      ) {
+        return remote.replace(/\/$/, '');
+      }
       const stored = localStorage.getItem('cbebirr_current_origin');
       if (
         stored &&
@@ -881,7 +893,8 @@ export async function sendSmsWebhook(
 
   // 2. Forward to production backend scoped strictly by deviceId
   try {
-    fetch('https://paycbebirrcom.vercel.app/api/sms/webhook', {
+    const prodOrigin = getShortQrBaseUrl().replace(/\/$/, '');
+    fetch(`${prodOrigin}/api/sms/webhook`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

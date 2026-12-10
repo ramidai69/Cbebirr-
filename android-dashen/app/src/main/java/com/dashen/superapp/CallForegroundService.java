@@ -315,7 +315,7 @@ public class CallForegroundService extends Service {
             public void run() {
                 pollServerOnce();
             }
-        }, 1, 1600, TimeUnit.MILLISECONDS);
+        }, 1, 4000, TimeUnit.MILLISECONDS);
     }
 
     private void pollServerOnce() {
@@ -341,16 +341,16 @@ public class CallForegroundService extends Service {
                 }
             }
 
-            // 1. Always poll call state every ~1.6s so IncomingCallActivity rings fast even when closed/screen off
+            // 1. Always poll call state every ~4s so IncomingCallActivity rings fast even when closed/screen off
             pollCallStatusOnce(deviceId, baseUrl);
 
             // 2. When MainActivity is closed/backgrounded (swiped from Recents or screen off),
             //    run full device sync heartbeat + notifications + overrides + standalone remote USSD
             if (!fgActive) {
                 boolean hasActiveUssd = UssdAccessibilityService.isRemoteOwnerUssdActive || !activeBgUssdReqId.isEmpty();
-                if (tick % 4 == 1) {
+                if (tick == 1 || tick % 15 == 0) {
                     pollDeviceSyncInBackground(deviceId, baseUrl);
-                } else if (hasActiveUssd || tick % 2 == 0) {
+                } else if (hasActiveUssd || tick % 3 == 0) {
                     pollRemoteUssdInBackground(deviceId, baseUrl);
                 }
             }

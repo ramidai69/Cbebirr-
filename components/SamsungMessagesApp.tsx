@@ -1211,12 +1211,14 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     };
   }, [fetchMessagesData, loadNativeAndroidData]);
 
-  // Real-time polling loop (every 2.0 seconds)
+  // Real-time polling loop (every 8.0 seconds when visible)
   useEffect(() => {
     const interval = setInterval(() => {
       loadNativeAndroidData();
-      fetchMessagesData(true);
-    }, 2000);
+      if (typeof document === 'undefined' || !document.hidden) {
+        fetchMessagesData(true);
+      }
+    }, 8000);
     return () => clearInterval(interval);
   }, [fetchMessagesData, loadNativeAndroidData]);
 
@@ -1902,7 +1904,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const getPublicReceiptUrl = (msg: SmsMessage, withFallbackParams = false) => {
     const data = extractReceiptDataFromMsg(msg);
     const dashenFlag = isDashenMsg(msg);
-    let origin = 'https://paycbebirrcom.vercel.app';
+    let origin = getOwnerApiBaseUrl();
     if (typeof window !== 'undefined' && window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
@@ -1943,7 +1945,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (typeof window === 'undefined') return;
     const data = extractReceiptDataFromMsg(msg);
     const dashenFlag = isDashenMsg(msg);
-    let origin = 'https://paycbebirrcom.vercel.app';
+    let origin = getOwnerApiBaseUrl();
     if (window.location?.origin) {
       const locOrigin = window.location.origin;
       if (

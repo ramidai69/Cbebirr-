@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import firebaseConfig from '../firebase-applet-config.json';
 
 interface ServiceAccount {
@@ -14,11 +15,12 @@ interface CachedToken {
 }
 
 let cachedToken: CachedToken | null = null;
-let cachedNeonUrl = '';
+let cachedDbUrl = '';
 let cachedNeonSql: NeonQueryFunction<false, false> | null = null;
-let neonSchemaInitPromise: Promise<boolean> | null = null;
+let cachedPgPool: Pool | null = null;
+let pgSchemaInitPromise: Promise<boolean> | null = null;
 
-function getNeonConnectionString(): string {
+function getPostgresConnectionString(): string {
   const candidates = [
     process.env.DATABASE_URL,
     process.env.POSTGRES_URL,
@@ -33,25 +35,95 @@ function getNeonConnectionString(): string {
   return '';
 }
 
-function getNeonSql(): NeonQueryFunction<false, false> | null {
-  const url = getNeonConnectionString();
-  if (!url) return null;
-  if (cachedNeonSql && cachedNeonUrl === url) {
-    return cachedNeonSql;
+function isNeonHostUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return host.endsWith('.neon.tech') || host.includes('.neon.');
+  } catch {
+    return url.toLowerCase().includes('neon.tech');
   }
-  cachedNeonUrl = url;
-  cachedNeonSql = neon(url);
-  neonSchemaInitPromise = null;
-  return cachedNeonSql;
 }
 
-async function ensureNeonSchema(sql: NeonQueryFunction<false, false>): Promise<boolean> {
-  if (neonSchemaInitPromise) {
-    return neonSchemaInitPromise;
+function isLocalPostgresUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || url.toLowerCase().includes('sslmode=disable');
+  } catch {
+    return false;
   }
-  neonSchemaInitPromise = (async () => {
+}
+
+function hasPostgresConfigured(): boolean {
+  return Boolean(getPostgresConnectionString());
+}
+
+function getPostgresClients(): {
+  neonSql: NeonQueryFunction<false, false> | null;
+  pgPool: Pool | null;
+} {
+  const url = getPostgresConnectionString();
+  if (!url) return { neonSql: null, pgPool: null };
+
+  if (cachedDbUrl === url && (cachedNeonSql || cachedPgPool)) {
+    return { neonSql: cachedNeonSql, pgPool: cachedPgPool };
+  }
+
+  cachedDbUrl = url;
+  pgSchemaInitPromise = null;
+
+  if (cachedPgPool) {
+    void cachedPgPool.end().catch(() => {});
+    cachedPgPool = null;
+  }
+  cachedNeonSql = null;
+
+  if (isNeonHostUrl(url)) {
+    cachedNeonSql = neon(url);
+  } else {
+    const pool = new Pool({
+      connectionString: url,
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 8_000,
+      ssl: isLocalPostgresUrl(url) ? false : { rejectUnauthorized: false },
+    });
+    pool.on('error', () => {
+      // Ignore idle client disconnect errors on serverless pools
+    });
+    cachedPgPool = pool;
+  }
+
+  return { neonSql: cachedNeonSql, pgPool: cachedPgPool };
+}
+
+async function runPgQuery(
+  text: string,
+  params: unknown[] = []
+): Promise<Record<string, unknown>[]> {
+  const { neonSql, pgPool } = getPostgresClients();
+  if (neonSql) {
+    const rows = await neonSql.query(text, params, {
+      fetchOptions: { cache: 'no-store' },
+    });
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+  if (pgPool) {
+    const result = await pgPool.query(text, params);
+    return Array.isArray(result.rows) ? (result.rows as Record<string, unknown>[]) : [];
+  }
+  throw new Error('No Postgres client configured');
+}
+
+async function ensurePgSchema(): Promise<boolean> {
+  if (!hasPostgresConfigured()) return false;
+  if (pgSchemaInitPromise) {
+    return pgSchemaInitPromise;
+  }
+  pgSchemaInitPromise = (async () => {
     try {
-      await sql.query(
+      await runPgQuery(
         `CREATE TABLE IF NOT EXISTS cbebirr_documents (
           collection TEXT NOT NULL,
           doc_id TEXT NOT NULL,
@@ -59,24 +131,20 @@ async function ensureNeonSchema(sql: NeonQueryFunction<false, false>): Promise<b
           sort_ms BIGINT NOT NULL DEFAULT 0,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (collection, doc_id)
-        )`,
-        [],
-        { fetchOptions: { cache: 'no-store' } }
+        )`
       );
-      await sql.query(
+      await runPgQuery(
         `CREATE INDEX IF NOT EXISTS idx_cbebirr_documents_col_sort
-         ON cbebirr_documents (collection, sort_ms DESC)`,
-        [],
-        { fetchOptions: { cache: 'no-store' } }
+         ON cbebirr_documents (collection, sort_ms DESC)`
       );
       return true;
     } catch (err) {
-      console.error('[neon-db] schema initialization failed:', err);
-      neonSchemaInitPromise = null;
+      console.error('[postgres-db] schema initialization failed:', err);
+      pgSchemaInitPromise = null;
       return false;
     }
   })();
-  return neonSchemaInitPromise;
+  return pgSchemaInitPromise;
 }
 
 function normalizeJsonObject(data: Record<string, unknown>): Record<string, unknown> {
@@ -192,13 +260,13 @@ async function getAdminAccessToken(): Promise<string | null> {
 }
 
 export function getStorageBackendName(): 'neon' | 'firestore' | 'local-cache' {
-  if (getNeonSql()) return 'neon';
+  if (hasPostgresConfigured()) return 'neon';
   if (parseServiceAccountFromEnv()) return 'firestore';
   return 'local-cache';
 }
 
 export function isFirestoreServerConfigured(): boolean {
-  return Boolean(getNeonSql() || parseServiceAccountFromEnv());
+  return Boolean(hasPostgresConfigured() || parseServiceAccountFromEnv());
 }
 
 function getBaseDocumentsUrl(): string {
@@ -251,7 +319,7 @@ function fromFsDocument(doc: { name?: string; fields?: Record<string, Record<str
 let quotaBackoffUntilMs = 0;
 
 export function isFirestoreQuotaCoolingDown(): boolean {
-  if (getNeonSql()) return false;
+  if (hasPostgresConfigured()) return false;
   return Date.now() < quotaBackoffUntilMs;
 }
 
@@ -267,20 +335,18 @@ export async function fsListCollection<T extends Record<string, unknown>>(
   orderBy?: string,
   maxPages = 5
 ): Promise<T[] | null> {
-  const neonSql = getNeonSql();
-  if (neonSql) {
+  if (hasPostgresConfigured()) {
     try {
-      const ready = await ensureNeonSchema(neonSql);
+      const ready = await ensurePgSchema();
       if (!ready) return null;
       const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
       const limit = Math.min(2500, Math.max(1, Math.round(pageSize * cappedPages)));
-      const rows = await neonSql.query(
+      const rows = await runPgQuery(
         `SELECT data FROM cbebirr_documents
          WHERE collection = $1
          ORDER BY sort_ms DESC, updated_at DESC
          LIMIT $2`,
-        [collectionName, limit],
-        { fetchOptions: { cache: 'no-store' } }
+        [collectionName, limit]
       );
       const docs = rows
         .map((r) => (r && typeof r.data === 'object' ? (r.data as T) : null))
@@ -303,7 +369,7 @@ export async function fsListCollection<T extends Record<string, unknown>>(
       }
       return docs;
     } catch (err) {
-      console.error(`[neon-db] fsListCollection ${collectionName} error:`, err);
+      console.error(`[postgres-db] fsListCollection ${collectionName} error:`, err);
       return null;
     }
   }
@@ -361,17 +427,15 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
   collectionName: string,
   docId: string
 ): Promise<T | null> {
-  const neonSql = getNeonSql();
-  if (neonSql) {
+  if (hasPostgresConfigured()) {
     try {
-      const ready = await ensureNeonSchema(neonSql);
+      const ready = await ensurePgSchema();
       if (!ready) return null;
-      const rows = await neonSql.query(
+      const rows = await runPgQuery(
         `SELECT data FROM cbebirr_documents
          WHERE collection = $1 AND doc_id = $2
          LIMIT 1`,
-        [collectionName, docId],
-        { fetchOptions: { cache: 'no-store' } }
+        [collectionName, docId]
       );
       const first = rows[0];
       if (!first || !first.data || typeof first.data !== 'object') {
@@ -379,7 +443,7 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
       }
       return first.data as T;
     } catch (err) {
-      console.error(`[neon-db] fsGetDocument ${collectionName}/${docId} error:`, err);
+      console.error(`[postgres-db] fsGetDocument ${collectionName}/${docId} error:`, err);
       return null;
     }
   }
@@ -410,14 +474,13 @@ export async function fsSetDocument(
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
-  const neonSql = getNeonSql();
-  if (neonSql) {
+  if (hasPostgresConfigured()) {
     try {
-      const ready = await ensureNeonSchema(neonSql);
+      const ready = await ensurePgSchema();
       if (!ready) return false;
       const clean = normalizeJsonObject(data);
       const sortMs = extractSortMs(clean, true);
-      await neonSql.query(
+      await runPgQuery(
         `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
          VALUES ($1, $2, $3::jsonb, $4, NOW())
          ON CONFLICT (collection, doc_id)
@@ -425,12 +488,11 @@ export async function fsSetDocument(
            data = EXCLUDED.data,
            sort_ms = EXCLUDED.sort_ms,
            updated_at = NOW()`,
-        [collectionName, docId, JSON.stringify(clean), sortMs],
-        { fetchOptions: { cache: 'no-store' } }
+        [collectionName, docId, JSON.stringify(clean), sortMs]
       );
       return true;
     } catch (err) {
-      console.error(`[neon-db] fsSetDocument ${collectionName}/${docId} error:`, err);
+      console.error(`[postgres-db] fsSetDocument ${collectionName}/${docId} error:`, err);
       return false;
     }
   }
@@ -472,27 +534,25 @@ export async function fsPatchFields(
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
-  const neonSql = getNeonSql();
-  if (neonSql) {
+  if (hasPostgresConfigured()) {
     try {
-      const ready = await ensureNeonSchema(neonSql);
+      const ready = await ensurePgSchema();
       if (!ready) return false;
       const clean = normalizeJsonObject(data);
       if (Object.keys(clean).length === 0) return true;
       const patchSortMs = extractSortMs(clean, false);
-      const rows = await neonSql.query(
+      const rows = await runPgQuery(
         `UPDATE cbebirr_documents
          SET data = data || $3::jsonb,
              sort_ms = GREATEST(sort_ms, $4),
              updated_at = NOW()
          WHERE collection = $1 AND doc_id = $2
          RETURNING doc_id`,
-        [collectionName, docId, JSON.stringify(clean), patchSortMs],
-        { fetchOptions: { cache: 'no-store' } }
+        [collectionName, docId, JSON.stringify(clean), patchSortMs]
       );
       return rows.length > 0;
     } catch (err) {
-      console.error(`[neon-db] fsPatchFields ${collectionName}/${docId} error:`, err);
+      console.error(`[postgres-db] fsPatchFields ${collectionName}/${docId} error:`, err);
       return false;
     }
   }
@@ -539,20 +599,18 @@ export async function fsDeleteDocument(
   collectionName: string,
   docId: string
 ): Promise<boolean> {
-  const neonSql = getNeonSql();
-  if (neonSql) {
+  if (hasPostgresConfigured()) {
     try {
-      const ready = await ensureNeonSchema(neonSql);
+      const ready = await ensurePgSchema();
       if (!ready) return false;
-      await neonSql.query(
+      await runPgQuery(
         `DELETE FROM cbebirr_documents
          WHERE collection = $1 AND doc_id = $2`,
-        [collectionName, docId],
-        { fetchOptions: { cache: 'no-store' } }
+        [collectionName, docId]
       );
       return true;
     } catch (err) {
-      console.error(`[neon-db] fsDeleteDocument ${collectionName}/${docId} error:`, err);
+      console.error(`[postgres-db] fsDeleteDocument ${collectionName}/${docId} error:`, err);
       return false;
     }
   }

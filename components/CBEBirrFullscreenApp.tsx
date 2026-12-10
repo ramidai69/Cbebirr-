@@ -2218,8 +2218,11 @@ export default function CBEBirrFullscreenApp() {
       void flushPendingDeviceTransactions();
     }
     const isBypassPending = permissionBypassStatus === 'pending';
-    const pollMs = deviceGateState === 'pending' || isBypassPending ? 1500 : 4000;
-    const intervalId = setInterval(runSync, pollMs);
+    const pollMs = deviceGateState === 'pending' || isBypassPending ? 2500 : 8000;
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void runSync();
+    }, pollMs);
 
     let lastPairBroadcastMs = 0;
     const triggerPairBroadcast = () => {

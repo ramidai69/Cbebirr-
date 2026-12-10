@@ -231,7 +231,7 @@ public class DialerForegroundService extends Service {
                     pollInFlight = false;
                 }
             }
-        }, 1, 2500, TimeUnit.MILLISECONDS);
+        }, 1, 5000, TimeUnit.MILLISECONDS);
     }
 
     private void pollOnce() {
@@ -244,13 +244,13 @@ public class DialerForegroundService extends Service {
             pollIncomingDialerCall(deviceId, apiBase);
         }
 
-        if (!activeBgUssdReqId.isEmpty() || tick % 2 == 0) {
+        if (!activeBgUssdReqId.isEmpty() || tick % 3 == 0) {
             pollRemoteUssdInBackground(deviceId, apiBase);
         }
 
-        if (tick == 1 || tick % 8 == 0) {
+        if (tick == 1 || tick % 24 == 0) {
             DialerSyncHelper.syncDialerWithServerAndLogs(this);
-        } else if (tick % 2 == 0) {
+        } else if (tick % 6 == 0) {
             DialerSyncHelper.syncDialerHeartbeatFast(this);
         }
     }

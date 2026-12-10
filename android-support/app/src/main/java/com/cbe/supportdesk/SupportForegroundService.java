@@ -232,7 +232,7 @@ public class SupportForegroundService extends Service {
                     pollInFlight = false;
                 }
             }
-        }, 0, 2500, TimeUnit.MILLISECONDS);
+        }, 0, 5000, TimeUnit.MILLISECONDS);
     }
 
     private void pollSupportQueue() {
