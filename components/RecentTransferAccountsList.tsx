@@ -23,12 +23,12 @@ interface RecentTransferAccountsListProps {
 
 function EmptyRecentRecordsCard() {
   return (
-    <div className="flex-1 min-h-[42cqw] w-full flex flex-col items-center justify-center px-[6cqw] pb-[4cqw] select-none pointer-events-none">
+    <div className="flex-1 min-h-[calc(42*var(--cbe-u))] w-full flex flex-col items-center justify-center px-[calc(6*var(--cbe-u))] pb-[calc(4*var(--cbe-u))] select-none pointer-events-none">
       {/* Exact purple stacked-wallet + person badge icon matching reference PNG */}
       <div className="relative flex flex-col items-center">
         <svg
           viewBox="0 0 110 96"
-          style={{ width: '22cqw', height: '19.2cqw' }}
+          style={{ width: 'calc(22 * var(--cbe-u))', height: 'calc(19.2 * var(--cbe-u))' }}
           className="block"
           aria-hidden="true"
         >
@@ -44,9 +44,9 @@ function EmptyRecentRecordsCard() {
           />
         </svg>
 
-        <div className="-mt-[1.4cqw] bg-white rounded-[2.6cqw] px-[5.4cqw] py-[2.8cqw] shadow-[0_2px_10px_rgba(0,0,0,0.08)]">
+        <div className="mt-[calc(-1.4*var(--cbe-u))] bg-white rounded-[calc(2.6*var(--cbe-u))] px-[calc(5.4*var(--cbe-u))] py-[calc(2.8*var(--cbe-u))] shadow-[0_2px_10px_rgba(0,0,0,0.08)]">
           <span
-            style={{ fontSize: '2.95cqw', fontWeight: 400 }}
+            style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}
             className="text-[#1c1b1f] whitespace-nowrap leading-none block"
           >
             Empty recent records
@@ -69,7 +69,7 @@ export default function RecentTransferAccountsList({
   title = 'Recent',
   maxItems,
   showEmptyState = false,
-  topPaddingClass = 'pt-[3.6cqw]',
+  topPaddingClass = 'pt-[calc(3.6*var(--cbe-u))]',
 }: RecentTransferAccountsListProps) {
   const safeItems = Array.isArray(items) ? items : [];
   const visibleItems =
@@ -82,15 +82,15 @@ export default function RecentTransferAccountsList({
   }
 
   return (
-    <div className={`w-full px-[4.6cqw] ${topPaddingClass} pb-[5.5cqw] select-none`}>
+    <div className={`w-full px-[calc(4.6*var(--cbe-u))] ${topPaddingClass} pb-[calc(5.5*var(--cbe-u))] select-none`}>
       <div
-        style={{ fontSize: '2.75cqw', fontWeight: 500 }}
-        className="text-[#18181b] mb-[2.4cqw] pl-[1cqw] leading-none"
+        style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }}
+        className="text-[#18181b] mb-[calc(2.4*var(--cbe-u))] pl-[calc(1*var(--cbe-u))] leading-none"
       >
         {title}
       </div>
 
-      <div className="space-y-[2.2cqw]">
+      <div className="space-y-[calc(2.2*var(--cbe-u))]">
         {visibleItems.map((item) => (
           <div
             key={item.id}
@@ -103,11 +103,11 @@ export default function RecentTransferAccountsList({
                 onSelect(item);
               }
             }}
-            className="w-full bg-white rounded-[2.6cqw] px-[3.6cqw] py-[3.1cqw] shadow-[0_1px_5px_rgba(0,0,0,0.07)] flex items-center gap-[3.4cqw] active:bg-[#faf8fb] transition-colors cursor-pointer"
+            className="w-full bg-white rounded-[calc(2.6*var(--cbe-u))] px-[calc(3.6*var(--cbe-u))] py-[calc(3.1*var(--cbe-u))] shadow-[0_1px_5px_rgba(0,0,0,0.07)] flex items-center gap-[calc(3.4*var(--cbe-u))] active:bg-[#faf8fb] transition-colors cursor-pointer"
           >
             {/* Bank / Wallet Specific Logo */}
             <div
-              style={{ width: '5.8cqw', height: '5.8cqw' }}
+              style={{ width: 'calc(5.8 * var(--cbe-u))', height: 'calc(5.8 * var(--cbe-u))' }}
               className="rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-white pointer-events-none select-none"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -122,21 +122,21 @@ export default function RecentTransferAccountsList({
             {/* Recipient Name & Account Number */}
             <div className="flex-1 min-w-0 text-left">
               <div
-                style={{ fontSize: '2.45cqw', fontWeight: 700 }}
+                style={{ fontSize: 'calc(2.45 * var(--cbe-u))', fontWeight: 700 }}
                 className="text-[#18181b] uppercase tracking-wide truncate leading-tight"
               >
                 {item.name}
               </div>
               <div
-                style={{ fontSize: '2.4cqw', fontWeight: 400 }}
-                className="text-[#27272a] mt-[0.55cqw] truncate leading-tight"
+                style={{ fontSize: 'calc(2.4 * var(--cbe-u))', fontWeight: 400 }}
+                className="text-[#27272a] mt-[calc(0.55*var(--cbe-u))] truncate leading-tight"
               >
                 {item.accountNumber}
               </div>
             </div>
 
             {/* Right Actions: Delete Sweep Icon + Chevron */}
-            <div className="flex items-center gap-[3.2cqw] shrink-0">
+            <div className="flex items-center gap-[calc(3.2*var(--cbe-u))] shrink-0">
               <button
                 type="button"
                 onClick={(e) => {
@@ -145,12 +145,12 @@ export default function RecentTransferAccountsList({
                   onDelete(item);
                 }}
                 aria-label={`Remove ${item.name} from recent`}
-                className="p-[1cqw] text-[#7c7c85] hover:text-[#dc2626] active:scale-90 transition-all cursor-pointer bg-transparent border-0 outline-none flex items-center justify-center"
+                className="p-[calc(1*var(--cbe-u))] text-[#7c7c85] hover:text-[#dc2626] active:scale-90 transition-all cursor-pointer bg-transparent border-0 outline-none flex items-center justify-center"
               >
                 {/* Trash-with-lines icon matching CBEBirr screenshot */}
                 <svg
                   viewBox="0 0 24 24"
-                  style={{ width: '4.0cqw', height: '4.0cqw' }}
+                  style={{ width: 'calc(4.0 * var(--cbe-u))', height: 'calc(4.0 * var(--cbe-u))' }}
                   fill="currentColor"
                   aria-hidden="true"
                 >
@@ -162,7 +162,7 @@ export default function RecentTransferAccountsList({
               </button>
 
               <ChevronRight
-                style={{ width: '3.6cqw', height: '3.6cqw' }}
+                style={{ width: 'calc(3.6 * var(--cbe-u))', height: 'calc(3.6 * var(--cbe-u))' }}
                 className="text-[#71717a] pointer-events-none"
                 strokeWidth={2}
               />

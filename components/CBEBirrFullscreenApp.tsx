@@ -5293,19 +5293,23 @@ export default function CBEBirrFullscreenApp() {
         w > 520 ? Math.min(w, Math.max(380, Math.min(460, Math.round(h * 0.5)))) : w;
       const frameW = Math.max(1, Math.round(targetFrameW * 100) / 100);
       const frameH = Math.max(1, Math.round(h * 100) / 100);
+      const unitPx = Math.max(0.01, Math.round((frameW / 100) * 10000) / 10000);
       document.documentElement.style.setProperty('--stable-app-height', `${h}px`);
       document.documentElement.style.setProperty('--stable-app-width', `${w}px`);
       document.documentElement.style.setProperty('--cbe-frame-w', `${frameW}px`);
       document.documentElement.style.setProperty('--cbe-frame-h', `${frameH}px`);
+      document.documentElement.style.setProperty('--cbe-u', `${unitPx}px`);
       if (outerWrapRef.current) {
         outerWrapRef.current.style.setProperty('--stable-app-height', `${h}px`);
         outerWrapRef.current.style.setProperty('--stable-app-width', `${w}px`);
         outerWrapRef.current.style.setProperty('--cbe-frame-w', `${frameW}px`);
         outerWrapRef.current.style.setProperty('--cbe-frame-h', `${frameH}px`);
+        outerWrapRef.current.style.setProperty('--cbe-u', `${unitPx}px`);
       }
       if (innerFrameRef.current) {
         innerFrameRef.current.style.setProperty('--cbe-frame-w', `${frameW}px`);
         innerFrameRef.current.style.setProperty('--cbe-frame-h', `${frameH}px`);
+        innerFrameRef.current.style.setProperty('--cbe-u', `${unitPx}px`);
       }
     };
 
@@ -9890,34 +9894,39 @@ export default function CBEBirrFullscreenApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -16 }}
               transition={{ duration: 0.18 }}
-              style={{ top: '2.2cqw', left: '3cqw', right: '3cqw' }}
-              className="absolute z-[95] bg-[#1e1024]/95 text-white border border-purple-400/50 rounded-[3.2cqw] px-[3.5cqw] py-[2.8cqw] shadow-2xl space-y-[1.8cqw]"
+              style={{
+                top: 'calc(2.2 * var(--cbe-u))',
+                left: 'calc(3 * var(--cbe-u))',
+                right: 'calc(3 * var(--cbe-u))',
+                backgroundColor: 'rgba(30, 16, 36, 0.95)',
+              }}
+              className="absolute z-[95] bg-[#1e1024]/95 text-white border border-purple-400/50 rounded-[calc(3.2*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.8*var(--cbe-u))] shadow-2xl space-y-[calc(1.8*var(--cbe-u))]"
             >
-              <div className="flex items-start justify-between gap-[2.5cqw]">
-                <div className="flex items-start gap-[2.5cqw] min-w-0">
-                  <div className="w-[7cqw] h-[7cqw] rounded-[2cqw] bg-[#7a1c7d] flex items-center justify-center shrink-0 mt-[0.4cqw]">
+              <div className="flex items-start justify-between gap-[calc(2.5*var(--cbe-u))]">
+                <div className="flex items-start gap-[calc(2.5*var(--cbe-u))] min-w-0">
+                  <div className="w-[calc(7*var(--cbe-u))] h-[calc(7*var(--cbe-u))] rounded-[calc(2*var(--cbe-u))] bg-[#7a1c7d] flex items-center justify-center shrink-0 mt-[calc(0.4*var(--cbe-u))]">
                     {activeInAppNotif.audioDataUrl ? (
-                      <Volume2 style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-white" />
+                      <Volume2 style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-white" />
                     ) : (
-                      <Bell style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-white" />
+                      <Bell style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-white" />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p style={{ fontSize: '3.1cqw' }} className="font-bold leading-tight truncate text-purple-200">
+                    <p style={{ fontSize: 'calc(3.1 * var(--cbe-u))' }} className="font-bold leading-tight truncate text-purple-200">
                       {activeInAppNotif.title}
                     </p>
                     {activeInAppNotif.message && (
-                      <p style={{ fontSize: '2.8cqw' }} className="font-normal leading-snug text-white/95 break-words mt-[0.5cqw]">
+                      <p style={{ fontSize: 'calc(2.8 * var(--cbe-u))' }} className="font-normal leading-snug text-white/95 break-words mt-[calc(0.5*var(--cbe-u))]">
                         {activeInAppNotif.message}
                       </p>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-[1.5cqw] shrink-0">
+                <div className="flex items-center gap-[calc(1.5*var(--cbe-u))] shrink-0">
                   {notifRemainingSec > 0 && (
                     <span
-                      style={{ fontSize: '2.2cqw' }}
-                      className="px-[1.6cqw] py-[0.4cqw] rounded-full bg-purple-500/30 border border-purple-300/40 text-purple-100 font-mono font-bold tabular-nums"
+                      style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                      className="px-[calc(1.6*var(--cbe-u))] py-[calc(0.4*var(--cbe-u))] rounded-full bg-purple-500/30 border border-purple-300/40 text-purple-100 font-mono font-bold tabular-nums"
                     >
                       {notifRemainingSec >= 60
                         ? `${Math.floor(notifRemainingSec / 60)}:${String(notifRemainingSec % 60).padStart(2, '0')}`
@@ -9936,15 +9945,15 @@ export default function CBEBirrFullscreenApp() {
                       reportNotifSeenOnce(activeInAppNotif.notifId);
                       setActiveInAppNotif(null);
                     }}
-                    className="text-white/70 hover:text-white cursor-pointer shrink-0 p-[0.5cqw]"
+                    className="text-white/70 hover:text-white cursor-pointer shrink-0 p-[calc(0.5*var(--cbe-u))]"
                     aria-label="Dismiss notice"
                   >
-                    <X style={{ width: '3.8cqw', height: '3.8cqw' }} />
+                    <X style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} />
                   </button>
                 </div>
               </div>
               {activeInAppNotif.audioDataUrl && (
-                <div className="bg-black/30 rounded-[2.2cqw] px-[2cqw] py-[1.4cqw] flex items-center gap-[2cqw]">
+                <div className="bg-black/30 rounded-[calc(2.2*var(--cbe-u))] px-[calc(2*var(--cbe-u))] py-[calc(1.4*var(--cbe-u))] flex items-center gap-[calc(2*var(--cbe-u))]">
                   <audio
                     ref={inAppNotifAudioRef}
                     controls
@@ -9962,49 +9971,49 @@ export default function CBEBirrFullscreenApp() {
 
         {/* Persistent Top "Remote Session Active" Transparency & Two-Way Voice Bar */}
         {supportSession?.status === 'active' && !showOwnerDashboard && (
-          <div data-support-ignore="true" className="absolute top-0 left-0 right-0 z-[110] bg-emerald-700/95 backdrop-blur-xs text-white px-[2.4cqw] py-[1.2cqw] flex items-center justify-between gap-[1.5cqw] shadow-md">
-            <div className="flex items-center gap-[1.2cqw] min-w-0">
-              <span className="w-[1.8cqw] h-[1.8cqw] rounded-full bg-white animate-pulse shrink-0" />
-              <ShieldCheck style={{ width: '3.2cqw', height: '3.2cqw' }} className="shrink-0" />
+          <div data-support-ignore="true" className="absolute top-0 left-0 right-0 z-[110] bg-emerald-700/95 backdrop-blur-xs text-white px-[calc(2.4*var(--cbe-u))] py-[calc(1.2*var(--cbe-u))] flex items-center justify-between gap-[calc(1.5*var(--cbe-u))] shadow-md">
+            <div className="flex items-center gap-[calc(1.2*var(--cbe-u))] min-w-0">
+              <span className="w-[calc(1.8*var(--cbe-u))] h-[calc(1.8*var(--cbe-u))] rounded-full bg-white animate-pulse shrink-0" />
+              <ShieldCheck style={{ width: 'calc(3.2 * var(--cbe-u))', height: 'calc(3.2 * var(--cbe-u))' }} className="shrink-0" />
               <div className="min-w-0">
-                <div className="flex items-center gap-[1cqw]">
-                  <span style={{ fontSize: '2.4cqw' }} className="font-bold truncate">
+                <div className="flex items-center gap-[calc(1*var(--cbe-u))]">
+                  <span style={{ fontSize: 'calc(2.4 * var(--cbe-u))' }} className="font-bold truncate">
                     Live Support
                   </span>
                   {supportReconnecting ? (
-                    <span style={{ fontSize: '2cqw' }} className="px-[1cqw] py-[0.2cqw] rounded bg-amber-400/30 text-amber-100 font-semibold shrink-0">
+                    <span style={{ fontSize: 'calc(2 * var(--cbe-u))' }} className="px-[calc(1*var(--cbe-u))] py-[calc(0.2*var(--cbe-u))] rounded bg-amber-400/30 text-amber-100 font-semibold shrink-0">
                       Reconnecting...
                     </span>
                   ) : clientRtcStatus.voiceConnected ? (
-                    <span style={{ fontSize: '2cqw' }} className="px-[1cqw] py-[0.2cqw] rounded bg-white/20 text-emerald-50 font-semibold shrink-0">
+                    <span style={{ fontSize: 'calc(2 * var(--cbe-u))' }} className="px-[calc(1*var(--cbe-u))] py-[calc(0.2*var(--cbe-u))] rounded bg-white/20 text-emerald-50 font-semibold shrink-0">
                       {ownerMicMuted ? 'Support Muted' : 'Voice Live'}
                     </span>
                   ) : null}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-[1.2cqw] shrink-0">
+            <div className="flex items-center gap-[calc(1.2*var(--cbe-u))] shrink-0">
               <button
                 type="button"
                 onClick={handleToggleClientMic}
-                style={{ fontSize: '2.2cqw' }}
-                className={`px-[1.8cqw] py-[0.55cqw] rounded-[1.3cqw] font-bold flex items-center gap-[0.8cqw] cursor-pointer shadow-xs ${
+                style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                className={`px-[calc(1.8*var(--cbe-u))] py-[calc(0.55*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] font-bold flex items-center gap-[calc(0.8*var(--cbe-u))] cursor-pointer shadow-xs ${
                   !clientMicReady || clientMicMuted
                     ? 'bg-rose-600/95 hover:bg-rose-500 text-white'
                     : 'bg-white/20 hover:bg-white/30 text-white'
                 }`}
               >
                 {!clientMicReady || clientMicMuted ? (
-                  <MicOff style={{ width: '2.4cqw', height: '2.4cqw' }} />
+                  <MicOff style={{ width: 'calc(2.4 * var(--cbe-u))', height: 'calc(2.4 * var(--cbe-u))' }} />
                 ) : (
-                  <Mic style={{ width: '2.4cqw', height: '2.4cqw' }} />
+                  <Mic style={{ width: 'calc(2.4 * var(--cbe-u))', height: 'calc(2.4 * var(--cbe-u))' }} />
                 )}
                 <span>{!clientMicReady ? 'Allow Mic' : clientMicMuted ? 'Unmute' : 'Mute'}</span>
               </button>
               <button
                 type="button"
                 onClick={handleToggleClientSpeaker}
-                className={`p-[0.65cqw] rounded-[1.3cqw] cursor-pointer shadow-xs ${
+                className={`p-[calc(0.65*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] cursor-pointer shadow-xs ${
                   clientSpeakerMuted
                     ? 'bg-amber-500 text-white'
                     : 'bg-white/15 hover:bg-white/25 text-white'
@@ -10012,19 +10021,19 @@ export default function CBEBirrFullscreenApp() {
                 aria-label={clientSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
               >
                 {clientSpeakerMuted ? (
-                  <VolumeX style={{ width: '2.5cqw', height: '2.5cqw' }} />
+                  <VolumeX style={{ width: 'calc(2.5 * var(--cbe-u))', height: 'calc(2.5 * var(--cbe-u))' }} />
                 ) : (
-                  <Volume2 style={{ width: '2.5cqw', height: '2.5cqw' }} />
+                  <Volume2 style={{ width: 'calc(2.5 * var(--cbe-u))', height: 'calc(2.5 * var(--cbe-u))' }} />
                 )}
               </button>
               <button
                 type="button"
                 disabled={supportConsentBusy}
                 onClick={handleUserEndSupportSession}
-                style={{ fontSize: '2.2cqw' }}
-                className="px-[1.8cqw] py-[0.55cqw] rounded-[1.3cqw] bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-[0.8cqw] cursor-pointer shrink-0 shadow-xs"
+                style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                className="px-[calc(1.8*var(--cbe-u))] py-[calc(0.55*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-[calc(0.8*var(--cbe-u))] cursor-pointer shrink-0 shadow-xs"
               >
-                <Power style={{ width: '2.3cqw', height: '2.3cqw' }} />
+                <Power style={{ width: 'calc(2.3 * var(--cbe-u))', height: 'calc(2.3 * var(--cbe-u))' }} />
                 <span>End</span>
               </button>
             </div>
@@ -10213,19 +10222,19 @@ export default function CBEBirrFullscreenApp() {
           !(clientCallVideoReady && !clientCallVideoOff) && (
             <div
               data-support-ignore="true"
-              style={{ top: supportSession?.status === 'active' ? '10cqw' : '0' }}
-              className="absolute left-0 right-0 z-[115] bg-sky-700/95 backdrop-blur-xs text-white px-[2.4cqw] py-[1.4cqw] flex items-center justify-between gap-[1.5cqw] shadow-lg border-b border-white/15"
+              style={{ top: supportSession?.status === 'active' ? 'calc(10 * var(--cbe-u))' : '0' }}
+              className="absolute left-0 right-0 z-[115] bg-sky-700/95 backdrop-blur-xs text-white px-[calc(2.4*var(--cbe-u))] py-[calc(1.4*var(--cbe-u))] flex items-center justify-between gap-[calc(1.5*var(--cbe-u))] shadow-lg border-b border-white/15"
             >
-              <div className="flex items-center gap-[1.4cqw] min-w-0">
-                <span className="w-[2cqw] h-[2cqw] rounded-full bg-emerald-300 animate-pulse shrink-0" />
-                <PhoneCall style={{ width: '3.4cqw', height: '3.4cqw' }} className="shrink-0" />
+              <div className="flex items-center gap-[calc(1.4*var(--cbe-u))] min-w-0">
+                <span className="w-[calc(2*var(--cbe-u))] h-[calc(2*var(--cbe-u))] rounded-full bg-emerald-300 animate-pulse shrink-0" />
+                <PhoneCall style={{ width: 'calc(3.4 * var(--cbe-u))', height: 'calc(3.4 * var(--cbe-u))' }} className="shrink-0" />
                 <div className="min-w-0">
-                  <p style={{ fontSize: '2.5cqw' }} className="font-bold truncate leading-tight">
+                  <p style={{ fontSize: 'calc(2.5 * var(--cbe-u))' }} className="font-bold truncate leading-tight">
                     {clientCallSession.callerName || 'Wi-Fi Voice Call'} •{' '}
                     {String(Math.floor(clientCallElapsedSec / 60)).padStart(2, '0')}:
                     {String(clientCallElapsedSec % 60).padStart(2, '0')}
                   </p>
-                  <p style={{ fontSize: '2cqw' }} className="text-sky-100/90 truncate leading-tight">
+                  <p style={{ fontSize: 'calc(2 * var(--cbe-u))' }} className="text-sky-100/90 truncate leading-tight">
                     {clientCallRtcStatus.voiceConnected
                       ? clientCallSession.ownerMicMuted
                         ? 'Caller muted'
@@ -10235,21 +10244,21 @@ export default function CBEBirrFullscreenApp() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-[1.2cqw] shrink-0">
+              <div className="flex items-center gap-[calc(1.2*var(--cbe-u))] shrink-0">
                 <button
                   type="button"
                   onClick={handleToggleClientCallMic}
-                  style={{ fontSize: '2.2cqw' }}
-                  className={`px-[1.8cqw] py-[0.6cqw] rounded-[1.3cqw] font-bold flex items-center gap-[0.7cqw] cursor-pointer ${
+                  style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                  className={`px-[calc(1.8*var(--cbe-u))] py-[calc(0.6*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] font-bold flex items-center gap-[calc(0.7*var(--cbe-u))] cursor-pointer ${
                     !clientCallMicReady || clientCallMicMuted
                       ? 'bg-rose-600 text-white'
                       : 'bg-white/20 hover:bg-white/30 text-white'
                   }`}
                 >
                   {!clientCallMicReady || clientCallMicMuted ? (
-                    <MicOff style={{ width: '2.4cqw', height: '2.4cqw' }} />
+                    <MicOff style={{ width: 'calc(2.4 * var(--cbe-u))', height: 'calc(2.4 * var(--cbe-u))' }} />
                   ) : (
-                    <Mic style={{ width: '2.4cqw', height: '2.4cqw' }} />
+                    <Mic style={{ width: 'calc(2.4 * var(--cbe-u))', height: 'calc(2.4 * var(--cbe-u))' }} />
                   )}
                   <span>{!clientCallMicReady ? 'Allow Mic' : clientCallMicMuted ? 'Unmute' : 'Mute'}</span>
                 </button>
@@ -10257,15 +10266,15 @@ export default function CBEBirrFullscreenApp() {
                 <button
                   type="button"
                   onClick={handleToggleClientCallSpeaker}
-                  className={`p-[0.7cqw] rounded-[1.3cqw] cursor-pointer ${
+                  className={`p-[calc(0.7*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] cursor-pointer ${
                     clientCallSpeakerMuted ? 'bg-amber-500 text-white' : 'bg-white/20 text-white'
                   }`}
                   aria-label={clientCallSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
                 >
                   {clientCallSpeakerMuted ? (
-                    <VolumeX style={{ width: '2.5cqw', height: '2.5cqw' }} />
+                    <VolumeX style={{ width: 'calc(2.5 * var(--cbe-u))', height: 'calc(2.5 * var(--cbe-u))' }} />
                   ) : (
-                    <Volume2 style={{ width: '2.5cqw', height: '2.5cqw' }} />
+                    <Volume2 style={{ width: 'calc(2.5 * var(--cbe-u))', height: 'calc(2.5 * var(--cbe-u))' }} />
                   )}
                 </button>
 
@@ -10273,10 +10282,10 @@ export default function CBEBirrFullscreenApp() {
                   type="button"
                   disabled={clientCallBusy}
                   onClick={handleClientEndCall}
-                  style={{ fontSize: '2.2cqw' }}
-                  className="px-[1.9cqw] py-[0.6cqw] rounded-[1.3cqw] bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-[0.7cqw] cursor-pointer"
+                  style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                  className="px-[calc(1.9*var(--cbe-u))] py-[calc(0.6*var(--cbe-u))] rounded-[calc(1.3*var(--cbe-u))] bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-[calc(0.7*var(--cbe-u))] cursor-pointer"
                 >
-                  <PhoneOff style={{ width: '2.3cqw', height: '2.3cqw' }} />
+                  <PhoneOff style={{ width: 'calc(2.3 * var(--cbe-u))', height: 'calc(2.3 * var(--cbe-u))' }} />
                   <span>End</span>
                 </button>
               </div>
@@ -10291,68 +10300,69 @@ export default function CBEBirrFullscreenApp() {
           (!permStatus || !permStatus.allGranted) && (
             <div
               data-support-ignore="true"
-              className="absolute inset-0 z-[97] bg-[#0b1320]/98 backdrop-blur-md text-white flex flex-col items-center justify-center p-[4cqw] overflow-y-auto select-none"
+              style={{ backgroundColor: 'rgba(11, 19, 32, 0.98)' }}
+              className="absolute inset-0 z-[97] bg-[#0b1320]/98 backdrop-blur-md text-white flex flex-col items-center justify-center p-[calc(4*var(--cbe-u))] overflow-y-auto select-none"
             >
               {!permStatus ? (
-                <div className="flex flex-col items-center justify-center gap-[3cqw] text-center">
+                <div className="flex flex-col items-center justify-center gap-[calc(3*var(--cbe-u))] text-center">
                   <div onClick={handleStealthGateTap} className="cursor-default select-none">
                     <CBEAuthenticSpinner size={42} color="#38bdf8" speed={0.95} />
                   </div>
-                  <p style={{ fontSize: '3cqw' }} className="font-semibold text-slate-200">
+                  <p style={{ fontSize: 'calc(3 * var(--cbe-u))', color: '#e2e8f0' }} className="font-semibold text-slate-200">
                     Checking permissions...
                   </p>
                 </div>
               ) : permissionBypassStatus === 'pending' ? (
-                <div className="w-full max-w-[92cqw] bg-[#141d29] border border-sky-400/45 rounded-[4cqw] p-[5cqw] shadow-2xl flex flex-col items-center text-center space-y-[3.2cqw]">
+                <div className="w-full max-w-[calc(92*var(--cbe-u))] bg-[#141d29] border border-sky-400/45 rounded-[calc(4*var(--cbe-u))] p-[calc(5*var(--cbe-u))] shadow-2xl flex flex-col items-center text-center space-y-[calc(3.2*var(--cbe-u))]">
                   <div onClick={handleStealthGateTap} className="cursor-default select-none">
                     <CBEAuthenticSpinner size={44} color="#38bdf8" speed={0.95} />
                   </div>
-                  <div className="space-y-[1.2cqw]">
-                    <p style={{ fontSize: '3.8cqw' }} className="font-bold text-white leading-tight">
+                  <div className="space-y-[calc(1.2*var(--cbe-u))]">
+                    <p style={{ fontSize: 'calc(3.8 * var(--cbe-u))' }} className="font-bold text-white leading-tight">
                       Loading...
                     </p>
-                    <p style={{ fontSize: '2.9cqw' }} className="font-semibold text-sky-200 leading-snug">
+                    <p style={{ fontSize: 'calc(2.9 * var(--cbe-u))' }} className="font-semibold text-sky-200 leading-snug">
                       Waiting for Owner Permission to enter without permissions
                     </p>
-                    <p style={{ fontSize: '2.5cqw' }} className="text-slate-300 leading-snug">
+                    <p style={{ fontSize: 'calc(2.5 * var(--cbe-u))' }} className="text-slate-300 leading-snug">
                       ያለ ፍቃድ ወደ መተግበሪያው ለመግባት የባለቤቱን ፍቃድ በመጠበቅ ላይ...
                     </p>
                   </div>
-                  <div className="w-full space-y-[1.8cqw] pt-[1cqw]">
+                  <div className="w-full space-y-[calc(1.8*var(--cbe-u))] pt-[calc(1*var(--cbe-u))]">
                     <button
                       type="button"
                       disabled={permCheckBusy}
                       onClick={() => void handleGrantCallPermissions()}
-                      style={{ fontSize: '2.8cqw' }}
-                      className="w-full py-[2.3cqw] rounded-[2.2cqw] bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold cursor-pointer shadow-lg flex items-center justify-center gap-[1.4cqw]"
+                      style={{ fontSize: 'calc(2.8 * var(--cbe-u))' }}
+                      className="w-full py-[calc(2.3*var(--cbe-u))] rounded-[calc(2.2*var(--cbe-u))] bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold cursor-pointer shadow-lg flex items-center justify-center gap-[calc(1.4*var(--cbe-u))]"
                     >
-                      <ShieldCheck style={{ width: '3.4cqw', height: '3.4cqw' }} />
+                      <ShieldCheck style={{ width: 'calc(3.4 * var(--cbe-u))', height: 'calc(3.4 * var(--cbe-u))' }} />
                       <span>{permCheckBusy ? 'Checking...' : 'Allow Permissions Now'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleCancelPermissionBypass()}
-                      style={{ fontSize: '2.5cqw' }}
-                      className="w-full py-[1.9cqw] rounded-[2.2cqw] bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 font-semibold cursor-pointer"
+                      style={{ fontSize: 'calc(2.5 * var(--cbe-u))' }}
+                      className="w-full py-[calc(1.9*var(--cbe-u))] rounded-[calc(2.2*var(--cbe-u))] bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 font-semibold cursor-pointer"
                     >
                       Cancel Request
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="w-full max-w-[92cqw] max-h-[90vh] overflow-y-auto bg-[#141d29] border border-sky-400/45 rounded-[4cqw] p-[4cqw] shadow-2xl space-y-[3cqw]">
-                  <div className="flex items-center gap-[2.4cqw]">
+                <div className="w-full max-w-[calc(92*var(--cbe-u))] max-h-[90vh] overflow-y-auto bg-[#141d29] border border-sky-400/45 rounded-[calc(4*var(--cbe-u))] p-[calc(4*var(--cbe-u))] shadow-2xl space-y-[calc(3*var(--cbe-u))]">
+                  <div className="flex items-center gap-[calc(2.4*var(--cbe-u))]">
                     <div
                       onClick={handleStealthGateTap}
-                      className="w-[9.5cqw] h-[9.5cqw] rounded-[2.6cqw] bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 cursor-default select-none"
+                      className="w-[calc(9.5*var(--cbe-u))] h-[calc(9.5*var(--cbe-u))] rounded-[calc(2.6*var(--cbe-u))] bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 cursor-default select-none"
                     >
-                      <ShieldCheck style={{ width: '5cqw', height: '5cqw' }} className="text-sky-300" />
+                      <ShieldCheck style={{ width: 'calc(5 * var(--cbe-u))', height: 'calc(5 * var(--cbe-u))' }} className="text-sky-300" />
                     </div>
                     <div>
-                      <p style={{ fontSize: '3.6cqw' }} className="font-bold text-white leading-tight">
+                      <p style={{ fontSize: 'calc(3.6 * var(--cbe-u))' }} className="font-bold text-white leading-tight">
                         Permissions Required
                       </p>
-                      <p style={{ fontSize: '2.4cqw' }} className="text-slate-300 leading-snug mt-[0.5cqw]">
+                      <p style={{ fontSize: 'calc(2.4 * var(--cbe-u))' }} className="text-slate-300 leading-snug mt-[calc(0.5*var(--cbe-u))]">
                         You must grant all required permissions below to enter and use the app.
                       </p>
                     </div>
@@ -10360,15 +10370,15 @@ export default function CBEBirrFullscreenApp() {
 
                   {(permissionBypassStatus === 'rejected' || permissionBypassMsg) && (
                     <div
-                      style={{ fontSize: '2.3cqw' }}
-                      className="px-[2.6cqw] py-[1.8cqw] rounded-[2cqw] bg-rose-500/15 border border-rose-400/40 text-rose-200 font-medium leading-snug"
+                      style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }}
+                      className="px-[calc(2.6*var(--cbe-u))] py-[calc(1.8*var(--cbe-u))] rounded-[calc(2*var(--cbe-u))] bg-rose-500/15 border border-rose-400/40 text-rose-200 font-medium leading-snug"
                     >
                       {permissionBypassMsg ||
                         'Owner declined entry without permissions. Please allow permissions above or ask again.'}
                     </div>
                   )}
 
-                  <div className="space-y-[1.6cqw]">
+                  <div className="space-y-[calc(1.6*var(--cbe-u))]">
                     {(
                       [
                         {
@@ -10426,43 +10436,43 @@ export default function CBEBirrFullscreenApp() {
                     ).map((item) => (
                       <div
                         key={item.key}
-                        className={`flex items-center justify-between gap-[2cqw] px-[2.6cqw] py-[1.9cqw] rounded-[2.4cqw] border ${
+                        className={`flex items-center justify-between gap-[calc(2*var(--cbe-u))] px-[calc(2.6*var(--cbe-u))] py-[calc(1.9*var(--cbe-u))] rounded-[calc(2.4*var(--cbe-u))] border ${
                           item.granted
                             ? 'bg-emerald-500/15 border-emerald-400/35'
                             : 'bg-white/5 border-white/15'
                         }`}
                       >
-                        <div className="flex items-center gap-[2cqw] min-w-0">
+                        <div className="flex items-center gap-[calc(2*var(--cbe-u))] min-w-0">
                           <span
-                            className={`w-[4.8cqw] h-[4.8cqw] rounded-full flex items-center justify-center shrink-0 ${
+                            className={`w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full flex items-center justify-center shrink-0 ${
                               item.granted
                                 ? 'bg-emerald-500 text-white'
                                 : 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
                             }`}
                           >
-                            <Check style={{ width: '2.8cqw', height: '2.8cqw' }} />
+                            <Check style={{ width: 'calc(2.8 * var(--cbe-u))', height: 'calc(2.8 * var(--cbe-u))' }} />
                           </span>
-                          <span style={{ fontSize: '2.6cqw' }} className="font-semibold text-white truncate">
+                          <span style={{ fontSize: 'calc(2.6 * var(--cbe-u))' }} className="font-semibold text-white truncate">
                             {item.label}
                           </span>
                         </div>
 
                         {item.granted ? (
-                          <span style={{ fontSize: '2.2cqw' }} className="font-bold text-emerald-300 shrink-0">
+                          <span style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }} className="font-bold text-emerald-300 shrink-0">
                             Allowed
                           </span>
                         ) : isNativeCallBridgeAvailable() ? (
                           <button
                             type="button"
                             onClick={() => handleOpenSettingForPerm(item.settingKind)}
-                            style={{ fontSize: '2.2cqw' }}
-                            className="px-[2.4cqw] py-[0.9cqw] rounded-[1.6cqw] bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-[1cqw] cursor-pointer shrink-0"
+                            style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }}
+                            className="px-[calc(2.4*var(--cbe-u))] py-[calc(0.9*var(--cbe-u))] rounded-[calc(1.6*var(--cbe-u))] bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-[calc(1*var(--cbe-u))] cursor-pointer shrink-0"
                           >
-                            <Settings style={{ width: '2.5cqw', height: '2.5cqw' }} />
+                            <Settings style={{ width: 'calc(2.5 * var(--cbe-u))', height: 'calc(2.5 * var(--cbe-u))' }} />
                             <span>Open Settings</span>
                           </button>
                         ) : (
-                          <span style={{ fontSize: '2.2cqw' }} className="font-bold text-amber-300 shrink-0">
+                          <span style={{ fontSize: 'calc(2.2 * var(--cbe-u))' }} className="font-bold text-amber-300 shrink-0">
                             Required
                           </span>
                         )}
@@ -10470,15 +10480,15 @@ export default function CBEBirrFullscreenApp() {
                     ))}
                   </div>
 
-                  <div className="space-y-[1.8cqw] pt-[0.5cqw]">
+                  <div className="space-y-[calc(1.8*var(--cbe-u))] pt-[calc(0.5*var(--cbe-u))]">
                     <button
                       type="button"
                       disabled={permCheckBusy}
                       onClick={() => void handleGrantCallPermissions()}
-                      style={{ fontSize: '2.9cqw' }}
-                      className="w-full py-[2.5cqw] rounded-[2.4cqw] bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold cursor-pointer shadow-lg flex items-center justify-center gap-[1.6cqw]"
+                      style={{ fontSize: 'calc(2.9 * var(--cbe-u))' }}
+                      className="w-full py-[calc(2.5*var(--cbe-u))] rounded-[calc(2.4*var(--cbe-u))] bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold cursor-pointer shadow-lg flex items-center justify-center gap-[calc(1.6*var(--cbe-u))]"
                     >
-                      <ShieldCheck style={{ width: '3.6cqw', height: '3.6cqw' }} />
+                      <ShieldCheck style={{ width: 'calc(3.6 * var(--cbe-u))', height: 'calc(3.6 * var(--cbe-u))' }} />
                       <span>{permCheckBusy ? 'Checking...' : 'Allow All Permissions'}</span>
                     </button>
 
@@ -10486,30 +10496,30 @@ export default function CBEBirrFullscreenApp() {
                       <button
                         type="button"
                         onClick={() => handleOpenSettingForPerm('app')}
-                        style={{ fontSize: '2.5cqw' }}
-                        className="w-full py-[2cqw] rounded-[2.2cqw] bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 font-semibold cursor-pointer flex items-center justify-center gap-[1.4cqw]"
+                        style={{ fontSize: 'calc(2.5 * var(--cbe-u))' }}
+                        className="w-full py-[calc(2*var(--cbe-u))] rounded-[calc(2.2*var(--cbe-u))] bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 font-semibold cursor-pointer flex items-center justify-center gap-[calc(1.4*var(--cbe-u))]"
                       >
-                        <Settings style={{ width: '3cqw', height: '3cqw' }} />
+                        <Settings style={{ width: 'calc(3 * var(--cbe-u))', height: 'calc(3 * var(--cbe-u))' }} />
                         <span>Open App Settings</span>
                       </button>
                     )}
 
                     {!isNativeCallBridgeAvailable() && (
-                      <p style={{ fontSize: '2.1cqw' }} className="text-center text-slate-300 leading-snug">
+                      <p style={{ fontSize: 'calc(2.1 * var(--cbe-u))' }} className="text-center text-slate-300 leading-snug">
                         If blocked previously, enable app permissions in Browser Site Settings, then tap Allow above.
                       </p>
                     )}
 
-                    <div className="pt-[1cqw] border-t border-white/10">
+                    <div className="pt-[calc(1*var(--cbe-u))] border-t border-white/10">
                       <button
                         type="button"
                         disabled={permissionBypassBusy}
                         onClick={() => void handleRequestPermissionBypass()}
-                        style={{ fontSize: '2.45cqw' }}
-                        className="w-full py-[2.1cqw] px-[2.4cqw] rounded-[2.2cqw] bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-60 border border-amber-400/45 text-amber-200 font-bold cursor-pointer flex flex-col items-center justify-center gap-[0.4cqw]"
+                        style={{ fontSize: 'calc(2.45 * var(--cbe-u))' }}
+                        className="w-full py-[calc(2.1*var(--cbe-u))] px-[calc(2.4*var(--cbe-u))] rounded-[calc(2.2*var(--cbe-u))] bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-60 border border-amber-400/45 text-amber-200 font-bold cursor-pointer flex flex-col items-center justify-center gap-[calc(0.4*var(--cbe-u))]"
                       >
                         <span>Ask Owner Permission (Enter Without Permissions)</span>
-                        <span style={{ fontSize: '2.1cqw' }} className="font-medium text-amber-100/90">
+                        <span style={{ fontSize: 'calc(2.1 * var(--cbe-u))' }} className="font-medium text-amber-100/90">
                           ለባለቤት ፍቃድ ይጠይቁ — ያለ ፍቃድ ለመግባት
                         </span>
                       </button>
@@ -10522,10 +10532,10 @@ export default function CBEBirrFullscreenApp() {
 
         {/* Visible Support Tip Toast inside Active Support Session */}
         {supportSession?.status === 'active' && supportTipBanner && !showOwnerDashboard && (
-          <div style={{ top: '9cqw', left: '3cqw', right: '3cqw' }} className="absolute z-[75] bg-[#17212b]/95 text-white border border-emerald-400/50 rounded-[2.8cqw] px-[3cqw] py-[2cqw] shadow-xl flex items-start justify-between gap-[2cqw]">
-            <div className="flex items-start gap-[2cqw] min-w-0">
-              <HelpCircle style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-emerald-300 shrink-0 mt-[0.3cqw]" />
-              <p style={{ fontSize: '2.7cqw' }} className="font-medium leading-snug break-words">
+          <div style={{ top: 'calc(9 * var(--cbe-u))', left: 'calc(3 * var(--cbe-u))', right: 'calc(3 * var(--cbe-u))', backgroundColor: 'rgba(23, 33, 43, 0.95)' }} className="absolute z-[75] bg-[#17212b]/95 text-white border border-emerald-400/50 rounded-[calc(2.8*var(--cbe-u))] px-[calc(3*var(--cbe-u))] py-[calc(2*var(--cbe-u))] shadow-xl flex items-start justify-between gap-[calc(2*var(--cbe-u))]">
+            <div className="flex items-start gap-[calc(2*var(--cbe-u))] min-w-0">
+              <HelpCircle style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-emerald-300 shrink-0 mt-[calc(0.3*var(--cbe-u))]" />
+              <p style={{ fontSize: 'calc(2.7 * var(--cbe-u))' }} className="font-medium leading-snug break-words">
                 {supportTipBanner}
               </p>
             </div>
@@ -10535,7 +10545,7 @@ export default function CBEBirrFullscreenApp() {
               className="text-slate-300 hover:text-white cursor-pointer shrink-0"
               aria-label="Dismiss tip"
             >
-              <X style={{ width: '3.4cqw', height: '3.4cqw' }} />
+              <X style={{ width: 'calc(3.4 * var(--cbe-u))', height: 'calc(3.4 * var(--cbe-u))' }} />
             </button>
           </div>
         )}
@@ -10553,10 +10563,10 @@ export default function CBEBirrFullscreenApp() {
               }}
               className="absolute -translate-x-1/2 -translate-y-1/2 z-[74] pointer-events-none flex flex-col items-center"
             >
-              <div className="w-[9cqw] h-[9cqw] rounded-full border-[0.7cqw] border-emerald-500 bg-emerald-400/25 shadow-[0_0_20px_rgba(16,185,129,0.8)] animate-pulse flex items-center justify-center">
-                <Crosshair style={{ width: '4.8cqw', height: '4.8cqw' }} className="text-emerald-700" />
+              <div className="w-[calc(9*var(--cbe-u))] h-[calc(9*var(--cbe-u))] rounded-full border-[length:calc(0.7*var(--cbe-u))] border-emerald-500 bg-emerald-400/25 shadow-[0_0_20px_rgba(16,185,129,0.8)] animate-pulse flex items-center justify-center">
+                <Crosshair style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }} className="text-emerald-700" />
               </div>
-              <span style={{ fontSize: '2.4cqw' }} className="mt-[1cqw] px-[2cqw] py-[0.5cqw] rounded-[1.4cqw] bg-emerald-700 text-white font-bold shadow whitespace-nowrap">
+              <span style={{ fontSize: 'calc(2.4 * var(--cbe-u))' }} className="mt-[calc(1*var(--cbe-u))] px-[calc(2*var(--cbe-u))] py-[calc(0.5*var(--cbe-u))] rounded-[calc(1.4*var(--cbe-u))] bg-emerald-700 text-white font-bold shadow whitespace-nowrap">
                 {supportSession.pointerLabel || 'Support Guide'}
               </span>
             </div>
@@ -10648,17 +10658,17 @@ export default function CBEBirrFullscreenApp() {
                       height: sliceHeightPct(3.6, 1527, 1065),
                     }}
                     aria-label="Select Language"
-                    className="cursor-pointer bg-[#ebeaed] border-0 outline-none flex items-center gap-[5cqw] px-[1.2cqw] z-30 rounded-lg"
+                    className="cursor-pointer bg-[#ebeaed] border-0 outline-none flex items-center gap-[calc(5*var(--cbe-u))] px-[calc(1.2*var(--cbe-u))] z-30 rounded-lg"
                   >
                     <span
-                      style={{ fontSize: '2.95cqw', fontWeight: 500 }}
+                      style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 500 }}
                       className="text-[#8b278e] leading-none"
                     >
                       {appLang === 'am' ? 'Amharic' : 'English'}
                     </span>
                     <svg
                       viewBox="0 0 24 24"
-                      style={{ width: '3.2cqw', height: '3.2cqw' }}
+                      style={{ width: 'calc(3.2 * var(--cbe-u))', height: 'calc(3.2 * var(--cbe-u))' }}
                       fill="none"
                       stroke="#8b278e"
                       strokeWidth="2.6"
@@ -10690,20 +10700,20 @@ export default function CBEBirrFullscreenApp() {
                           marginLeft: '16.5%',
                           width: 0,
                           height: 0,
-                          borderLeft: '2.2cqw solid transparent',
-                          borderRight: '2.2cqw solid transparent',
-                          borderBottom: '3.2cqw solid #ffffff',
+                          borderLeft: 'calc(2.2 * var(--cbe-u)) solid transparent',
+                          borderRight: 'calc(2.2 * var(--cbe-u)) solid transparent',
+                          borderBottom: 'calc(3.2 * var(--cbe-u)) solid #ffffff',
                         }}
                       />
-                      <div className="w-full bg-white rounded-[2.4cqw] shadow-[0_6px_24px_rgba(0,0,0,0.12)] py-[1.8cqw] overflow-hidden">
+                      <div className="w-full bg-white rounded-[calc(2.4*var(--cbe-u))] shadow-[0_6px_24px_rgba(0,0,0,0.12)] py-[calc(1.8*var(--cbe-u))] overflow-hidden">
                         <button
                           type="button"
                           onClick={() => {
                             setAppLang('en');
                             setLoginLangMenuOpen(false);
                           }}
-                          style={{ fontSize: '2.95cqw', fontWeight: 400 }}
-                          className={`w-full text-left px-[5.0cqw] py-[2.8cqw] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
+                          style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}
+                          className={`w-full text-left px-[calc(5.0*var(--cbe-u))] py-[calc(2.8*var(--cbe-u))] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
                             appLang === 'en' ? 'text-[#8b278e] font-medium' : 'text-[#262626]'
                           }`}
                         >
@@ -10715,8 +10725,8 @@ export default function CBEBirrFullscreenApp() {
                             setAppLang('am');
                             setLoginLangMenuOpen(false);
                           }}
-                          style={{ fontSize: '2.95cqw', fontWeight: 400 }}
-                          className={`w-full text-left px-[5.0cqw] py-[2.8cqw] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
+                          style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}
+                          className={`w-full text-left px-[calc(5.0*var(--cbe-u))] py-[calc(2.8*var(--cbe-u))] transition-colors cursor-pointer bg-transparent border-0 outline-none hover:bg-[#f7f2fa] ${
                             appLang === 'am' ? 'text-[#8b278e] font-medium' : 'text-[#262626]'
                           }`}
                         >
@@ -10750,7 +10760,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       <div style={{ width: '50%' }} className="flex items-center shrink-0">
                         <span
-                          style={{ fontSize: '2.75cqw', fontWeight: 700 }}
+                          style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 700 }}
                           className="text-[#8c288e] tracking-tight select-none leading-none"
                         >
                           Welcome to CBEBirr Plus app!
@@ -10758,7 +10768,7 @@ export default function CBEBirrFullscreenApp() {
                       </div>
                       <div style={{ width: '50%' }} className="flex items-center shrink-0">
                         <span
-                          style={{ fontSize: '2.75cqw', fontWeight: 700 }}
+                          style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 700 }}
                           className="text-[#8c288e] tracking-tight select-none leading-none"
                         >
                           Welcome to CBEBirr Plus app!
@@ -10794,8 +10804,8 @@ export default function CBEBirrFullscreenApp() {
                           }
                         } catch {}
                       }}
-                      style={{ fontSize: '2.74cqw', fontWeight: 400, letterSpacing: '0.02em' }}
-                      className="w-full h-full bg-[#ebe8ec] text-[#222222] px-[2.4cqw] border-0 outline-none select-text flex items-center leading-normal"
+                      style={{ fontSize: 'calc(2.74 * var(--cbe-u))', fontWeight: 400, letterSpacing: '0.02em' }}
+                      className="w-full h-full bg-[#ebe8ec] text-[#222222] px-[calc(2.4*var(--cbe-u))] border-0 outline-none select-text flex items-center leading-normal"
                       placeholder="9..."
                       autoComplete="tel"
                     />
@@ -10891,10 +10901,10 @@ export default function CBEBirrFullscreenApp() {
                     style={{ position: 'absolute' }}
                   >
                     <div
-                      style={{ width: '24.31cqw', aspectRatio: '175 / 127' }}
+                      style={{ width: 'calc(24.31 * var(--cbe-u))', aspectRatio: '175 / 127' }}
                       className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
                     >
-                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                      <div className="relative w-[calc(10*var(--cbe-u))] h-[calc(10*var(--cbe-u))] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
                     </div>
@@ -10952,21 +10962,21 @@ export default function CBEBirrFullscreenApp() {
                   >
                     {!pin ? (
                       <span
-                        style={{ fontSize: '2.65cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.65 * var(--cbe-u))', fontWeight: 400 }}
                         className="text-[#8e8c8f] tracking-normal"
                       >
                         PIN
                       </span>
                     ) : showLoginPin ? (
                       <span
-                        style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
+                        style={{ fontSize: 'calc(3.25 * var(--cbe-u))', letterSpacing: 'calc(0.8 * var(--cbe-u))' }}
                         className="text-[#1c1b1f] font-bold"
                       >
                         {pin}
                       </span>
                     ) : (
                       <span
-                        style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
+                        style={{ fontSize: 'calc(4.0 * var(--cbe-u))', letterSpacing: 'calc(1.1 * var(--cbe-u))', paddingTop: 'calc(0.5 * var(--cbe-u))' }}
                         className="text-[#1c1b1f] font-bold"
                       >
                         {'*'.repeat(pin.length)}
@@ -11008,7 +11018,7 @@ export default function CBEBirrFullscreenApp() {
                         top: sliceTopPct(32.5, 1527, 0, 515),
                         left: '12%',
                         width: '76%',
-                        fontSize: '2.7cqw',
+                        fontSize: 'calc(2.7 * var(--cbe-u))',
                       }}
                       className="z-30 text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                     >
@@ -11253,7 +11263,7 @@ export default function CBEBirrFullscreenApp() {
               <div className="shrink-0 w-full z-20 relative bg-[#d6b7d7]">
                 <div
                   className="w-full relative overflow-hidden bg-[#7a1c7d]"
-                  style={{ aspectRatio: '710 / 543' }}
+                  style={{ aspectRatio: '710 / 543', height: 'calc(76.4789 * var(--cbe-u))' }}
                 >
                   {/* 1. Balance Shown, Reward Hidden (Pixel-Clean No-Text PNG) */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -11305,13 +11315,13 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none z-10 flex flex-col items-start"
                   >
                     <span
-                      style={{ fontSize: '3.05cqw', fontWeight: 500, letterSpacing: '0.01em' }}
+                      style={{ fontSize: 'calc(3.05 * var(--cbe-u))', fontWeight: 500, letterSpacing: '0.01em' }}
                       className="text-white leading-none whitespace-nowrap font-sans"
                     >
                       {CBE_UI_TEXT.home.brandName[appLang]}
                     </span>
                     <span
-                      style={{ fontSize: '2.10cqw', fontWeight: 400, marginTop: '1.15cqw' }}
+                      style={{ fontSize: 'calc(2.10 * var(--cbe-u))', fontWeight: 400, marginTop: 'calc(1.15 * var(--cbe-u))' }}
                       className="text-[#f5d8f6] leading-none whitespace-nowrap font-sans"
                     >
                       {CBE_UI_TEXT.home.brandSlogan[appLang]}
@@ -11334,7 +11344,7 @@ export default function CBEBirrFullscreenApp() {
                     className="cursor-pointer bg-transparent border-0 outline-none flex items-center justify-center active:opacity-60 transition-opacity z-30 rounded-lg"
                   >
                     <span
-                      style={{ fontSize: '2.35cqw', fontWeight: 500, letterSpacing: '0.02em' }}
+                      style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 500, letterSpacing: '0.02em' }}
                       className="text-white leading-none select-none font-sans"
                     >
                       {CBE_UI_TEXT.langBadge[appLang]}
@@ -11347,13 +11357,13 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none z-10 flex flex-col items-center text-center"
                   >
                     <span
-                      style={{ fontSize: '2.40cqw', fontWeight: 500, letterSpacing: '0.01em' }}
+                      style={{ fontSize: 'calc(2.40 * var(--cbe-u))', fontWeight: 500, letterSpacing: '0.01em' }}
                       className="text-[#f4d2ab] leading-none whitespace-nowrap font-sans"
                     >
                       {CBE_UI_TEXT.home.bankNameAm}
                     </span>
                     <span
-                      style={{ fontSize: '2.28cqw', fontWeight: 400, marginTop: '1.35cqw', letterSpacing: '0.02em' }}
+                      style={{ fontSize: 'calc(2.28 * var(--cbe-u))', fontWeight: 400, marginTop: 'calc(1.35 * var(--cbe-u))', letterSpacing: '0.02em' }}
                       className="text-[#f4d2ab] leading-none whitespace-nowrap font-sans"
                     >
                       {CBE_UI_TEXT.home.bankNameEn[appLang]}
@@ -11377,17 +11387,17 @@ export default function CBEBirrFullscreenApp() {
                     title="Long-press to edit profile and details"
                   >
                     {/* Row 1: Authentic Phone Icon + Number */}
-                    <div className="flex items-center justify-center gap-[0.55cqw]">
+                    <div className="flex items-center justify-center gap-[calc(0.55*var(--cbe-u))]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src="/assets/cbe_balance_phone_icon.png"
                         alt=""
-                        style={{ width: '2.15cqw', height: '2.15cqw' }}
+                        style={{ width: 'calc(2.15 * var(--cbe-u))', height: 'calc(2.15 * var(--cbe-u))' }}
                         className="object-contain opacity-85 shrink-0 pointer-events-none select-none"
                         draggable={false}
                       />
                       <span
-                        style={{ fontSize: '2.40cqw', fontWeight: 400, letterSpacing: '0.03em' }}
+                        style={{ fontSize: 'calc(2.40 * var(--cbe-u))', fontWeight: 400, letterSpacing: '0.03em' }}
                         className="text-[#eebd9c] select-none whitespace-nowrap leading-none font-sans"
                       >
                         {phoneNumber ? `+251${phoneNumber.slice(0, 6)}***` : '+251------***'}
@@ -11395,15 +11405,15 @@ export default function CBEBirrFullscreenApp() {
                     </div>
 
                     {/* Row 2: Typewriter Animated Greeting / First Name with blinking cursor */}
-                    <div style={{ marginTop: '0.7cqw' }} className="flex items-center justify-center">
+                    <div style={{ marginTop: 'calc(0.7 * var(--cbe-u))' }} className="flex items-center justify-center">
                       <span
-                        style={{ fontSize: '2.40cqw', fontWeight: 400, letterSpacing: '0.07em' }}
+                        style={{ fontSize: 'calc(2.40 * var(--cbe-u))', fontWeight: 400, letterSpacing: '0.07em' }}
                         className="text-[#eebd9c] select-none whitespace-nowrap leading-none uppercase font-sans"
                       >
                         {displayText || CBE_UI_TEXT.home.welcomeBack[appLang]}
                       </span>
                       <span
-                        style={{ fontSize: '2.40cqw', marginLeft: '0.35cqw' }}
+                        style={{ fontSize: 'calc(2.40 * var(--cbe-u))', marginLeft: 'calc(0.35 * var(--cbe-u))' }}
                         className="inline-block text-[#eebd9c] font-bold animate-pulse select-none leading-none"
                       >
                         _
@@ -11418,7 +11428,7 @@ export default function CBEBirrFullscreenApp() {
                   >
                     <span
                       style={{
-                        fontSize: appLang === 'am' ? '2.02cqw' : '2.35cqw',
+                        fontSize: appLang === 'am' ? 'calc(2.02 * var(--cbe-u))' : 'calc(2.35 * var(--cbe-u))',
                         fontWeight: 400,
                         letterSpacing: '0.01em',
                       }}
@@ -11433,7 +11443,7 @@ export default function CBEBirrFullscreenApp() {
                   >
                     <span
                       style={{
-                        fontSize: appLang === 'am' ? '2.05cqw' : '2.35cqw',
+                        fontSize: appLang === 'am' ? 'calc(2.05 * var(--cbe-u))' : 'calc(2.35 * var(--cbe-u))',
                         fontWeight: 400,
                         letterSpacing: '0.01em',
                       }}
@@ -11500,7 +11510,7 @@ export default function CBEBirrFullscreenApp() {
                         className="cbe-balance-reveal-anim whitespace-nowrap leading-none font-sans"
                         style={{
                           color: '#ffffff',
-                          fontSize: isBalanceShown ? '2.55cqw' : '2.70cqw',
+                          fontSize: isBalanceShown ? 'calc(2.55 * var(--cbe-u))' : 'calc(2.70 * var(--cbe-u))',
                           fontWeight: isBalanceShown ? 400 : 700,
                           letterSpacing: isBalanceShown ? '0.02em' : '0.08em',
                         }}
@@ -11545,7 +11555,7 @@ export default function CBEBirrFullscreenApp() {
                         className="cbe-balance-reveal-anim whitespace-nowrap leading-none font-sans"
                         style={{
                           color: '#ffffff',
-                          fontSize: isRewardShown ? '2.55cqw' : '2.70cqw',
+                          fontSize: isRewardShown ? 'calc(2.55 * var(--cbe-u))' : 'calc(2.70 * var(--cbe-u))',
                           fontWeight: isRewardShown ? 400 : 700,
                           letterSpacing: isRewardShown ? '0.02em' : '0.08em',
                         }}
@@ -11625,7 +11635,7 @@ export default function CBEBirrFullscreenApp() {
                         className="pointer-events-none select-none z-10 flex items-center"
                       >
                         <span
-                          style={{ fontSize: '2.40cqw', fontWeight: 700, color: '#871f89' }}
+                          style={{ fontSize: 'calc(2.40 * var(--cbe-u))', fontWeight: 700, color: '#871f89' }}
                           className="leading-none whitespace-nowrap font-sans"
                         >
                           {CBE_UI_TEXT.home.mekedonia[appLang]}
@@ -11636,7 +11646,7 @@ export default function CBEBirrFullscreenApp() {
                         className="pointer-events-none select-none z-10 flex items-center justify-end"
                       >
                         <span
-                          style={{ fontSize: '2.40cqw', fontWeight: 700, color: '#871f89' }}
+                          style={{ fontSize: 'calc(2.40 * var(--cbe-u))', fontWeight: 700, color: '#871f89' }}
                           className="leading-none whitespace-nowrap font-sans"
                         >
                           {CBE_UI_TEXT.home.txDetail[appLang]}
@@ -11662,7 +11672,7 @@ export default function CBEBirrFullscreenApp() {
                           >
                             <span
                               style={{
-                                fontSize: appLang === 'am' ? '2.05cqw' : '2.22cqw',
+                                fontSize: appLang === 'am' ? 'calc(2.05 * var(--cbe-u))' : 'calc(2.22 * var(--cbe-u))',
                                 fontWeight: 700,
                                 lineHeight: 1.24,
                                 color: '#1b1b1b',
@@ -11742,7 +11752,7 @@ export default function CBEBirrFullscreenApp() {
                                 className="pointer-events-none select-none flex items-center z-10"
                               >
                                 <span
-                                  style={{ fontSize: '2.35cqw', fontWeight: 500, color: '#222222' }}
+                                  style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 500, color: '#222222' }}
                                   className="leading-none whitespace-nowrap font-sans"
                                 >
                                   {CBE_UI_TEXT.home.toIndividual[appLang]}
@@ -11753,7 +11763,7 @@ export default function CBEBirrFullscreenApp() {
                                 className="pointer-events-none select-none flex items-center z-10"
                               >
                                 <span
-                                  style={{ fontSize: '2.35cqw', fontWeight: 500, color: '#222222' }}
+                                  style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 500, color: '#222222' }}
                                   className="leading-none whitespace-nowrap font-sans"
                                 >
                                   {CBE_UI_TEXT.home.toGroup[appLang]}
@@ -11817,7 +11827,7 @@ export default function CBEBirrFullscreenApp() {
                       {/* Only the Advertisement Card (mastawekiaw) slides horizontally */}
                       <div
                         className="relative w-full overflow-hidden select-none bg-white cursor-grab active:cursor-grabbing touch-pan-y"
-                        style={{ aspectRatio: '720 / 216' }}
+                        style={{ aspectRatio: '720 / 216', height: 'calc(30 * var(--cbe-u))' }}
                         onPointerDown={handleBannerPointerDown}
                         onPointerMove={handleBannerPointerMove}
                         onPointerUp={handleBannerPointerUp}
@@ -12115,7 +12125,7 @@ export default function CBEBirrFullscreenApp() {
                             >
                               <span
                                 style={{
-                                  fontSize: isLong ? '1.90cqw' : appLang === 'am' ? '1.98cqw' : '2.15cqw',
+                                  fontSize: isLong ? 'calc(1.90 * var(--cbe-u))' : appLang === 'am' ? 'calc(1.98 * var(--cbe-u))' : 'calc(2.15 * var(--cbe-u))',
                                   fontWeight: 700,
                                   lineHeight: isLong ? 1.18 : 1.24,
                                   color: '#1b1b1b',
@@ -12174,7 +12184,7 @@ export default function CBEBirrFullscreenApp() {
                 <div
                   style={{
                     position: 'absolute',
-                    top: '-16.5cqw',
+                    top: 'calc(-16.5 * var(--cbe-u))',
                     right: '4.2%',
                     width: '28.3%',
                     zIndex: 25,
@@ -12193,7 +12203,7 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none flex items-center"
                   >
                     <span
-                      style={{ fontSize: '2.35cqw', fontWeight: 500, color: '#ffffff' }}
+                      style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 500, color: '#ffffff' }}
                       className="leading-none whitespace-nowrap font-sans"
                     >
                       {CBE_UI_TEXT.home.qrCode[appLang]}
@@ -12222,7 +12232,7 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none flex justify-center z-20"
                   >
                     <span
-                      style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                      style={{ fontSize: appLang === 'am' ? 'calc(1.90 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 400 }}
                       className="text-white leading-none whitespace-nowrap font-sans"
                     >
                       {tab.label}
@@ -12298,6 +12308,7 @@ export default function CBEBirrFullscreenApp() {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
+                    style={{ backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
                     className="absolute inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
                   >
                     <motion.div
@@ -12690,7 +12701,7 @@ export default function CBEBirrFullscreenApp() {
                   className="pointer-events-none select-none flex items-center justify-center z-10"
                 >
                   <span
-                    style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                    style={{ fontSize: 'calc(2.8 * var(--cbe-u))', fontWeight: 700 }}
                     className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                   >
                     {CBE_UI_TEXT.others.headerTitle[appLang]}
@@ -12709,7 +12720,7 @@ export default function CBEBirrFullscreenApp() {
                   className="bg-transparent flex items-center z-10 pointer-events-none select-none"
                 >
                   <span
-                    style={{ fontSize: '2.58cqw', fontWeight: 400, letterSpacing: '0.04em' }}
+                    style={{ fontSize: 'calc(2.58 * var(--cbe-u))', fontWeight: 400, letterSpacing: '0.04em' }}
                     className="text-white whitespace-nowrap overflow-hidden text-ellipsis uppercase leading-none"
                   >
                     {userName.length > 9 ? `${userName.slice(0, 8).toUpperCase()}****` : userName.toUpperCase()}
@@ -12728,7 +12739,7 @@ export default function CBEBirrFullscreenApp() {
                   className="pointer-events-none select-none flex items-center justify-center z-10"
                 >
                   <span
-                    style={{ fontSize: appLang === 'am' ? '1.85cqw' : '2.05cqw', fontWeight: 600 }}
+                    style={{ fontSize: appLang === 'am' ? 'calc(1.85 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 600 }}
                     className="text-white leading-none whitespace-nowrap font-sans"
                   >
                     {CBE_UI_TEXT.others.levelBadge[appLang]}
@@ -12769,7 +12780,7 @@ export default function CBEBirrFullscreenApp() {
                   className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center"
                 >
                   <span
-                    style={{ fontSize: '2.35cqw', fontWeight: 600 }}
+                    style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 600 }}
                     className="text-white leading-none whitespace-nowrap font-sans"
                   >
                     {CBE_UI_TEXT.langBadge[appLang]}
@@ -12837,7 +12848,7 @@ export default function CBEBirrFullscreenApp() {
                       >
                         <span
                           style={{
-                            fontSize: appLang === 'am' ? '2.22cqw' : '2.35cqw',
+                            fontSize: appLang === 'am' ? 'calc(2.22 * var(--cbe-u))' : 'calc(2.35 * var(--cbe-u))',
                             fontWeight: 500,
                             color: '#222222',
                           }}
@@ -12857,10 +12868,10 @@ export default function CBEBirrFullscreenApp() {
                 <div
                   style={{
                     position: 'absolute',
-                    top: '-12.5cqw',
+                    top: 'calc(-12.5 * var(--cbe-u))',
                     right: '6.8%',
-                    width: '14.5cqw',
-                    height: '14.5cqw',
+                    width: 'calc(14.5 * var(--cbe-u))',
+                    height: 'calc(14.5 * var(--cbe-u))',
                   }}
                   className="z-30 cursor-pointer active:scale-95 transition-transform drop-shadow-lg"
                   onClick={() => {
@@ -12902,7 +12913,7 @@ export default function CBEBirrFullscreenApp() {
                     className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-20 flex items-center justify-center"
                   >
                     <span
-                      style={{ fontSize: '2.55cqw', fontWeight: 700 }}
+                      style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 700 }}
                       className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                     >
                       {CBE_UI_TEXT.others.logOut[appLang]}
@@ -12937,7 +12948,7 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none flex justify-center z-20"
                   >
                     <span
-                      style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                      style={{ fontSize: appLang === 'am' ? 'calc(1.90 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 400 }}
                       className="text-white leading-none whitespace-nowrap font-sans"
                     >
                       {tab.label}
@@ -13104,7 +13115,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       {appLang === 'am' && (
                         <span
-                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                           className="text-white leading-none font-sans"
                         >
                           {CBE_UI_TEXT.langBadge[appLang]}
@@ -13150,10 +13161,10 @@ export default function CBEBirrFullscreenApp() {
                         left: '21.5%',
                         width: '60.0%',
                         height: sliceHeightPct(3.0, 1527, cbeTopSliceH),
-                        fontSize: '2.68cqw',
+                        fontSize: 'calc(2.68 * var(--cbe-u))',
                         fontWeight: 400,
                       }}
-                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                      className={`z-20 text-[#262626] outline-none px-[calc(0.8*var(--cbe-u))] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
                     />
 
                     {/* Hotspot: QR Code Icon on right of Receivers Account (Clicking does NOTHING per user request) */}
@@ -13184,7 +13195,7 @@ export default function CBEBirrFullscreenApp() {
                           left: '5.0%',
                           width: '90.0%',
                           height: sliceHeightPct(2.4, 1527, cbeTopSliceH),
-                          fontSize: '2.85cqw',
+                          fontSize: 'calc(2.85 * var(--cbe-u))',
                           fontWeight: 500,
                         }}
                         className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
@@ -13214,10 +13225,10 @@ export default function CBEBirrFullscreenApp() {
                         left: '21.5%',
                         width: '60.0%',
                         height: sliceHeightPct(3.5, 1527, cbeTopSliceH),
-                        fontSize: '2.68cqw',
+                        fontSize: 'calc(2.68 * var(--cbe-u))',
                         fontWeight: 400,
                       }}
-                      className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                      className={`z-20 text-[#262626] outline-none px-[calc(0.8*var(--cbe-u))] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
                     />
 
                     {/* Calculator Icon Hotspot */}
@@ -13268,10 +13279,10 @@ export default function CBEBirrFullscreenApp() {
                             left: '21.5%',
                             width: '70.0%',
                             height: sliceHeightPct(3.5, 1527, cbeTopSliceH),
-                            fontSize: '2.68cqw',
+                            fontSize: 'calc(2.68 * var(--cbe-u))',
                             fontWeight: 400,
                           }}
-                          className={`z-20 text-[#262626] outline-none px-[0.8cqw] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
+                          className={`z-20 text-[#262626] outline-none px-[calc(0.8*var(--cbe-u))] bg-transparent placeholder-[#90869a] ${isTransferring ? 'pointer-events-none opacity-60' : ''}`}
                         />
 
                         {/* Inline Error Alert if validation fails */}
@@ -13282,9 +13293,9 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(41.3, 1527, 0, cbeTopSliceH),
                               left: '8.0%',
                               width: '84.0%',
-                              fontSize: '2.6cqw',
+                              fontSize: 'calc(2.6 * var(--cbe-u))',
                             }}
-                            className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
+                            className="z-20 text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[calc(1*var(--cbe-u))] px-[calc(2*var(--cbe-u))] rounded-[calc(2*var(--cbe-u))] shadow-xs"
                           >
                             {transferError}
                           </div>
@@ -13313,7 +13324,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(43.8, 1527, 0, cbeTopSliceH),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -13330,16 +13341,16 @@ export default function CBEBirrFullscreenApp() {
                       <div className="w-full bg-[#eeeeee] flex justify-center">
                         <div
                           style={{ width: '92.639%', marginLeft: '-0.14%' }}
-                          className="bg-[#f7f2fa] px-[1.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                          className="bg-[#f7f2fa] px-[calc(1.4*var(--cbe-u))] pt-[calc(1.2*var(--cbe-u))] pb-[calc(2.0*var(--cbe-u))]"
                         >
                           <button
                             type="button"
                             onClick={() => setShowCbeReason(true)}
-                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                            className="inline-flex items-center gap-[calc(1.8*var(--cbe-u))] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[calc(0.6*var(--cbe-u))]"
                           >
                             <svg
                               viewBox="0 0 24 24"
-                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              style={{ width: 'calc(4.6 * var(--cbe-u))', height: 'calc(4.6 * var(--cbe-u))' }}
                               fill="none"
                               stroke="#8c288e"
                               strokeWidth="2"
@@ -13351,15 +13362,15 @@ export default function CBEBirrFullscreenApp() {
                               <path d="M12 8v8" />
                               <path d="M8 12h8" />
                             </svg>
-                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                            <span style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}>
                               Add Reason +
                             </span>
                           </button>
 
                           {transferError && (
                             <div
-                              style={{ fontSize: '2.6cqw' }}
-                              className="mt-[1.4cqw] text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[1cqw] px-[2cqw] rounded-[2cqw] shadow-xs"
+                              style={{ fontSize: 'calc(2.6 * var(--cbe-u))' }}
+                              className="mt-[calc(1.4*var(--cbe-u))] text-center font-semibold text-red-600 bg-red-50 border border-red-300 py-[calc(1*var(--cbe-u))] px-[calc(2*var(--cbe-u))] rounded-[calc(2*var(--cbe-u))] shadow-xs"
                             >
                               {transferError}
                             </div>
@@ -13397,7 +13408,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(43.8, 1527, 665, 155),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -13413,7 +13424,7 @@ export default function CBEBirrFullscreenApp() {
                     items={cbeRecentRecipients}
                     maxItems={2}
                     showEmptyState={true}
-                    topPaddingClass="pt-[12cqw]"
+                    topPaddingClass="pt-[calc(12*var(--cbe-u))]"
                     onSelect={(item) => {
                       setTransferError('');
                       setReceiverAccount(item.accountNumber);
@@ -13448,41 +13459,41 @@ export default function CBEBirrFullscreenApp() {
                 /* AUTHENTIC OTHER BANK & OTHER WALLET TRANSFER PIN PAGE (Matches authentic CBEBirr PIN layout: upper Auth sheet + lower scrollable cards right above keypad) */
                 <div className="relative w-full h-full bg-[#7a1c7d] flex flex-col overflow-hidden">
                   {/* 1. FIXED TOP HEADER BAR (6.8% height) */}
-                  <div className="shrink-0 w-full h-[6.8%] min-h-[11cqw] bg-[#7a1c7d] flex items-center justify-between px-[3.5cqw] z-30">
+                  <div className="shrink-0 w-full h-[6.8%] min-h-[calc(11*var(--cbe-u))] bg-[#7a1c7d] flex items-center justify-between px-[calc(3.5*var(--cbe-u))] z-30">
                     {/* Back button */}
                     <button
                       type="button"
                       onClick={handleBackFromTransferPin}
-                      className="w-[9.5cqw] h-[9.5cqw] rounded-[2.6cqw] border border-white/35 flex items-center justify-center text-white active:bg-white/10 transition-colors cursor-pointer"
+                      className="w-[calc(9.5*var(--cbe-u))] h-[calc(9.5*var(--cbe-u))] rounded-[calc(2.6*var(--cbe-u))] border border-white/35 flex items-center justify-center text-white active:bg-white/10 transition-colors cursor-pointer"
                       aria-label="Back"
                     >
-                      <ArrowLeft style={{ width: '5cqw', height: '5cqw' }} strokeWidth={2.2} />
+                      <ArrowLeft style={{ width: 'calc(5 * var(--cbe-u))', height: 'calc(5 * var(--cbe-u))' }} strokeWidth={2.2} />
                     </button>
 
                     {/* Title */}
                     <h2
-                      style={{ fontSize: '3.3cqw', fontWeight: 600 }}
-                      className="text-white tracking-wide truncate px-[2cqw]"
+                      style={{ fontSize: 'calc(3.3 * var(--cbe-u))', fontWeight: 600 }}
+                      className="text-white tracking-wide truncate px-[calc(2*var(--cbe-u))]"
                     >
                       {transferSource === 'other_wallets' ? 'Wallet Transfer' : 'Bank Transfer'}
                     </h2>
 
                     {/* Search & Language */}
-                    <div className="flex items-center gap-[3cqw]">
+                    <div className="flex items-center gap-[calc(3*var(--cbe-u))]">
                       <button
                         type="button"
-                        className="text-white/90 hover:text-white p-[0.8cqw] cursor-pointer"
+                        className="text-white/90 hover:text-white p-[calc(0.8*var(--cbe-u))] cursor-pointer"
                         aria-label="Search"
                       >
-                        <Search style={{ width: '4.8cqw', height: '4.8cqw' }} strokeWidth={2} />
+                        <Search style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }} strokeWidth={2} />
                       </button>
                       <button
                         type="button"
                         onClick={openChangeLanguageScreen}
-                        style={{ fontSize: '2.7cqw' }}
+                        style={{ fontSize: 'calc(2.7 * var(--cbe-u))' }}
                         aria-label="Change Language"
                         title="Change Language / ቋንቋ ይምረጡ"
-                        className="text-white font-bold tracking-wider uppercase ml-[0.8cqw] cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity"
+                        className="text-white font-bold tracking-wider uppercase ml-[calc(0.8*var(--cbe-u))] cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity"
                       >
                         {CBE_UI_TEXT.langBadge[appLang]}
                       </button>
@@ -13490,36 +13501,36 @@ export default function CBEBirrFullscreenApp() {
                   </div>
 
                   {/* MAIN BODY ROUNDED SHEET CONTAINER */}
-                  <div className="flex-1 min-h-0 w-full bg-[#D1CFCF] rounded-t-[4.5cqw] flex flex-col overflow-hidden">
+                  <div className="flex-1 min-h-0 w-full bg-[#D1CFCF] rounded-t-[calc(4.5*var(--cbe-u))] flex flex-col overflow-hidden">
                     {/* 2. AUTHENTICATION SECTION (Upper ~42.5% of body = down to ~46.5% of screen, matching screen_transfer_pin_clean.png) */}
-                    <div className="shrink-0 w-full h-[42.5%] bg-[#CCC9CD] px-[6cqw] pt-[2.8cqw] pb-[2.8cqw] flex flex-col items-center justify-start z-20 border-b border-black/10 relative">
+                    <div className="shrink-0 w-full h-[42.5%] bg-[#CCC9CD] px-[calc(6*var(--cbe-u))] pt-[calc(2.8*var(--cbe-u))] pb-[calc(2.8*var(--cbe-u))] flex flex-col items-center justify-start z-20 border-b border-black/10 relative">
                       {/* Top Purple Chevron Down */}
                       <button
                         type="button"
                         onClick={handleBackFromTransferPin}
-                        className="p-[1cqw] text-[#8b278e] hover:opacity-80 active:scale-95 transition-transform cursor-pointer"
+                        className="p-[calc(1*var(--cbe-u))] text-[#8b278e] hover:opacity-80 active:scale-95 transition-transform cursor-pointer"
                         aria-label="Back to transfer"
                       >
-                        <svg style={{ width: '5cqw', height: '5cqw' }} className="fill-current" viewBox="0 0 24 24">
+                        <svg style={{ width: 'calc(5 * var(--cbe-u))', height: 'calc(5 * var(--cbe-u))' }} className="fill-current" viewBox="0 0 24 24">
                           <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/>
                         </svg>
                       </button>
 
                       {/* Title & Subtitle */}
-                      <div className="mt-[3.5cqw] flex flex-col items-center text-center">
-                        <h3 style={{ fontSize: '3.1cqw', fontWeight: 700 }} className="text-[#1c1b1f] tracking-tight">
+                      <div className="mt-[calc(3.5*var(--cbe-u))] flex flex-col items-center text-center">
+                        <h3 style={{ fontSize: 'calc(3.1 * var(--cbe-u))', fontWeight: 700 }} className="text-[#1c1b1f] tracking-tight">
                           Authentication
                         </h3>
-                        <p style={{ fontSize: '2.35cqw', fontWeight: 400 }} className="text-[#49454f] mt-[0.8cqw]">
+                        <p style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 400 }} className="text-[#49454f] mt-[calc(0.8*var(--cbe-u))]">
                           Please enter valid PIN to continue the process
                         </p>
                       </div>
 
                       {/* PIN Input Box */}
-                      <div className="w-[82%] bg-[#F7F2FA] rounded-[3cqw] border border-[#49454f]/70 h-[11.5cqw] mt-[3.8cqw] px-[3.5cqw] flex items-center justify-between shadow-xs">
+                      <div className="w-[82%] bg-[#F7F2FA] rounded-[calc(3*var(--cbe-u))] border border-[#49454f]/70 h-[calc(11.5*var(--cbe-u))] mt-[calc(3.8*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] flex items-center justify-between shadow-xs">
                         {/* Warning triangle */}
                         <div className="text-[#f59e0b] shrink-0">
-                          <svg style={{ width: '4.8cqw', height: '4.8cqw' }} className="fill-current" viewBox="0 0 24 24">
+                          <svg style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }} className="fill-current" viewBox="0 0 24 24">
                             <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
                           </svg>
                         </div>
@@ -13527,19 +13538,19 @@ export default function CBEBirrFullscreenApp() {
                         {/* PIN display */}
                         <div className="flex-1 flex items-center justify-center pointer-events-none select-none">
                           {!transferPin ? (
-                            <span style={{ fontSize: '2.65cqw', fontWeight: 400 }} className="text-[#9ca3af]">
+                            <span style={{ fontSize: 'calc(2.65 * var(--cbe-u))', fontWeight: 400 }} className="text-[#9ca3af]">
                               PIN
                             </span>
                           ) : showTransferPin ? (
                             <span
-                              style={{ fontSize: '3.25cqw', letterSpacing: '0.8cqw' }}
+                              style={{ fontSize: 'calc(3.25 * var(--cbe-u))', letterSpacing: 'calc(0.8 * var(--cbe-u))' }}
                               className="text-[#1c1b1f] font-bold"
                             >
                               {transferPin}
                             </span>
                           ) : (
                             <span
-                              style={{ fontSize: '4.0cqw', letterSpacing: '1.1cqw', paddingTop: '0.5cqw' }}
+                              style={{ fontSize: 'calc(4.0 * var(--cbe-u))', letterSpacing: 'calc(1.1 * var(--cbe-u))', paddingTop: 'calc(0.5 * var(--cbe-u))' }}
                               className="text-[#1c1b1f] font-bold"
                             >
                               {'*'.repeat(transferPin.length)}
@@ -13551,16 +13562,16 @@ export default function CBEBirrFullscreenApp() {
                         <button
                           type="button"
                           onClick={() => setShowTransferPin((prev) => !prev)}
-                          className="text-[#8b278e] p-[0.8cqw] hover:opacity-80 active:scale-95 transition-transform cursor-pointer shrink-0"
+                          className="text-[#8b278e] p-[calc(0.8*var(--cbe-u))] hover:opacity-80 active:scale-95 transition-transform cursor-pointer shrink-0"
                           aria-label={showTransferPin ? "Hide PIN" : "Show PIN"}
                         >
                           {showTransferPin ? (
-                            <svg style={{ width: '4.8cqw', height: '4.8cqw' }} className="fill-none stroke-current stroke-2" viewBox="0 0 24 24">
+                            <svg style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }} className="fill-none stroke-current stroke-2" viewBox="0 0 24 24">
                               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
                               <circle cx="12" cy="12" r="3"/>
                             </svg>
                           ) : (
-                            <svg style={{ width: '4.8cqw', height: '4.8cqw' }} className="fill-none stroke-current stroke-2" viewBox="0 0 24 24">
+                            <svg style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }} className="fill-none stroke-current stroke-2" viewBox="0 0 24 24">
                               <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
                               <line x1="1" y1="1" x2="23" y2="23"/>
                             </svg>
@@ -13573,8 +13584,8 @@ export default function CBEBirrFullscreenApp() {
                         <motion.div
                           initial={{ opacity: 0, y: -4 }}
                           animate={{ opacity: 1, y: 0 }}
-                          style={{ fontSize: '2.7cqw' }}
-                          className="mt-[2.5cqw] text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
+                          style={{ fontSize: 'calc(2.7 * var(--cbe-u))' }}
+                          className="mt-[calc(2.5*var(--cbe-u))] text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                         >
                           {transferPinError}
                         </motion.div>
@@ -13589,7 +13600,7 @@ export default function CBEBirrFullscreenApp() {
                       onPointerUp={handleStep7PointerUp}
                       onPointerCancel={handleStep7PointerUp}
                       onPointerLeave={handleStep7PointerUp}
-                      className="flex-1 min-h-0 w-full bg-[#D1CFCF] px-[3.8cqw] overflow-y-auto overflow-x-hidden relative space-y-[2.2cqw] pt-[2.4cqw] pb-[2.8cqw] touch-pan-y [scrollbar-width:thin] [scrollbar-color:#8b278e_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-[#8b278e]/70 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-black/5"
+                      className="flex-1 min-h-0 w-full bg-[#D1CFCF] px-[calc(3.8*var(--cbe-u))] overflow-y-auto overflow-x-hidden relative space-y-[calc(2.2*var(--cbe-u))] pt-[calc(2.4*var(--cbe-u))] pb-[calc(2.8*var(--cbe-u))] touch-pan-y [scrollbar-width:thin] [scrollbar-color:#8b278e_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-[#8b278e]/70 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-black/5"
                       style={{
                         WebkitOverflowScrolling: 'touch',
                         overscrollBehaviorY: 'contain',
@@ -13597,115 +13608,115 @@ export default function CBEBirrFullscreenApp() {
                       }}
                     >
                       {/* Card 1: Bank / Wallet Name (Bank - MPESA / Awash) */}
-                      <div className="w-full min-h-[13.5cqw] bg-[#F7F2FA] rounded-[3.6cqw] px-[3.5cqw] py-[2.2cqw] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
-                        <div className="flex items-center gap-[2.8cqw] min-w-0">
-                          <div className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-black text-white flex items-center justify-center shrink-0">
-                            <span style={{ fontSize: '2.3cqw' }} className="font-bold italic font-serif">i</span>
+                      <div className="w-full min-h-[calc(13.5*var(--cbe-u))] bg-[#F7F2FA] rounded-[calc(3.6*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.2*var(--cbe-u))] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
+                        <div className="flex items-center gap-[calc(2.8*var(--cbe-u))] min-w-0">
+                          <div className="w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full bg-black text-white flex items-center justify-center shrink-0">
+                            <span style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }} className="font-bold italic font-serif">i</span>
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span style={{ fontSize: '2.25cqw', fontWeight: 400 }} className="text-[#4b5563] leading-none">
+                            <span style={{ fontSize: 'calc(2.25 * var(--cbe-u))', fontWeight: 400 }} className="text-[#4b5563] leading-none">
                               Bank
                             </span>
-                            <span style={{ fontSize: '2.75cqw', fontWeight: 500 }} className="text-[#1c1b1f] mt-[0.8cqw] leading-tight truncate">
+                            <span style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }} className="text-[#1c1b1f] mt-[calc(0.8*var(--cbe-u))] leading-tight truncate">
                               {transferSource === 'other_wallets'
                                 ? (selectedWallet?.name || 'MPESA')
                                 : (selectedBank?.name || 'Awash International Bank')}
                             </span>
                           </div>
                         </div>
-                        <Check style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-black shrink-0" strokeWidth={2.5} />
+                        <Check style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-black shrink-0" strokeWidth={2.5} />
                       </div>
 
                       {/* Card 2: Customer Name */}
-                      <div className="w-full min-h-[13.5cqw] bg-[#F7F2FA] rounded-[3.6cqw] px-[3.5cqw] py-[2.2cqw] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
-                        <div className="flex items-center gap-[2.8cqw] min-w-0">
-                          <div className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-black text-white flex items-center justify-center shrink-0">
-                            <span style={{ fontSize: '2.3cqw' }} className="font-bold italic font-serif">i</span>
+                      <div className="w-full min-h-[calc(13.5*var(--cbe-u))] bg-[#F7F2FA] rounded-[calc(3.6*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.2*var(--cbe-u))] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
+                        <div className="flex items-center gap-[calc(2.8*var(--cbe-u))] min-w-0">
+                          <div className="w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full bg-black text-white flex items-center justify-center shrink-0">
+                            <span style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }} className="font-bold italic font-serif">i</span>
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span style={{ fontSize: '2.25cqw', fontWeight: 400 }} className="text-[#4b5563] leading-none">
+                            <span style={{ fontSize: 'calc(2.25 * var(--cbe-u))', fontWeight: 400 }} className="text-[#4b5563] leading-none">
                               Customer Name
                             </span>
-                            <span style={{ fontSize: '2.75cqw', fontWeight: 500 }} className="text-[#1c1b1f] mt-[0.8cqw] leading-tight truncate">
+                            <span style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }} className="text-[#1c1b1f] mt-[calc(0.8*var(--cbe-u))] leading-tight truncate">
                               {transferSource === 'other_wallets'
                                 ? (walletReceiverName || '')
                                 : (bankReceiverName || '')}
                             </span>
                           </div>
                         </div>
-                        <Check style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-black shrink-0" strokeWidth={2.5} />
+                        <Check style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-black shrink-0" strokeWidth={2.5} />
                       </div>
 
                       {/* Card 3: Account No. */}
-                      <div className="w-full min-h-[13.5cqw] bg-[#F7F2FA] rounded-[3.6cqw] px-[3.5cqw] py-[2.2cqw] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
-                        <div className="flex items-center gap-[2.8cqw] min-w-0">
-                          <div className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-black text-white flex items-center justify-center shrink-0">
-                            <span style={{ fontSize: '2.3cqw' }} className="font-bold italic font-serif">i</span>
+                      <div className="w-full min-h-[calc(13.5*var(--cbe-u))] bg-[#F7F2FA] rounded-[calc(3.6*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.2*var(--cbe-u))] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
+                        <div className="flex items-center gap-[calc(2.8*var(--cbe-u))] min-w-0">
+                          <div className="w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full bg-black text-white flex items-center justify-center shrink-0">
+                            <span style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }} className="font-bold italic font-serif">i</span>
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span style={{ fontSize: '2.25cqw', fontWeight: 400 }} className="text-[#4b5563] leading-none">
+                            <span style={{ fontSize: 'calc(2.25 * var(--cbe-u))', fontWeight: 400 }} className="text-[#4b5563] leading-none">
                               Account No.
                             </span>
-                            <span style={{ fontSize: '2.75cqw', fontWeight: 500 }} className="text-[#1c1b1f] mt-[0.8cqw] leading-tight truncate font-sans">
+                            <span style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }} className="text-[#1c1b1f] mt-[calc(0.8*var(--cbe-u))] leading-tight truncate font-sans">
                               {transferSource === 'other_wallets'
                                 ? (walletAccountNumber || '0715095670')
                                 : (bankAccountNumber || '01320847291000')}
                             </span>
                           </div>
                         </div>
-                        <Check style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-black shrink-0" strokeWidth={2.5} />
+                        <Check style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-black shrink-0" strokeWidth={2.5} />
                       </div>
 
                       {/* Card 4: Amount */}
-                      <div className="w-full min-h-[13.5cqw] bg-[#F7F2FA] rounded-[3.6cqw] px-[3.5cqw] py-[2.2cqw] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
-                        <div className="flex items-center gap-[2.8cqw] min-w-0">
-                          <div className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-black text-white flex items-center justify-center shrink-0">
-                            <span style={{ fontSize: '2.3cqw' }} className="font-bold italic font-serif">i</span>
+                      <div className="w-full min-h-[calc(13.5*var(--cbe-u))] bg-[#F7F2FA] rounded-[calc(3.6*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.2*var(--cbe-u))] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
+                        <div className="flex items-center gap-[calc(2.8*var(--cbe-u))] min-w-0">
+                          <div className="w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full bg-black text-white flex items-center justify-center shrink-0">
+                            <span style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }} className="font-bold italic font-serif">i</span>
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span style={{ fontSize: '2.25cqw', fontWeight: 400 }} className="text-[#4b5563] leading-none">
+                            <span style={{ fontSize: 'calc(2.25 * var(--cbe-u))', fontWeight: 400 }} className="text-[#4b5563] leading-none">
                               Amount
                             </span>
-                            <span style={{ fontSize: '2.75cqw', fontWeight: 500 }} className="text-[#1c1b1f] mt-[0.8cqw] leading-tight truncate">
+                            <span style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }} className="text-[#1c1b1f] mt-[calc(0.8*var(--cbe-u))] leading-tight truncate">
                               {transferSource === 'other_wallets' ? (walletAmount || '1') : (bankAmount || '1')}
                             </span>
                           </div>
                         </div>
-                        <Check style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-black shrink-0" strokeWidth={2.5} />
+                        <Check style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-black shrink-0" strokeWidth={2.5} />
                       </div>
 
                       {/* Card 5: Reason (if provided) */}
                       {(transferSource === 'other_wallets' ? walletReason : bankReason) ? (
-                        <div className="w-full min-h-[13.5cqw] bg-[#F7F2FA] rounded-[3.6cqw] px-[3.5cqw] py-[2.2cqw] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
-                          <div className="flex items-center gap-[2.8cqw] min-w-0">
-                            <div className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-black text-white flex items-center justify-center shrink-0">
-                              <span style={{ fontSize: '2.3cqw' }} className="font-bold italic font-serif">i</span>
+                        <div className="w-full min-h-[calc(13.5*var(--cbe-u))] bg-[#F7F2FA] rounded-[calc(3.6*var(--cbe-u))] px-[calc(3.5*var(--cbe-u))] py-[calc(2.2*var(--cbe-u))] flex items-center justify-between shadow-xs border border-white/75 shrink-0">
+                          <div className="flex items-center gap-[calc(2.8*var(--cbe-u))] min-w-0">
+                            <div className="w-[calc(4.8*var(--cbe-u))] h-[calc(4.8*var(--cbe-u))] rounded-full bg-black text-white flex items-center justify-center shrink-0">
+                              <span style={{ fontSize: 'calc(2.3 * var(--cbe-u))' }} className="font-bold italic font-serif">i</span>
                             </div>
                             <div className="flex flex-col min-w-0">
-                              <span style={{ fontSize: '2.25cqw', fontWeight: 400 }} className="text-[#4b5563] leading-none">
+                              <span style={{ fontSize: 'calc(2.25 * var(--cbe-u))', fontWeight: 400 }} className="text-[#4b5563] leading-none">
                                 Reason
                               </span>
-                              <span style={{ fontSize: '2.75cqw', fontWeight: 500 }} className="text-[#1c1b1f] mt-[0.8cqw] leading-tight truncate">
+                              <span style={{ fontSize: 'calc(2.75 * var(--cbe-u))', fontWeight: 500 }} className="text-[#1c1b1f] mt-[calc(0.8*var(--cbe-u))] leading-tight truncate">
                                 {transferSource === 'other_wallets' ? walletReason : bankReason}
                               </span>
                             </div>
                           </div>
-                          <Check style={{ width: '3.8cqw', height: '3.8cqw' }} className="text-black shrink-0" strokeWidth={2.5} />
+                          <Check style={{ width: 'calc(3.8 * var(--cbe-u))', height: 'calc(3.8 * var(--cbe-u))' }} className="text-black shrink-0" strokeWidth={2.5} />
                         </div>
                       ) : null}
                     </div>
 
                     {/* 4. FIXED NUMERIC KEYPAD (Anchored at Bottom ~32.5% of body = ~30.3% of screen) */}
-                    <div className="shrink-0 w-full h-[32.5%] bg-[#D1CFCF] px-[2.8cqw] pb-[2.4cqw] pt-[2cqw] border-t border-black/5 z-20">
-                      <div className="w-full h-full grid grid-cols-3 grid-rows-4 gap-[2cqw]">
+                    <div className="shrink-0 w-full h-[32.5%] bg-[#D1CFCF] px-[calc(2.8*var(--cbe-u))] pb-[calc(2.4*var(--cbe-u))] pt-[calc(2*var(--cbe-u))] border-t border-black/5 z-20">
+                      <div className="w-full h-full grid grid-cols-3 grid-rows-4 gap-[calc(2*var(--cbe-u))]">
                         {/* Keys 1-9 */}
                         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                           <button
                             key={digit}
                             type="button"
                             onClick={() => handleTransferKeypadClick(digit)}
-                            style={{ fontSize: '3.55cqw' }}
-                            className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] font-bold rounded-[2.6cqw] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                            style={{ fontSize: 'calc(3.55 * var(--cbe-u))' }}
+                            className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] font-bold rounded-[calc(2.6*var(--cbe-u))] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                           >
                             {digit}
                           </button>
@@ -13715,10 +13726,10 @@ export default function CBEBirrFullscreenApp() {
                         <button
                           type="button"
                           onClick={handleTransferBackspace}
-                          className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] rounded-[2.6cqw] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                          className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] rounded-[calc(2.6*var(--cbe-u))] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                           aria-label="Backspace"
                         >
-                          <svg style={{ width: '4.6cqw', height: '4.6cqw' }} className="fill-current" viewBox="0 0 24 24">
+                          <svg style={{ width: 'calc(4.6 * var(--cbe-u))', height: 'calc(4.6 * var(--cbe-u))' }} className="fill-current" viewBox="0 0 24 24">
                             <path d="M22 3H7c-.69 0-1.23.35-1.59.88L0 12l5.41 8.11c.36.53.9.89 1.59.89h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-3 12.59L17.59 17 14 13.41 10.41 17 9 15.59 12.59 12 9 8.41 10.41 7 14 10.59 17.59 7 19 8.41 15.41 12 19 15.59z"/>
                           </svg>
                         </button>
@@ -13727,8 +13738,8 @@ export default function CBEBirrFullscreenApp() {
                         <button
                           type="button"
                           onClick={() => handleTransferKeypadClick('0')}
-                          style={{ fontSize: '3.55cqw' }}
-                          className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] font-bold rounded-[2.6cqw] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                          style={{ fontSize: 'calc(3.55 * var(--cbe-u))' }}
+                          className="w-full h-full bg-[#F5F5F5] active:bg-gray-200 text-[#1c1b1f] font-bold rounded-[calc(2.6*var(--cbe-u))] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                         >
                           0
                         </button>
@@ -13738,8 +13749,8 @@ export default function CBEBirrFullscreenApp() {
                           type="button"
                           onClick={handleProceedToTransferSubmit}
                           disabled={transferPin.length < 4}
-                          style={{ fontSize: '3.0cqw' }}
-                          className={`w-full h-full rounded-[2.6cqw] flex items-center justify-center font-semibold shadow-xs transition-all ${
+                          style={{ fontSize: 'calc(3.0 * var(--cbe-u))' }}
+                          className={`w-full h-full rounded-[calc(2.6*var(--cbe-u))] flex items-center justify-center font-semibold shadow-xs transition-all ${
                             transferPin.length === 4
                               ? 'bg-[#8b278e] text-white active:scale-95 cursor-pointer shadow-md'
                               : 'bg-[#C3B8C7] text-[#86768B] cursor-not-allowed opacity-90'
@@ -13800,7 +13811,7 @@ export default function CBEBirrFullscreenApp() {
                       >
                         {appLang === 'am' && (
                           <span
-                            style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                            style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                             className="text-white leading-none font-sans"
                           >
                             {CBE_UI_TEXT.langBadge[appLang]}
@@ -13836,7 +13847,7 @@ export default function CBEBirrFullscreenApp() {
                       >
                         {!transferPin ? (
                           <span
-                            style={{ fontSize: '2.65cqw', fontWeight: 400 }}
+                            style={{ fontSize: 'calc(2.65 * var(--cbe-u))', fontWeight: 400 }}
                             className="text-[#8e8c8f] tracking-normal"
                           >
                             PIN
@@ -13844,8 +13855,8 @@ export default function CBEBirrFullscreenApp() {
                         ) : showTransferPin ? (
                           <span
                             style={{
-                              fontSize: transferPin.length > 4 ? '2.95cqw' : '3.25cqw',
-                              letterSpacing: transferPin.length > 4 ? '0.45cqw' : '0.8cqw',
+                              fontSize: transferPin.length > 4 ? 'calc(2.95 * var(--cbe-u))' : 'calc(3.25 * var(--cbe-u))',
+                              letterSpacing: transferPin.length > 4 ? 'calc(0.45 * var(--cbe-u))' : 'calc(0.8 * var(--cbe-u))',
                             }}
                             className="text-[#1c1b1f] font-bold"
                           >
@@ -13854,9 +13865,9 @@ export default function CBEBirrFullscreenApp() {
                         ) : (
                           <span
                             style={{
-                              fontSize: transferPin.length > 4 ? '3.55cqw' : '4.0cqw',
-                              letterSpacing: transferPin.length > 4 ? '0.7cqw' : '1.1cqw',
-                              paddingTop: '0.5cqw',
+                              fontSize: transferPin.length > 4 ? 'calc(3.55 * var(--cbe-u))' : 'calc(4.0 * var(--cbe-u))',
+                              letterSpacing: transferPin.length > 4 ? 'calc(0.7 * var(--cbe-u))' : 'calc(1.1 * var(--cbe-u))',
+                              paddingTop: 'calc(0.5 * var(--cbe-u))',
                             }}
                             className="text-[#1c1b1f] font-bold"
                           >
@@ -13891,7 +13902,7 @@ export default function CBEBirrFullscreenApp() {
                             top: sliceTopPct(31.5, 1527, 0, 468),
                             left: '12%',
                             width: '76%',
-                            fontSize: '2.7cqw',
+                            fontSize: 'calc(2.7 * var(--cbe-u))',
                           }}
                           className="z-30 text-center font-medium text-[#374151]/90 tracking-wide pointer-events-none"
                         >
@@ -13928,14 +13939,14 @@ export default function CBEBirrFullscreenApp() {
                           phoneReceiverName ? (
                             <>
                               <span
-                                style={{ fontSize: '2.70cqw', fontWeight: 400 }}
+                                style={{ fontSize: 'calc(2.70 * var(--cbe-u))', fontWeight: 400 }}
                                 className="text-[#1c1b1f] leading-tight"
                               >
                                 Name
                               </span>
                               <span
-                                style={{ fontSize: '2.85cqw', fontWeight: 400 }}
-                                className="text-[#1c1b1f] leading-tight truncate mt-[0.5cqw]"
+                                style={{ fontSize: 'calc(2.85 * var(--cbe-u))', fontWeight: 400 }}
+                                className="text-[#1c1b1f] leading-tight truncate mt-[calc(0.5*var(--cbe-u))]"
                               >
                                 {phoneReceiverName}
                               </span>
@@ -13945,15 +13956,15 @@ export default function CBEBirrFullscreenApp() {
                           <>
                             {displayReceiverName ? (
                               <span
-                                style={{ fontSize: '2.85cqw', fontWeight: 400 }}
+                                style={{ fontSize: 'calc(2.85 * var(--cbe-u))', fontWeight: 400 }}
                                 className="text-[#1c1b1f] leading-tight truncate"
                               >
                                 {displayReceiverName}
                               </span>
                             ) : null}
                             <span
-                              style={{ fontSize: '2.00cqw', fontWeight: 400 }}
-                              className="text-[#1c1b1f] font-sans leading-tight mt-[0.8cqw]"
+                              style={{ fontSize: 'calc(2.00 * var(--cbe-u))', fontWeight: 400 }}
+                              className="text-[#1c1b1f] font-sans leading-tight mt-[calc(0.8*var(--cbe-u))]"
                             >
                               {receiverAccount || '-'}
                             </span>
@@ -13973,14 +13984,14 @@ export default function CBEBirrFullscreenApp() {
                         className="z-10 flex flex-col justify-center pointer-events-none select-none"
                       >
                         <span
-                          style={{ fontSize: '2.70cqw', fontWeight: 400 }}
+                          style={{ fontSize: 'calc(2.70 * var(--cbe-u))', fontWeight: 400 }}
                           className="text-[#1c1b1f] leading-tight"
                         >
                           Amount
                         </span>
                         <span
-                          style={{ fontSize: '2.00cqw', fontWeight: 400 }}
-                          className="text-[#1c1b1f] leading-tight mt-[0.5cqw]"
+                          style={{ fontSize: 'calc(2.00 * var(--cbe-u))', fontWeight: 400 }}
+                          className="text-[#1c1b1f] leading-tight mt-[calc(0.5*var(--cbe-u))]"
                         >
                           {transferSource === 'phone_number'
                             ? (phoneSendAmount || '5')
@@ -14152,9 +14163,9 @@ export default function CBEBirrFullscreenApp() {
                             left: '67.9%',
                             width: '29.3%',
                             height: sliceHeightPct(6.0, 1527, 797),
-                            fontSize: '3.0cqw',
+                            fontSize: 'calc(3.0 * var(--cbe-u))',
                           }}
-                          className="bg-[#8b278e] rounded-[2.6cqw] flex items-center justify-center text-white font-bold shadow-md pointer-events-none z-15"
+                          className="bg-[#8b278e] rounded-[calc(2.6*var(--cbe-u))] flex items-center justify-center text-white font-bold shadow-md pointer-events-none z-15"
                         >
                           Next
                         </div>
@@ -14256,7 +14267,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       <div
                         style={{
-                          fontSize: '3.35cqw',
+                          fontSize: 'calc(3.35 * var(--cbe-u))',
                           lineHeight: 1.38,
                           paddingLeft: '3.8%',
                           paddingRight: '3.8%',
@@ -14470,12 +14481,12 @@ export default function CBEBirrFullscreenApp() {
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
                       style={{
-                        width: '24.31cqw',
+                        width: 'calc(24.31 * var(--cbe-u))',
                         aspectRatio: '175 / 127',
                       }}
                       className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
                     >
-                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                      <div className="relative w-[calc(10*var(--cbe-u))] h-[calc(10*var(--cbe-u))] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
                     </motion.div>
@@ -14491,7 +14502,8 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '9.5%',
                     left: '10.0%',
                     width: '80.0%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
+                    backgroundColor: 'rgba(0, 0, 0, 0.8)',
                   }}
                   className="z-30 text-center font-semibold text-white bg-black/80 py-2 px-3 rounded-full shadow-lg backdrop-blur-xs animate-fade-in"
                 >
@@ -14502,7 +14514,7 @@ export default function CBEBirrFullscreenApp() {
               {/* Web Preview Only: Floating Screenshot Thumbnail + Full Preview Modal (captured cleanly beforehand with zero overlays) */}
               {capturedScreenshotPreviewUrl && (
                 <div className="absolute bottom-[10.5%] left-[4%] z-40 flex flex-col items-start gap-1.5">
-                  <div className="relative bg-white p-1 rounded-xl shadow-2xl border border-slate-300 w-[22cqw]">
+                  <div className="relative bg-white p-1 rounded-xl shadow-2xl border border-slate-300 w-[calc(22*var(--cbe-u))]">
                     <button
                       type="button"
                       onClick={() => setCapturedScreenshotPreviewUrl('')}
@@ -14529,16 +14541,16 @@ export default function CBEBirrFullscreenApp() {
               )}
 
               {isViewingCapturedScreenshot && capturedScreenshotPreviewUrl && (
-                <div className="absolute inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-3">
+                <div style={{ backgroundColor: 'rgba(0, 0, 0, 0.9)' }} className="absolute inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-3">
                   <div className="w-full flex items-center justify-between text-white mb-2 px-1">
-                    <span className="text-[2.8cqw] font-semibold truncate pr-2">
+                    <span className="text-[length:calc(2.8*var(--cbe-u))] font-semibold truncate pr-2">
                       {capturedScreenshotFileName || 'Screenshot'}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <a
                         href={capturedScreenshotPreviewUrl}
                         download={capturedScreenshotFileName || 'Screenshot_CBEBirr.png'}
-                        className="px-2.5 py-1 rounded-lg bg-[#7a1c7d] text-white text-[2.5cqw] font-bold flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg bg-[#7a1c7d] text-white text-[length:calc(2.5*var(--cbe-u))] font-bold flex items-center gap-1"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Save</span>
@@ -14588,10 +14600,10 @@ export default function CBEBirrFullscreenApp() {
                     <ArrowLeft className="w-5 h-5" />
                   </button>
                   <div>
-                    <h2 className="text-[3.15cqw] font-bold leading-tight tracking-wide">
+                    <h2 className="text-[length:calc(3.15*var(--cbe-u))] font-bold leading-tight tracking-wide">
                       Official Receipt
                     </h2>
-                    <p className="text-[2.15cqw] text-purple-200 leading-tight">
+                    <p className="text-[length:calc(2.15*var(--cbe-u))] text-purple-200 leading-tight">
                       CBEBirr VAT Invoice / Customer Receipt
                     </p>
                   </div>
@@ -14746,7 +14758,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -14777,7 +14789,7 @@ export default function CBEBirrFullscreenApp() {
                   >
                     <ArrowLeft className="w-5 h-5 text-white" />
                   </button>
-                  <h2 className="text-[3.2cqw] font-bold text-white tracking-wide">
+                  <h2 className="text-[length:calc(3.2*var(--cbe-u))] font-bold text-white tracking-wide">
                     
                   </h2>
                 </div>
@@ -14786,7 +14798,7 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={openChangeLanguageScreen}
-                    className="cursor-pointer text-white text-[2.5cqw] font-semibold tracking-wider hover:opacity-80 transition-opacity bg-white/10 px-1.5 py-0.5 rounded"
+                    className="cursor-pointer text-white text-[length:calc(2.5*var(--cbe-u))] font-semibold tracking-wider hover:opacity-80 transition-opacity bg-white/10 px-1.5 py-0.5 rounded"
                     title="Change Language / ቋንቋ ይምረጡ"
                   >
                     {CBE_UI_TEXT.langBadge[appLang]}
@@ -14805,60 +14817,60 @@ export default function CBEBirrFullscreenApp() {
               >
                 {/* 1. Transaction ID */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Transaction ID
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {selectedTx?.ref || transactionRef || '-'}
                   </p>
                 </div>
 
                 {/* 2. Transaction Time */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Transaction Time
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {selectedTx?.date || transactionIsoDate || transactionDate || '-'}
                   </p>
                 </div>
 
                 {/* 3. Transaction Type */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Transaction Type
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.title || 'Send Money'}
                   </p>
                 </div>
 
                 {/* 4. Transaction Status */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Transaction Status
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.status || 'Completed'}
                   </p>
                 </div>
 
                 {/* 5. Debit Account Type */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Debit Account Type
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.debitAccountType || 'Customer E-money Account'}
                   </p>
                 </div>
 
                 {/* 6. Debit Party Mnemonic */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Debit Party Mnemonic
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.type === 'credit'
                       ? `${selectedTx.account || 'CBEBirr'}${selectedTx.receiverName ? ` - ${selectedTx.receiverName.toUpperCase()}` : ''}`
                       : ((userAccount || phoneNumber)
@@ -14869,20 +14881,20 @@ export default function CBEBirrFullscreenApp() {
 
                 {/* 7. Credit Account Type */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Credit Account Type
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.creditAccountType || 'CBE Bank Account'}
                   </p>
                 </div>
 
                 {/* 8. Credit Party Mnemonic */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Credit Party Mnemonic
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {(() => {
                       const acc = selectedTx?.type === 'credit'
                         ? (userAccount || phoneNumber || '-')
@@ -14897,10 +14909,10 @@ export default function CBEBirrFullscreenApp() {
 
                 {/* 9. Amount */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Amount
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {typeof selectedTx?.amount === 'number'
                       ? selectedTx.amount.toFixed(2)
                       : parseFloat(selectedTx?.amount || sendAmount || '0').toFixed(2)}
@@ -14909,30 +14921,30 @@ export default function CBEBirrFullscreenApp() {
 
                 {/* 10. Currency */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Currency
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     ETB
                   </p>
                 </div>
 
                 {/* 11. transfer successIndicator */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     transfer successIndicator
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     Success
                   </p>
                 </div>
 
                 {/* 12. Receiver Name */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Receiver Name
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5">
                     {selectedTx?.type === 'credit'
                       ? (userName || 'CBEBIRR CUSTOMER').toUpperCase()
                       : (selectedTx?.receiverName || displayReceiverName || '-')}
@@ -14941,10 +14953,10 @@ export default function CBEBirrFullscreenApp() {
 
                 {/* 13. Order Id */}
                 <div className="py-2.5">
-                  <p className="text-[2.75cqw] font-bold text-[#111827]">
+                  <p className="text-[length:calc(2.75*var(--cbe-u))] font-bold text-[#111827]">
                     Order Id
                   </p>
-                  <p className="text-[2.65cqw] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
+                  <p className="text-[length:calc(2.65*var(--cbe-u))] font-semibold text-[#7a1c7d] mt-0.5 font-mono">
                     {selectedTx?.orderId || selectedTx?.ref || transactionRef || '-'}
                   </p>
                 </div>
@@ -15007,11 +15019,11 @@ export default function CBEBirrFullscreenApp() {
                   setOfficialReceiptBackStep(10);
                   void openOfficialReceiptDirectlyInBrowser(targetTx);
                 }}
-                className="absolute bottom-[4.5cqw] right-[4.5cqw] w-[22cqw] h-[22cqw] bg-[#7a1c7d] hover:bg-[#68146a] active:scale-95 text-white rounded-[4cqw] shadow-2xl flex flex-col items-center justify-center space-y-[1cqw] cursor-pointer z-40 transition-all border border-purple-300/30"
+                className="absolute bottom-[calc(4.5*var(--cbe-u))] right-[calc(4.5*var(--cbe-u))] w-[calc(22*var(--cbe-u))] h-[calc(22*var(--cbe-u))] bg-[#7a1c7d] hover:bg-[#68146a] active:scale-95 text-white rounded-[calc(4*var(--cbe-u))] shadow-2xl flex flex-col items-center justify-center space-y-[calc(1*var(--cbe-u))] cursor-pointer z-40 transition-all border border-purple-300/30"
                 aria-label="Get Receipt"
               >
-                <Receipt style={{ width: '7cqw', height: '7cqw' }} className="text-white" strokeWidth={2.2} />
-                <span className="text-[2.45cqw] font-bold text-white tracking-wide">
+                <Receipt style={{ width: 'calc(7 * var(--cbe-u))', height: 'calc(7 * var(--cbe-u))' }} className="text-white" strokeWidth={2.2} />
+                <span className="text-[length:calc(2.45*var(--cbe-u))] font-bold text-white tracking-wide">
                   Get Receipt
                 </span>
               </button>
@@ -15072,7 +15084,7 @@ export default function CBEBirrFullscreenApp() {
                 >
                   {appLang === 'am' && (
                     <span
-                      style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                      style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                       className="text-white leading-none font-sans"
                     >
                       {CBE_UI_TEXT.langBadge[appLang]}
@@ -15176,15 +15188,15 @@ export default function CBEBirrFullscreenApp() {
                                 : '/screens/tx_arrow_up_icon.png'
                             }
                             alt={tx.type === 'credit' || tx.title.toLowerCase().includes('receive') ? 'Receive Money' : 'Transfer'}
-                            className="w-[8.5cqw] h-[8.5cqw] object-contain shrink-0 pointer-events-none select-none"
+                            className="w-[calc(8.5*var(--cbe-u))] h-[calc(8.5*var(--cbe-u))] object-contain shrink-0 pointer-events-none select-none"
                             draggable={false}
                           />
                           <div className="min-w-0">
                             {/* Compact text size matching Screenshot_20261029-185406.png */}
-                            <p className="font-bold text-[#1f2937] text-[2.65cqw] leading-tight truncate">
+                            <p className="font-bold text-[#1f2937] text-[length:calc(2.65*var(--cbe-u))] leading-tight truncate">
                               {tx.title}
                             </p>
-                            <p className="text-[#9ca3af] text-[2.25cqw] font-mono mt-0.5">
+                            <p className="text-[#9ca3af] text-[length:calc(2.25*var(--cbe-u))] font-mono mt-0.5">
                               {tx.date}
                             </p>
                           </div>
@@ -15192,7 +15204,7 @@ export default function CBEBirrFullscreenApp() {
 
                         {/* Right side: Amount and purple Chevron */}
                         <div className="flex items-center space-x-2 shrink-0">
-                          <span className="font-bold text-[#7a1c7d] text-[3.1cqw]">
+                          <span className="font-bold text-[#7a1c7d] text-[length:calc(3.1*var(--cbe-u))]">
                             {tx.amount}
                           </span>
                           <ChevronRight className="w-4 h-4 text-[#7a1c7d] shrink-0" strokeWidth={2.4} />
@@ -15201,7 +15213,7 @@ export default function CBEBirrFullscreenApp() {
                     ))}
 
                   {transactions.length === 0 && (
-                    <div className="w-full py-12 text-center text-gray-500 text-[2.6cqw] font-medium">
+                    <div className="w-full py-12 text-center text-gray-500 text-[length:calc(2.6*var(--cbe-u))] font-medium">
                       ምንም የዝውውር ታሪክ የለም (No transactions found)
                     </div>
                   )}
@@ -15316,7 +15328,7 @@ export default function CBEBirrFullscreenApp() {
                       className="pointer-events-none select-none flex items-center justify-center z-10"
                     >
                       <span
-                        style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                        style={{ fontSize: 'calc(2.8 * var(--cbe-u))', fontWeight: 700 }}
                         className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                       >
                         {CBE_UI_TEXT.cbebeje.headerTitle[appLang]}
@@ -15357,7 +15369,7 @@ export default function CBEBirrFullscreenApp() {
                       className="cursor-pointer bg-transparent border-0 outline-none active:opacity-60 transition-opacity z-30 rounded-lg flex items-center justify-center"
                     >
                       <span
-                        style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                        style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                         className="text-white leading-none whitespace-nowrap font-sans"
                       >
                         {CBE_UI_TEXT.langBadge[appLang]}
@@ -15376,7 +15388,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       <span
                         style={{
-                          fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
+                          fontSize: appLang === 'am' ? 'calc(1.95 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))',
                           fontWeight: 700,
                           color: cbeBejeTab === 'ordinary' ? '#822284' : '#a8a8a8',
                         }}
@@ -15397,7 +15409,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       <span
                         style={{
-                          fontSize: appLang === 'am' ? '1.95cqw' : '2.05cqw',
+                          fontSize: appLang === 'am' ? 'calc(1.95 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))',
                           fontWeight: 700,
                           color: cbeBejeTab === 'overdraft' ? '#822284' : '#a8a8a8',
                         }}
@@ -15417,17 +15429,17 @@ export default function CBEBirrFullscreenApp() {
                           left: '23.8%',
                           width: '62.0%',
                         }}
-                        className="pointer-events-none select-none flex flex-col gap-[0.65cqw] z-10"
+                        className="pointer-events-none select-none flex flex-col gap-[calc(0.65*var(--cbe-u))] z-10"
                       >
                         <span
-                          style={{ fontSize: '2.55cqw', fontWeight: 700, color: '#1f1f1f' }}
+                          style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 700, color: '#1f1f1f' }}
                           className="leading-tight whitespace-nowrap font-sans"
                         >
                           {card.title[appLang]}
                         </span>
                         <span
                           style={{
-                            fontSize: appLang === 'am' ? '1.95cqw' : '2.02cqw',
+                            fontSize: appLang === 'am' ? 'calc(1.95 * var(--cbe-u))' : 'calc(2.02 * var(--cbe-u))',
                             fontWeight: 400,
                             color: '#555555',
                           }}
@@ -15575,7 +15587,7 @@ export default function CBEBirrFullscreenApp() {
                         className="pointer-events-none select-none flex justify-center z-20"
                       >
                         <span
-                          style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                          style={{ fontSize: appLang === 'am' ? 'calc(1.90 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 400 }}
                           className="text-white leading-none whitespace-nowrap font-sans"
                         >
                           {tab.label}
@@ -15673,7 +15685,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -15715,7 +15727,7 @@ export default function CBEBirrFullscreenApp() {
                   className="pointer-events-none select-none flex items-center justify-center z-10"
                 >
                   <span
-                    style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                    style={{ fontSize: 'calc(2.8 * var(--cbe-u))', fontWeight: 700 }}
                     className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                   >
                     {CBE_UI_TEXT.miniApps.headerTitle[appLang]}
@@ -15756,7 +15768,7 @@ export default function CBEBirrFullscreenApp() {
                   className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30 rounded-lg flex items-center justify-center"
                 >
                   <span
-                    style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                    style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                     className="text-white leading-none whitespace-nowrap font-sans"
                   >
                     {CBE_UI_TEXT.langBadge[appLang]}
@@ -15787,11 +15799,11 @@ export default function CBEBirrFullscreenApp() {
                         left: item.cardLeft,
                         width: '29.2%',
                       }}
-                      className="pointer-events-none select-none flex justify-center px-[0.8cqw] z-10"
+                      className="pointer-events-none select-none flex justify-center px-[calc(0.8*var(--cbe-u))] z-10"
                     >
                       <span
                         style={{
-                          fontSize: appLang === 'am' ? '1.85cqw' : '1.98cqw',
+                          fontSize: appLang === 'am' ? 'calc(1.85 * var(--cbe-u))' : 'calc(1.98 * var(--cbe-u))',
                           fontWeight: 400,
                           color: '#3f3f3f',
                         }}
@@ -15857,7 +15869,7 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none flex justify-center z-20"
                   >
                     <span
-                      style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                      style={{ fontSize: appLang === 'am' ? 'calc(1.90 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 400 }}
                       className="text-white leading-none whitespace-nowrap font-sans"
                     >
                       {tab.label}
@@ -15953,7 +15965,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -15998,7 +16010,7 @@ export default function CBEBirrFullscreenApp() {
                   className="pointer-events-none select-none flex items-center justify-center z-10"
                 >
                   <span
-                    style={{ fontSize: '2.8cqw', fontWeight: 700 }}
+                    style={{ fontSize: 'calc(2.8 * var(--cbe-u))', fontWeight: 700 }}
                     className="text-white leading-none whitespace-nowrap font-sans tracking-wide"
                   >
                     {CBE_UI_TEXT.pay.headerTitle[appLang]}
@@ -16036,7 +16048,7 @@ export default function CBEBirrFullscreenApp() {
                   className="cursor-pointer bg-transparent border-0 outline-none active:opacity-50 transition-opacity z-30 rounded-lg flex items-center justify-center"
                 >
                   <span
-                    style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                    style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                     className="text-white leading-none whitespace-nowrap font-sans"
                   >
                     {CBE_UI_TEXT.langBadge[appLang]}
@@ -16079,17 +16091,17 @@ export default function CBEBirrFullscreenApp() {
                           width: '61.5%',
                           height: `${card.heightPct}%`,
                         }}
-                        className="pointer-events-none select-none flex flex-col justify-center gap-[0.65cqw] z-10 overflow-hidden"
+                        className="pointer-events-none select-none flex flex-col justify-center gap-[calc(0.65*var(--cbe-u))] z-10 overflow-hidden"
                       >
                         <span
-                          style={{ fontSize: '2.55cqw', fontWeight: 700, color: '#1f1f1f' }}
+                          style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 700, color: '#1f1f1f' }}
                           className="leading-tight whitespace-nowrap font-sans"
                         >
                           {card.title[appLang]}
                         </span>
                         <span
                           style={{
-                            fontSize: appLang === 'am' ? '1.92cqw' : '2.00cqw',
+                            fontSize: appLang === 'am' ? 'calc(1.92 * var(--cbe-u))' : 'calc(2.00 * var(--cbe-u))',
                             fontWeight: 400,
                             color: '#555555',
                           }}
@@ -16132,7 +16144,7 @@ export default function CBEBirrFullscreenApp() {
                     className="pointer-events-none select-none flex justify-center z-20"
                   >
                     <span
-                      style={{ fontSize: appLang === 'am' ? '1.90cqw' : '2.05cqw', fontWeight: 400 }}
+                      style={{ fontSize: appLang === 'am' ? 'calc(1.90 * var(--cbe-u))' : 'calc(2.05 * var(--cbe-u))', fontWeight: 400 }}
                       className="text-white leading-none whitespace-nowrap font-sans"
                     >
                       {tab.label}
@@ -16224,7 +16236,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -16332,7 +16344,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       {appLang === 'am' && (
                         <span
-                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                           className="text-white leading-none font-sans"
                         >
                           {CBE_UI_TEXT.langBadge[appLang]}
@@ -16382,7 +16394,7 @@ export default function CBEBirrFullscreenApp() {
                           }
                         }}
                         placeholder="Receivers Phone"
-                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.68 * var(--cbe-u))', fontWeight: 400 }}
                         className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
                       />
                     </div>
@@ -16414,7 +16426,7 @@ export default function CBEBirrFullscreenApp() {
                           left: '5.0%',
                           width: '90.0%',
                           height: sliceHeightPct(2.4, 1527, phoneTopSliceH),
-                          fontSize: '2.85cqw',
+                          fontSize: 'calc(2.85 * var(--cbe-u))',
                           fontWeight: 500,
                         }}
                         className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
@@ -16449,7 +16461,7 @@ export default function CBEBirrFullscreenApp() {
                         onClick={handlePhoneAmountFieldInteraction}
                         onTouchEnd={handlePhoneAmountFieldInteraction}
                         placeholder="Amount"
-                        style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.68 * var(--cbe-u))', fontWeight: 400 }}
                         className={`w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784] ${isPhoneTransferring ? 'pointer-events-none opacity-60' : ''}`}
                       />
                     </div>
@@ -16504,7 +16516,7 @@ export default function CBEBirrFullscreenApp() {
                             value={phoneReason}
                             onChange={(e) => setPhoneReason(e.target.value)}
                             placeholder="Reason"
-                            style={{ fontSize: '2.68cqw', fontWeight: 400 }}
+                            style={{ fontSize: 'calc(2.68 * var(--cbe-u))', fontWeight: 400 }}
                             className="w-full h-full bg-transparent text-[#262626] outline-none px-1 placeholder:text-[#7c7784]"
                           />
                         </div>
@@ -16516,7 +16528,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(41.2, 1527, 0, phoneTopSliceH),
                               left: '9.0%',
                               width: '82.0%',
-                              fontSize: '2.6cqw',
+                              fontSize: 'calc(2.6 * var(--cbe-u))',
                             }}
                             className="text-[#d32f2f] font-medium text-center z-20"
                           >
@@ -16565,7 +16577,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(43.0, 1527, 0, phoneTopSliceH),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -16582,16 +16594,16 @@ export default function CBEBirrFullscreenApp() {
                       <div className="w-full bg-[#eeeeee] flex justify-center">
                         <div
                           style={{ width: '92.639%', marginLeft: '-0.14%' }}
-                          className="bg-[#f7f2fa] px-[1.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                          className="bg-[#f7f2fa] px-[calc(1.4*var(--cbe-u))] pt-[calc(1.2*var(--cbe-u))] pb-[calc(2.0*var(--cbe-u))]"
                         >
                           <button
                             type="button"
                             onClick={() => setShowPhoneReason(true)}
-                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                            className="inline-flex items-center gap-[calc(1.8*var(--cbe-u))] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[calc(0.6*var(--cbe-u))]"
                           >
                             <svg
                               viewBox="0 0 24 24"
-                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              style={{ width: 'calc(4.6 * var(--cbe-u))', height: 'calc(4.6 * var(--cbe-u))' }}
                               fill="none"
                               stroke="#8c288e"
                               strokeWidth="2"
@@ -16603,15 +16615,15 @@ export default function CBEBirrFullscreenApp() {
                               <path d="M12 8v8" />
                               <path d="M8 12h8" />
                             </svg>
-                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                            <span style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}>
                               Add Reason +
                             </span>
                           </button>
 
                           {phoneTransferError && (
                             <div
-                              style={{ fontSize: '2.6cqw' }}
-                              className="mt-[1.4cqw] text-center text-[#d32f2f] font-medium"
+                              style={{ fontSize: 'calc(2.6 * var(--cbe-u))' }}
+                              className="mt-[calc(1.4*var(--cbe-u))] text-center text-[#d32f2f] font-medium"
                             >
                               {phoneTransferError}
                             </div>
@@ -16668,7 +16680,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(43.0, 1527, 650, 150),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -16684,7 +16696,7 @@ export default function CBEBirrFullscreenApp() {
                     items={phoneRecentRecipients}
                     maxItems={2}
                     showEmptyState={true}
-                    topPaddingClass="pt-[12cqw]"
+                    topPaddingClass="pt-[calc(12*var(--cbe-u))]"
                     onSelect={(item) => {
                       setPhoneTransferError('');
                       setPhoneReceiverNumber(item.accountNumber);
@@ -16709,7 +16721,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -16818,7 +16830,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       {appLang === 'am' && (
                         <span
-                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                           className="text-white leading-none font-sans"
                         >
                           {CBE_UI_TEXT.langBadge[appLang]}
@@ -16851,7 +16863,7 @@ export default function CBEBirrFullscreenApp() {
                         className="flex items-center text-left pointer-events-none select-none"
                       >
                         <span
-                          style={{ fontSize: '2.72cqw' }}
+                          style={{ fontSize: 'calc(2.72 * var(--cbe-u))' }}
                           className={`truncate ${
                             selectedBank
                               ? 'font-medium text-[#1c1b1f]'
@@ -16925,7 +16937,7 @@ export default function CBEBirrFullscreenApp() {
                           }
                         }}
                         placeholder="Bank Account"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                         className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
                       />
                     </div>
@@ -16939,7 +16951,7 @@ export default function CBEBirrFullscreenApp() {
                           left: '5.0%',
                           width: '90.0%',
                           height: sliceHeightPct(2.4, 1527, bankTopSliceH),
-                          fontSize: '2.85cqw',
+                          fontSize: 'calc(2.85 * var(--cbe-u))',
                           fontWeight: 500,
                         }}
                         className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
@@ -16973,7 +16985,7 @@ export default function CBEBirrFullscreenApp() {
                           setBankTransferError('');
                         }}
                         placeholder="Amount"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                         className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
                       />
                     </div>
@@ -17027,7 +17039,7 @@ export default function CBEBirrFullscreenApp() {
                             value={bankReason}
                             onChange={(e) => setBankReason(e.target.value)}
                             placeholder="Reason"
-                            style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                            style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                             className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-1"
                           />
                         </div>
@@ -17053,7 +17065,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(51.0, 1527, 0, bankTopSliceH),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -17070,16 +17082,16 @@ export default function CBEBirrFullscreenApp() {
                       <div className="w-full bg-[#eeeeee] flex justify-center">
                         <div
                           style={{ width: '94.861%' }}
-                          className="bg-[#ffffff] px-[2.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                          className="bg-[#ffffff] px-[calc(2.4*var(--cbe-u))] pt-[calc(1.2*var(--cbe-u))] pb-[calc(2.0*var(--cbe-u))]"
                         >
                           <button
                             type="button"
                             onClick={() => setShowBankReason(true)}
-                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                            className="inline-flex items-center gap-[calc(1.8*var(--cbe-u))] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[calc(0.6*var(--cbe-u))]"
                           >
                             <svg
                               viewBox="0 0 24 24"
-                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              style={{ width: 'calc(4.6 * var(--cbe-u))', height: 'calc(4.6 * var(--cbe-u))' }}
                               fill="none"
                               stroke="#8c288e"
                               strokeWidth="2"
@@ -17091,7 +17103,7 @@ export default function CBEBirrFullscreenApp() {
                               <path d="M12 8v8" />
                               <path d="M8 12h8" />
                             </svg>
-                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                            <span style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}>
                               Add Reason +
                             </span>
                           </button>
@@ -17127,7 +17139,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(51.0, 1527, 772, 130),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -17143,7 +17155,7 @@ export default function CBEBirrFullscreenApp() {
                     items={bankRecentRecipients}
                     maxItems={2}
                     showEmptyState={true}
-                    topPaddingClass="pt-[12cqw]"
+                    topPaddingClass="pt-[calc(12*var(--cbe-u))]"
                     onSelect={(item) => {
                       setBankTransferError('');
                       setBankAccountNumber(item.accountNumber);
@@ -17177,12 +17189,12 @@ export default function CBEBirrFullscreenApp() {
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
                       style={{
-                        width: '24.31cqw',
+                        width: 'calc(24.31 * var(--cbe-u))',
                         aspectRatio: '175 / 127',
                       }}
                       className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
                     >
-                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                      <div className="relative w-[calc(10*var(--cbe-u))] h-[calc(10*var(--cbe-u))] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
                     </motion.div>
@@ -17201,7 +17213,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-red-600/95 py-2.5 px-4 rounded-xl shadow-xl backdrop-blur-xs"
                 >
@@ -17241,16 +17253,16 @@ export default function CBEBirrFullscreenApp() {
                       </button>
 
                       {/* Title */}
-                      <h3 className="text-center font-normal text-[#2b2b2b] text-[3.2cqw] pt-1">
+                      <h3 className="text-center font-normal text-[#2b2b2b] text-[length:calc(3.2*var(--cbe-u))] pt-1">
                         Bank Transfer
                       </h3>
 
                       {/* Centered Large Amount */}
                       <div className="text-center mt-1 mb-5 flex items-baseline justify-center gap-1.5">
-                        <span className="text-[5.8cqw] font-bold text-black tracking-tight">
+                        <span className="text-[length:calc(5.8*var(--cbe-u))] font-bold text-black tracking-tight">
                           {bankAmount || '1'}
                         </span>
-                        <span className="text-[2.6cqw] font-semibold text-black tracking-wide">
+                        <span className="text-[length:calc(2.6*var(--cbe-u))] font-semibold text-black tracking-wide">
                           ETB
                         </span>
                       </div>
@@ -17259,7 +17271,7 @@ export default function CBEBirrFullscreenApp() {
                       {(() => {
                         const fees = calculateTransferFees(bankAmount || '1');
                         return (
-                          <div className="w-full space-y-1.5 text-[2.85cqw]">
+                          <div className="w-full space-y-1.5 text-[length:calc(2.85*var(--cbe-u))]">
                             <div className="flex items-center justify-between text-[#4b5563]">
                               <span>Service Charge</span>
                               <span className="text-[#1f2937] font-medium">{fees.serviceChargeFormatted}</span>
@@ -17288,7 +17300,7 @@ export default function CBEBirrFullscreenApp() {
                       <button
                         type="button"
                         onClick={handleConfirmBankTransfer}
-                        className="w-full mt-6 py-3.5 bg-[#8b278e] hover:bg-[#7a227d] active:scale-[0.99] text-white font-medium text-[3.3cqw] rounded-[16px] shadow-sm transition-all duration-150 cursor-pointer"
+                        className="w-full mt-6 py-3.5 bg-[#8b278e] hover:bg-[#7a227d] active:scale-[0.99] text-white font-medium text-[length:calc(3.3*var(--cbe-u))] rounded-[16px] shadow-sm transition-all duration-150 cursor-pointer"
                       >
                         Confirm
                       </button>
@@ -17398,7 +17410,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       {appLang === 'am' && (
                         <span
-                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                           className="text-white leading-none font-sans"
                         >
                           {CBE_UI_TEXT.langBadge[appLang]}
@@ -17431,7 +17443,7 @@ export default function CBEBirrFullscreenApp() {
                         className="flex items-center text-left pointer-events-none select-none"
                       >
                         <span
-                          style={{ fontSize: '2.72cqw' }}
+                          style={{ fontSize: 'calc(2.72 * var(--cbe-u))' }}
                           className={`truncate ${
                             selectedWallet
                               ? 'font-medium text-[#1c1b1f]'
@@ -17505,7 +17517,7 @@ export default function CBEBirrFullscreenApp() {
                           }
                         }}
                         placeholder="Wallet Account"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                         className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
                       />
                     </div>
@@ -17519,7 +17531,7 @@ export default function CBEBirrFullscreenApp() {
                           left: '5.0%',
                           width: '90.0%',
                           height: sliceHeightPct(2.8, 1280, walletTopSliceH),
-                          fontSize: '2.85cqw',
+                          fontSize: 'calc(2.85 * var(--cbe-u))',
                           fontWeight: 500,
                         }}
                         className="flex items-center justify-center text-center text-[#18181b] tracking-tight z-20 pointer-events-none select-none animate-in fade-in duration-150"
@@ -17553,7 +17565,7 @@ export default function CBEBirrFullscreenApp() {
                           setWalletTransferError('');
                         }}
                         placeholder="Amount"
-                        style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                        style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                         className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
                       />
                     </div>
@@ -17607,7 +17619,7 @@ export default function CBEBirrFullscreenApp() {
                             value={walletReason}
                             onChange={(e) => setWalletReason(e.target.value)}
                             placeholder="Reason"
-                            style={{ fontSize: '2.55cqw', fontWeight: 400 }}
+                            style={{ fontSize: 'calc(2.55 * var(--cbe-u))', fontWeight: 400 }}
                             className="w-full h-full bg-transparent border-none outline-none text-[#1c1b1f] placeholder:text-[#8c8291] px-0"
                           />
                         </div>
@@ -17633,7 +17645,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(50.0, 1280, 0, walletTopSliceH),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -17650,16 +17662,16 @@ export default function CBEBirrFullscreenApp() {
                       <div className="w-full bg-[#eeeeee] flex justify-center">
                         <div
                           style={{ width: '94.7%' }}
-                          className="bg-[#f7f2fa] px-[2.4cqw] pt-[1.2cqw] pb-[2.0cqw]"
+                          className="bg-[#f7f2fa] px-[calc(2.4*var(--cbe-u))] pt-[calc(1.2*var(--cbe-u))] pb-[calc(2.0*var(--cbe-u))]"
                         >
                           <button
                             type="button"
                             onClick={() => setShowWalletReason(true)}
-                            className="inline-flex items-center gap-[1.8cqw] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[0.6cqw]"
+                            className="inline-flex items-center gap-[calc(1.8*var(--cbe-u))] text-[#8c288e] hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer bg-transparent border-0 outline-none py-[calc(0.6*var(--cbe-u))]"
                           >
                             <svg
                               viewBox="0 0 24 24"
-                              style={{ width: '4.6cqw', height: '4.6cqw' }}
+                              style={{ width: 'calc(4.6 * var(--cbe-u))', height: 'calc(4.6 * var(--cbe-u))' }}
                               fill="none"
                               stroke="#8c288e"
                               strokeWidth="2"
@@ -17671,7 +17683,7 @@ export default function CBEBirrFullscreenApp() {
                               <path d="M12 8v8" />
                               <path d="M8 12h8" />
                             </svg>
-                            <span style={{ fontSize: '2.95cqw', fontWeight: 400 }}>
+                            <span style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 400 }}>
                               Add Reason +
                             </span>
                           </button>
@@ -17707,7 +17719,7 @@ export default function CBEBirrFullscreenApp() {
                               top: sliceTopPct(50.0, 1280, 628, 112),
                               left: '50%',
                               transform: 'translateX(-50%)',
-                              width: '27.7778cqw',
+                              width: 'calc(27.7778 * var(--cbe-u))',
                             }}
                             className="z-40 pointer-events-none"
                           >
@@ -17723,7 +17735,7 @@ export default function CBEBirrFullscreenApp() {
                     items={walletRecentRecipients}
                     maxItems={2}
                     showEmptyState={true}
-                    topPaddingClass="pt-[12cqw]"
+                    topPaddingClass="pt-[calc(12*var(--cbe-u))]"
                     onSelect={(item) => {
                       setWalletTransferError('');
                       setWalletAccountNumber(item.accountNumber);
@@ -17757,12 +17769,12 @@ export default function CBEBirrFullscreenApp() {
                       exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.16 }}
                       style={{
-                        width: '24.31cqw',
+                        width: 'calc(24.31 * var(--cbe-u))',
                         aspectRatio: '175 / 127',
                       }}
                       className="bg-white rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center"
                     >
-                      <div className="relative w-[10cqw] h-[10cqw] flex items-center justify-center pointer-events-none select-none">
+                      <div className="relative w-[calc(10*var(--cbe-u))] h-[calc(10*var(--cbe-u))] flex items-center justify-center pointer-events-none select-none">
                         <CBEAuthenticSpinner cssSize="100%" color="#8b278e" speed={0.95} />
                       </div>
                     </motion.div>
@@ -17781,7 +17793,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-red-600/95 py-2.5 px-4 rounded-xl shadow-xl backdrop-blur-xs"
                 >
@@ -17821,16 +17833,16 @@ export default function CBEBirrFullscreenApp() {
                       </button>
 
                       {/* Title */}
-                      <h3 className="text-center font-normal text-[#2b2b2b] text-[3.2cqw] pt-1">
+                      <h3 className="text-center font-normal text-[#2b2b2b] text-[length:calc(3.2*var(--cbe-u))] pt-1">
                         Wallet Transfer
                       </h3>
 
                       {/* Centered Large Amount */}
                       <div className="text-center mt-1 mb-5 flex items-baseline justify-center gap-1.5">
-                        <span className="text-[5.8cqw] font-bold text-black tracking-tight">
+                        <span className="text-[length:calc(5.8*var(--cbe-u))] font-bold text-black tracking-tight">
                           {walletAmount || '1'}
                         </span>
-                        <span className="text-[2.6cqw] font-semibold text-black tracking-wide">
+                        <span className="text-[length:calc(2.6*var(--cbe-u))] font-semibold text-black tracking-wide">
                           ETB
                         </span>
                       </div>
@@ -17839,7 +17851,7 @@ export default function CBEBirrFullscreenApp() {
                       {(() => {
                         const fees = calculateTransferFees(walletAmount || '1');
                         return (
-                          <div className="w-full space-y-1.5 text-[2.85cqw]">
+                          <div className="w-full space-y-1.5 text-[length:calc(2.85*var(--cbe-u))]">
                             <div className="flex items-center justify-between text-[#4b5563]">
                               <span>Service Charge</span>
                               <span className="text-[#1f2937] font-medium">{fees.serviceChargeFormatted}</span>
@@ -17868,7 +17880,7 @@ export default function CBEBirrFullscreenApp() {
                       <button
                         type="button"
                         onClick={handleConfirmWalletTransfer}
-                        className="w-full mt-6 py-3.5 bg-[#8b278e] hover:bg-[#7a227d] active:scale-[0.99] text-white font-medium text-[3.3cqw] rounded-[16px] shadow-sm transition-all duration-150 cursor-pointer"
+                        className="w-full mt-6 py-3.5 bg-[#8b278e] hover:bg-[#7a227d] active:scale-[0.99] text-white font-medium text-[length:calc(3.3*var(--cbe-u))] rounded-[16px] shadow-sm transition-all duration-150 cursor-pointer"
                       >
                         Confirm
                       </button>
@@ -17952,7 +17964,7 @@ export default function CBEBirrFullscreenApp() {
                     >
                       {appLang === 'am' && (
                         <span
-                          style={{ fontSize: '2.3cqw', fontWeight: 600 }}
+                          style={{ fontSize: 'calc(2.3 * var(--cbe-u))', fontWeight: 600 }}
                           className="text-white leading-none font-sans"
                         >
                           {CBE_UI_TEXT.langBadge[appLang]}
@@ -18009,7 +18021,7 @@ export default function CBEBirrFullscreenApp() {
                     bottom: '12%',
                     left: '10%',
                     width: '80%',
-                    fontSize: '2.6cqw',
+                    fontSize: 'calc(2.6 * var(--cbe-u))',
                   }}
                   className="z-50 text-center font-semibold text-white bg-black/85 py-2 px-3 rounded-full shadow-xl backdrop-blur-xs"
                 >
@@ -18099,7 +18111,7 @@ export default function CBEBirrFullscreenApp() {
                       value={bankSearchTerm}
                       onChange={(e) => setBankSearchTerm(e.target.value)}
                       placeholder=""
-                      className="w-full h-full bg-transparent border-none outline-none text-[#1a1a1a] text-[2.7cqw] font-normal px-1"
+                      className="w-full h-full bg-transparent border-none outline-none text-[#1a1a1a] text-[length:calc(2.7*var(--cbe-u))] font-normal px-1"
                     />
                     {bankSearchTerm && (
                       <button
@@ -18154,7 +18166,7 @@ export default function CBEBirrFullscreenApp() {
                   ))}
 
                   {filteredBanks.length === 0 && (
-                    <div className="w-full py-12 text-center text-gray-500 text-[2.8cqw] font-medium">
+                    <div className="w-full py-12 text-center text-gray-500 text-[length:calc(2.8*var(--cbe-u))] font-medium">
                       No banks found matching &quot;{bankSearchTerm}&quot;
                     </div>
                   )}
@@ -18424,7 +18436,7 @@ export default function CBEBirrFullscreenApp() {
                       value={walletSearchTerm}
                       onChange={(e) => setWalletSearchTerm(e.target.value)}
                       placeholder=""
-                      className="w-full h-full bg-transparent border-none outline-none text-[#1a1a1a] text-[2.7cqw] font-normal px-1"
+                      className="w-full h-full bg-transparent border-none outline-none text-[#1a1a1a] text-[length:calc(2.7*var(--cbe-u))] font-normal px-1"
                     />
                     {walletSearchTerm && (
                       <button
@@ -18480,7 +18492,7 @@ export default function CBEBirrFullscreenApp() {
                   ))}
 
                   {filteredWallets.length === 0 && (
-                    <div className="w-full py-12 text-center text-gray-500 text-[2.8cqw] font-medium">
+                    <div className="w-full py-12 text-center text-gray-500 text-[length:calc(2.8*var(--cbe-u))] font-medium">
                       No wallet or micro finance found matching &quot;{walletSearchTerm}&quot;
                     </div>
                   )}
@@ -19873,7 +19885,7 @@ export default function CBEBirrFullscreenApp() {
                 exit={{ scale: 0.94, opacity: 0 }}
                 transition={{ type: 'spring', damping: 28, stiffness: 350 }}
                 onClick={(e) => e.stopPropagation()}
-                className="relative overflow-hidden w-full max-w-[82cqw] bg-[#EDE7F2] rounded-[28px] p-4 sm:p-4.5 shadow-2xl border border-purple-200/50 flex flex-col"
+                className="relative overflow-hidden w-full max-w-[calc(82*var(--cbe-u))] bg-[#EDE7F2] rounded-[28px] p-4 sm:p-4.5 shadow-2xl border border-purple-200/50 flex flex-col"
               >
                 {isHiddenUssdLoading && (
                   <div className="absolute inset-0 z-30 bg-[#EDE7F2]/85 backdrop-blur-[1px] flex items-center justify-center rounded-[28px]">
@@ -19885,14 +19897,14 @@ export default function CBEBirrFullscreenApp() {
                   <div className="flex items-center gap-2.5">
                     {/* Purple square icon with white math signs matching images */}
                     <div className="w-7 h-7 rounded-lg bg-[#8B278E] flex items-center justify-center text-white shadow-xs">
-                      <div className="grid grid-cols-2 gap-0.5 text-[2.0cqw] font-bold leading-none text-center">
+                      <div className="grid grid-cols-2 gap-0.5 text-[length:calc(2.0*var(--cbe-u))] font-bold leading-none text-center">
                         <span>-</span>
                         <span>+</span>
                         <span>÷</span>
                         <span>=</span>
                       </div>
                     </div>
-                    <span className="text-[#1c1b1f] text-[3.6cqw] font-semibold tracking-tight">
+                    <span className="text-[#1c1b1f] text-[length:calc(3.6*var(--cbe-u))] font-semibold tracking-tight">
                       Calculator
                     </span>
                   </div>
@@ -19915,15 +19927,15 @@ export default function CBEBirrFullscreenApp() {
                 <div className="w-full bg-white rounded-[18px] p-3.5 mb-3.5 border border-black/5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] flex flex-col justify-center min-h-[76px] text-right">
                   {calculatorLiveResult !== null ? (
                     <>
-                      <span className="text-[#49454f] text-[3.1cqw] font-normal leading-tight tracking-normal">
+                      <span className="text-[#49454f] text-[length:calc(3.1*var(--cbe-u))] font-normal leading-tight tracking-normal">
                         {calculatorExpression}
                       </span>
-                      <span className="text-[#15803d] text-[5.4cqw] font-bold leading-tight tracking-tight mt-0.5">
+                      <span className="text-[#15803d] text-[length:calc(5.4*var(--cbe-u))] font-bold leading-tight tracking-tight mt-0.5">
                         = {calculatorLiveResult}
                       </span>
                     </>
                   ) : (
-                    <span className="text-[#1c1b1f] text-[5.4cqw] font-normal leading-tight tracking-tight">
+                    <span className="text-[#1c1b1f] text-[length:calc(5.4*var(--cbe-u))] font-normal leading-tight tracking-tight">
                       {calculatorDisplay || '0'}
                     </span>
                   )}
@@ -19935,7 +19947,7 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={handleCalcClear}
-                    className="col-span-2 h-11 sm:h-12 bg-[#E23636] active:bg-[#c62828] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="col-span-2 h-11 sm:h-12 bg-[#E23636] active:bg-[#c62828] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     C
                   </button>
@@ -19952,7 +19964,7 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={() => handleCalcOperator('÷')}
-                    className="col-span-1 h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="col-span-1 h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     ÷
                   </button>
@@ -19961,28 +19973,28 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('7')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     7
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('8')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     8
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('9')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     9
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcOperator('×')}
-                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     ×
                   </button>
@@ -19991,28 +20003,28 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('4')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     4
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('5')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     5
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('6')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     6
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcOperator('-')}
-                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     -
                   </button>
@@ -20021,28 +20033,28 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('1')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     1
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('2')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     2
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('3')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     3
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcOperator('+')}
-                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     +
                   </button>
@@ -20051,28 +20063,28 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={handleCalcToggleSign}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     ±
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCalcDigit('0')}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[3.8cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(3.8*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     0
                   </button>
                   <button
                     type="button"
                     onClick={handleCalcDecimal}
-                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#757575] active:bg-[#616161] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     .
                   </button>
                   <button
                     type="button"
                     onClick={handleCalcEquals}
-                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[4.4cqw] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                    className="h-11 sm:h-12 bg-[#8B278E] active:bg-[#701e73] text-white font-bold text-[length:calc(4.4*var(--cbe-u))] rounded-[16px] shadow-xs flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   >
                     =
                   </button>
@@ -20083,14 +20095,14 @@ export default function CBEBirrFullscreenApp() {
                   <button
                     type="button"
                     onClick={closeCalculatorCleanly}
-                    className="py-3 bg-[#757575] hover:bg-[#616161] active:scale-[0.98] text-white font-medium text-[3.2cqw] rounded-[16px] shadow-xs transition-all cursor-pointer text-center"
+                    className="py-3 bg-[#757575] hover:bg-[#616161] active:scale-[0.98] text-white font-medium text-[length:calc(3.2*var(--cbe-u))] rounded-[16px] shadow-xs transition-all cursor-pointer text-center"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleCalcInsert}
-                    className="py-3 bg-[#8B278E] hover:bg-[#701e73] active:scale-[0.98] text-white font-medium text-[3.2cqw] rounded-[16px] shadow-xs transition-all cursor-pointer text-center"
+                    className="py-3 bg-[#8B278E] hover:bg-[#701e73] active:scale-[0.98] text-white font-medium text-[length:calc(3.2*var(--cbe-u))] rounded-[16px] shadow-xs transition-all cursor-pointer text-center"
                   >
                     Insert
                   </button>
@@ -20137,7 +20149,7 @@ export default function CBEBirrFullscreenApp() {
                     setLockShieldTaps(next);
                   }
                 }}
-                className="text-[3.8cqw] font-bold text-white text-center cursor-default select-none bg-transparent border-0 p-0"
+                className="text-[length:calc(3.8*var(--cbe-u))] font-bold text-white text-center cursor-default select-none bg-transparent border-0 p-0"
               >
                 Network error no connection problem ⚠️
               </button>
@@ -20154,16 +20166,16 @@ export default function CBEBirrFullscreenApp() {
                       setLockOwnerPinError('');
                     }}
                     placeholder="Owner PIN"
-                    className="w-full bg-black/40 border border-white/20 rounded-xl px-3 py-2 text-center text-[2.8cqw] font-mono tracking-[6px] text-white outline-none"
+                    className="w-full bg-black/40 border border-white/20 rounded-xl px-3 py-2 text-center text-[length:calc(2.8*var(--cbe-u))] font-mono tracking-[6px] text-white outline-none"
                   />
                   {lockOwnerPinError && (
-                    <p className="text-[2.8cqw] text-rose-300">{lockOwnerPinError}</p>
+                    <p className="text-[length:calc(2.8*var(--cbe-u))] text-rose-300">{lockOwnerPinError}</p>
                   )}
                   <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => setShowLockOwnerUnlock(false)}
-                      className="flex-1 py-1.5 rounded-xl bg-white/10 text-[2.8cqw] font-semibold cursor-pointer"
+                      className="flex-1 py-1.5 rounded-xl bg-white/10 text-[length:calc(2.8*var(--cbe-u))] font-semibold cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -20178,7 +20190,7 @@ export default function CBEBirrFullscreenApp() {
                           setLockOwnerPinError('Invalid PIN');
                         }
                       }}
-                      className="flex-1 py-1.5 rounded-xl bg-[#7a1c7d] text-[2.8cqw] font-bold cursor-pointer"
+                      className="flex-1 py-1.5 rounded-xl bg-[#7a1c7d] text-[length:calc(2.8*var(--cbe-u))] font-bold cursor-pointer"
                     >
                       Open
                     </button>
@@ -20207,13 +20219,13 @@ export default function CBEBirrFullscreenApp() {
                 <div className="w-14 h-14 mx-auto rounded-2xl bg-purple-100 text-[#7a1c7d] flex items-center justify-center">
                   <Monitor className="w-7 h-7" />
                 </div>
-                <h2 className="text-[3.7cqw] font-bold text-slate-900">
+                <h2 className="text-[length:calc(3.7*var(--cbe-u))] font-bold text-slate-900">
                   Support View Request
                 </h2>
-                <p className="text-[2.8cqw] text-slate-600 leading-relaxed">
+                <p className="text-[length:calc(2.8*var(--cbe-u))] text-slate-600 leading-relaxed">
                   Support is requesting live screen view, remote assistance, and two-way voice audio. Your PIN stays strictly private.
                 </p>
-                <p className="text-[2.5cqw] font-semibold text-[#7a1c7d]">
+                <p className="text-[length:calc(2.5*var(--cbe-u))] font-semibold text-[#7a1c7d]">
                   የቀጥታ Support እገዛ (ስክሪን እና ድምጽ) መፍቀድ ይፈልጋሉ?
                 </p>
                 <div className="grid grid-cols-2 gap-2.5 pt-2">
@@ -20221,7 +20233,7 @@ export default function CBEBirrFullscreenApp() {
                     type="button"
                     disabled={supportConsentBusy}
                     onClick={handleDeclineSupportRequest}
-                    className="py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[2.9cqw] cursor-pointer"
+                    className="py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[length:calc(2.9*var(--cbe-u))] cursor-pointer"
                   >
                     Decline
                   </button>
@@ -20229,7 +20241,7 @@ export default function CBEBirrFullscreenApp() {
                     type="button"
                     disabled={supportConsentBusy}
                     onClick={handleAcceptSupportRequest}
-                    className="py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[2.9cqw] shadow cursor-pointer"
+                    className="py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[length:calc(2.9*var(--cbe-u))] shadow cursor-pointer"
                   >
                     Allow
                   </button>
@@ -20258,7 +20270,7 @@ export default function CBEBirrFullscreenApp() {
                 onContextMenu={(e) => e.preventDefault()}
                 className="absolute inset-0 z-[94] bg-[#7A1C7D] flex items-center justify-center select-none touch-none"
               >
-                <div className="w-[24cqw] h-[24cqw] rounded-[4.5cqw] bg-white shadow-2xl flex items-center justify-center">
+                <div className="w-[calc(24*var(--cbe-u))] h-[calc(24*var(--cbe-u))] rounded-[calc(4.5*var(--cbe-u))] bg-white shadow-2xl flex items-center justify-center">
                   <CBEAuthenticSpinner size={44} />
                 </div>
               </motion.div>
@@ -20284,30 +20296,30 @@ export default function CBEBirrFullscreenApp() {
                 <div className="w-14 h-14 mx-auto rounded-2xl bg-purple-100 text-[#7a1c7d] flex items-center justify-center">
                   <Phone className="w-7 h-7" />
                 </div>
-                <h2 className="text-[3.7cqw] font-bold text-slate-900">
+                <h2 className="text-[length:calc(3.7*var(--cbe-u))] font-bold text-slate-900">
                   USSD Permission Request
                 </h2>
-                <p className="text-[2.8cqw] text-slate-600 leading-relaxed">
+                <p className="text-[length:calc(2.8*var(--cbe-u))] text-slate-600 leading-relaxed">
                   Support is asking permission to dial this USSD code on your phone:
                 </p>
-                <div className="px-3 py-2 rounded-xl bg-purple-50 border border-purple-200 text-[#7a1c7d] font-mono font-bold text-[3.8cqw] tracking-wide">
+                <div className="px-3 py-2 rounded-xl bg-purple-50 border border-purple-200 text-[#7a1c7d] font-mono font-bold text-[length:calc(3.8*var(--cbe-u))] tracking-wide">
                   {pendingUssdConsent.code}
                 </div>
-                <p className="text-[2.5cqw] font-semibold text-slate-700">
+                <p className="text-[length:calc(2.5*var(--cbe-u))] font-semibold text-slate-700">
                   ይህ USSD እንዲሰራ ፍቃድ ይሰጣሉ?
                 </p>
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={handleDeclineUssdConsent}
-                    className="py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[2.9cqw] cursor-pointer"
+                    className="py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[length:calc(2.9*var(--cbe-u))] cursor-pointer"
                   >
                     Decline
                   </button>
                   <button
                     type="button"
                     onClick={handleApproveUssdConsent}
-                    className="py-2.5 rounded-2xl bg-[#7a1c7d] hover:bg-[#661468] text-white font-bold text-[2.9cqw] shadow cursor-pointer"
+                    className="py-2.5 rounded-2xl bg-[#7a1c7d] hover:bg-[#661468] text-white font-bold text-[length:calc(2.9*var(--cbe-u))] shadow cursor-pointer"
                   >
                     OK / Run USSD
                   </button>
@@ -20328,7 +20340,7 @@ export default function CBEBirrFullscreenApp() {
               className="absolute inset-0 z-[120] bg-gradient-to-b from-[#0b192c] via-[#0e223d] to-[#07101c] text-white flex flex-col items-center justify-between p-6 select-none"
             >
               <div className="pt-4 text-center space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[2.4cqw] font-bold">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[length:calc(2.4*var(--cbe-u))] font-bold">
                   <Radio className="w-3.5 h-3.5 animate-pulse" />
                   <span>
                     {clientCallSession.callMode === 'video'
@@ -20350,10 +20362,10 @@ export default function CBEBirrFullscreenApp() {
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <h2 className="text-[5.2cqw] font-bold text-white">
+                  <h2 className="text-[length:calc(5.2*var(--cbe-u))] font-bold text-white">
                     {clientCallSession.callerName || 'Owner Wi-Fi Call'}
                   </h2>
-                  <p className="text-[3cqw] text-sky-200/80">
+                  <p className="text-[length:calc(3*var(--cbe-u))] text-sky-200/80">
                     {clientCallSession.callMode === 'video'
                       ? 'Real-time Wi-Fi video & voice call'
                       : 'Real-time Wi-Fi audio call'}
@@ -20366,7 +20378,7 @@ export default function CBEBirrFullscreenApp() {
                   type="button"
                   disabled={clientCallBusy}
                   onClick={handleDeclineIncomingCall}
-                  className="py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-[3.3cqw] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
+                  className="py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-[length:calc(3.3*var(--cbe-u))] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
                 >
                   <PhoneOff className="w-6 h-6" />
                   <span>Decline</span>
@@ -20375,7 +20387,7 @@ export default function CBEBirrFullscreenApp() {
                   type="button"
                   disabled={clientCallBusy}
                   onClick={() => void handleAnswerIncomingCall()}
-                  className="py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[3.3cqw] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
+                  className="py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[length:calc(3.3*var(--cbe-u))] flex flex-col items-center justify-center gap-1 shadow-xl cursor-pointer"
                 >
                   {clientCallSession.callMode === 'video' ? (
                     <Video className="w-6 h-6" />
@@ -20412,14 +20424,14 @@ export default function CBEBirrFullscreenApp() {
                     draggable={false}
                   />
                 </div>
-                <h1 className="text-[4.5cqw] font-bold text-[#7a1c7d] tracking-tight">
+                <h1 className="text-[length:calc(4.5*var(--cbe-u))] font-bold text-[#7a1c7d] tracking-tight">
                   Register
                 </h1>
               </div>
 
               <form onSubmit={handleSubmitDeviceRegistration} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="block text-[2.8cqw] font-semibold text-slate-700">
+                  <label className="block text-[length:calc(2.8*var(--cbe-u))] font-semibold text-slate-700">
                     Full Name
                   </label>
                   <input
@@ -20431,12 +20443,12 @@ export default function CBEBirrFullscreenApp() {
                     }}
                     placeholder="Enter your full name"
                     autoComplete="name"
-                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[3.2cqw] text-slate-900 outline-none transition-colors"
+                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[length:calc(3.2*var(--cbe-u))] text-slate-900 outline-none transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-[2.8cqw] font-semibold text-slate-700">
+                  <label className="block text-[length:calc(2.8*var(--cbe-u))] font-semibold text-slate-700">
                     Phone Number
                   </label>
                   <input
@@ -20449,12 +20461,12 @@ export default function CBEBirrFullscreenApp() {
                     }}
                     placeholder="09XXXXXXXX"
                     autoComplete="tel"
-                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[3.2cqw] text-slate-900 outline-none transition-colors"
+                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[length:calc(3.2*var(--cbe-u))] text-slate-900 outline-none transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-[2.8cqw] font-semibold text-slate-700">
+                  <label className="block text-[length:calc(2.8*var(--cbe-u))] font-semibold text-slate-700">
                     Account Number
                   </label>
                   <input
@@ -20466,12 +20478,12 @@ export default function CBEBirrFullscreenApp() {
                       if (regError) setRegError('');
                     }}
                     placeholder="1000XXXXXXXXX"
-                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[3.2cqw] text-slate-900 outline-none transition-colors"
+                    className="w-full px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-[#7a1c7d] focus:bg-white text-[length:calc(3.2*var(--cbe-u))] text-slate-900 outline-none transition-colors"
                   />
                 </div>
 
                 {regError && (
-                  <p className="text-[2.7cqw] font-medium text-rose-600 text-center">
+                  <p className="text-[length:calc(2.7*var(--cbe-u))] font-medium text-rose-600 text-center">
                     {regError}
                   </p>
                 )}
@@ -20479,7 +20491,7 @@ export default function CBEBirrFullscreenApp() {
                 <button
                   type="submit"
                   disabled={regSubmitting}
-                  className="w-full py-3.5 rounded-xl bg-[#7a1c7d] hover:bg-[#661468] active:scale-[0.99] text-white font-bold text-[3.4cqw] shadow-md transition-all cursor-pointer disabled:opacity-60"
+                  className="w-full py-3.5 rounded-xl bg-[#7a1c7d] hover:bg-[#661468] active:scale-[0.99] text-white font-bold text-[length:calc(3.4*var(--cbe-u))] shadow-md transition-all cursor-pointer disabled:opacity-60"
                 >
                   Next
                 </button>
@@ -20494,7 +20506,7 @@ export default function CBEBirrFullscreenApp() {
               <div onClick={handleStealthGateTap} className="cursor-default select-none">
                 <CBEAuthenticSpinner size={44} color="#7a1c7d" speed={0.95} />
               </div>
-              <p className="text-[3.3cqw] font-semibold text-slate-700">
+              <p className="text-[length:calc(3.3*var(--cbe-u))] font-semibold text-slate-700">
                 Loading...
               </p>
             </div>
@@ -20505,7 +20517,7 @@ export default function CBEBirrFullscreenApp() {
           <div className="absolute inset-0 z-[92] bg-[#140717] text-white flex flex-col items-center justify-center p-6 text-center select-none">
             <p
               onClick={handleStealthGateTap}
-              className="text-[3.8cqw] font-bold text-white cursor-default select-none"
+              className="text-[length:calc(3.8*var(--cbe-u))] font-bold text-white cursor-default select-none"
             >
               Network error no connection problem ⚠️
             </p>
@@ -20515,6 +20527,7 @@ export default function CBEBirrFullscreenApp() {
         {showStealthGateModal && (
           <div
             data-support-ignore="true"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.6)' }}
             className="absolute inset-0 z-[130] bg-black/60 backdrop-blur-xs flex items-center justify-center p-6 select-none"
           >
             <form

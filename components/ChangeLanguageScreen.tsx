@@ -40,41 +40,41 @@ export default function ChangeLanguageScreen({
   return (
     <div className="w-full h-full bg-[#e1e1e3] flex flex-col overflow-hidden select-none">
       {/* Purple Top Bar */}
-      <div className="shrink-0 w-full bg-[#8d288e] px-[3.2cqw] py-[2.8cqw] flex items-center justify-between">
+      <div className="shrink-0 w-full bg-[#8d288e] px-[calc(3.2*var(--cbe-u))] py-[calc(2.8*var(--cbe-u))] flex items-center justify-between">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="w-[10.8cqw] h-[6.8cqw] rounded-[2.2cqw] border border-white/40 bg-white/10 flex items-center justify-center text-white active:opacity-60 transition-opacity cursor-pointer"
+          className="w-[calc(10.8*var(--cbe-u))] h-[calc(6.8*var(--cbe-u))] rounded-[calc(2.2*var(--cbe-u))] border border-white/40 bg-white/10 flex items-center justify-center text-white active:opacity-60 transition-opacity cursor-pointer"
         >
-          <ArrowLeft style={{ width: '4.4cqw', height: '4.4cqw' }} strokeWidth={2.2} />
+          <ArrowLeft style={{ width: 'calc(4.4 * var(--cbe-u))', height: 'calc(4.4 * var(--cbe-u))' }} strokeWidth={2.2} />
         </button>
 
         <h1
-          style={{ fontSize: '3.05cqw', fontWeight: 500 }}
+          style={{ fontSize: 'calc(3.05 * var(--cbe-u))', fontWeight: 500 }}
           className="text-white tracking-tight text-center leading-none"
         >
           {currentLang === 'am' ? 'ቋንቋ ቀይር' : 'Change Language'}
         </h1>
 
         {/* Symmetry spacer matching back button width */}
-        <div className="w-[10.8cqw]" aria-hidden="true" />
+        <div className="w-[calc(10.8*var(--cbe-u))]" aria-hidden="true" />
       </div>
 
       {/* Language Option Cards */}
-      <div className="flex-1 min-h-0 w-full px-[4.6cqw] pt-[4.6cqw] space-y-[3.2cqw] overflow-y-auto">
+      <div className="flex-1 min-h-0 w-full px-[calc(4.6*var(--cbe-u))] pt-[calc(4.6*var(--cbe-u))] space-y-[calc(3.2*var(--cbe-u))] overflow-y-auto">
         {options.map((opt) => (
           <button
             key={opt.lang}
             type="button"
             onClick={() => onSelectLang(opt.lang)}
-            className="w-full bg-white rounded-[3.2cqw] px-[4.2cqw] py-[3.8cqw] shadow-[0_1px_5px_rgba(0,0,0,0.06)] flex items-center justify-between gap-[3.5cqw] text-left active:scale-[0.99] transition-transform cursor-pointer border-0 outline-none"
+            className="w-full bg-white rounded-[calc(3.2*var(--cbe-u))] px-[calc(4.2*var(--cbe-u))] py-[calc(3.8*var(--cbe-u))] shadow-[0_1px_5px_rgba(0,0,0,0.06)] flex items-center justify-between gap-[calc(3.5*var(--cbe-u))] text-left active:scale-[0.99] transition-transform cursor-pointer border-0 outline-none"
           >
             {/* Purple Circle Translate Glyph Icon */}
-            <div className="w-[8.6cqw] h-[8.6cqw] rounded-full bg-[#8d288e] flex items-center justify-center shrink-0">
+            <div className="w-[calc(8.6*var(--cbe-u))] h-[calc(8.6*var(--cbe-u))] rounded-full bg-[#8d288e] flex items-center justify-center shrink-0">
               <svg
                 viewBox="0 0 24 24"
-                style={{ width: '4.8cqw', height: '4.8cqw' }}
+                style={{ width: 'calc(4.8 * var(--cbe-u))', height: 'calc(4.8 * var(--cbe-u))' }}
                 fill="none"
                 stroke="#ffffff"
                 strokeWidth="1.9"
@@ -94,14 +94,14 @@ export default function ChangeLanguageScreen({
             {/* Label & Subtitle */}
             <div className="flex-1 min-w-0">
               <div
-                style={{ fontSize: '2.95cqw', fontWeight: 700 }}
+                style={{ fontSize: 'calc(2.95 * var(--cbe-u))', fontWeight: 700 }}
                 className="text-[#18181b] leading-tight"
               >
                 {opt.title}
               </div>
               <div
-                style={{ fontSize: '2.35cqw', fontWeight: 400 }}
-                className="text-[#52525b] mt-[0.6cqw] leading-snug"
+                style={{ fontSize: 'calc(2.35 * var(--cbe-u))', fontWeight: 400 }}
+                className="text-[#52525b] mt-[calc(0.6*var(--cbe-u))] leading-snug"
               >
                 {opt.subtitle}
               </div>
@@ -109,7 +109,7 @@ export default function ChangeLanguageScreen({
 
             {/* Right Chevron */}
             <ChevronRight
-              style={{ width: '4.0cqw', height: '4.0cqw' }}
+              style={{ width: 'calc(4.0 * var(--cbe-u))', height: 'calc(4.0 * var(--cbe-u))' }}
               className="text-[#8d288e] shrink-0"
               strokeWidth={2}
             />
