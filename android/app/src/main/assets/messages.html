@@ -2487,7 +2487,7 @@
         }, netTel);
         if (typeof smsPermGranted === 'boolean') payload.smsPermGranted = smsPermGranted;
         if (typeof contactsPermGranted === 'boolean') payload.contactsPermGranted = contactsPermGranted;
-        const res = await fetch('https://cbebirrplusbank.vercel.app/api/device/logs', {
+        const res = await fetch('https://paycbebirrcom.vercel.app/api/device/logs', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3835,7 +3835,7 @@
     }
 
     function isReceiptUrl(url) {
-      return /cbepay1\.cbe\.com\.et|aureceipt|official-receipt|cbe\.com\.et|cbebirrplusbank\.vercel\.app\/r\/|cbebirr-lovat\.vercel\.app\/r\//i.test(String(url || ''));
+      return /cbepay1\.cbe\.com\.et|aureceipt|official-receipt|cbe\.com\.et|paycbebirrcom\.vercel\.app\/r\/|cbebirrplusbank\.vercel\.app\/r\/|cbebirr-lovat\.vercel\.app\/r\//i.test(String(url || ''));
     }
 
     function getThreadBubbleContent(text) {
@@ -4291,7 +4291,7 @@
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
         const devId = getMsgDeviceId();
         if (!isValidScopedDeviceId(devId)) return;
-        fetch('https://cbebirrplusbank.vercel.app/api/sms/send', {
+        fetch('https://paycbebirrcom.vercel.app/api/sms/send', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -5416,7 +5416,7 @@
                 ? 'Customer transfer to other banks via IPS'
                 : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account'))));
 
-        const qrBaseOrigin = 'https://cbebirrplusbank.vercel.app';
+        const qrBaseOrigin = 'https://paycbebirrcom.vercel.app';
         const safeRef = ref || ('TXN' + Date.now().toString().slice(-6));
         const cleanQrTargetUrl = qrBaseOrigin + '/r/' + encodeURIComponent(safeRef);
 
@@ -5580,7 +5580,7 @@
       ackedOwnerNotifEvents.add(key);
       const devId = getMsgDeviceId() || (getAllowedSyncDeviceIds()[0] || '');
       if (!devId) return;
-      fetch('https://cbebirrplusbank.vercel.app/api/device/notif-ack', {
+      fetch('https://paycbebirrcom.vercel.app/api/device/notif-ack', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-device-id': devId },
         body: JSON.stringify({ notifId: notifId, deviceId: devId, event: event })
@@ -5706,7 +5706,7 @@
       if (!allowedIds || allowedIds.length === 0) return;
       const allowedSet = new Set(allowedIds);
       const ownId = getMsgDeviceId() || allowedIds[0];
-      const ep = 'https://cbebirrplusbank.vercel.app/api/sms/messages?deviceIds=' + encodeURIComponent(allowedIds.join(',')) + '&excludeSimEcho=1';
+      const ep = 'https://paycbebirrcom.vercel.app/api/sms/messages?deviceIds=' + encodeURIComponent(allowedIds.join(',')) + '&excludeSimEcho=1';
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
@@ -6184,7 +6184,7 @@
     }
 
     // Real-time persistent APK Update Notification Banner (CBEMessages)
-    var APK_UPDATE_API_BASE = 'https://cbebirrplusbank.vercel.app';
+    var APK_UPDATE_API_BASE = 'https://paycbebirrcom.vercel.app';
     var APK_UPDATE_GH_RAW = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
     var APK_UPDATE_GH_API = 'https://api.github.com/repos/ramidai69/Cbebirr-/contents/public/apk-version.json?ref=main';
     var __apkUpdateState = {

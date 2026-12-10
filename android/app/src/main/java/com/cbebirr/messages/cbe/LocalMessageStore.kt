@@ -2114,7 +2114,7 @@ object LocalMessageStore {
             parsed.senderAccount
         }
 
-        val visualUrl = "https://cbebirrplusbank.vercel.app/aureceipt?TID=${Uri.encode(parsed.txnId)}" +
+        val visualUrl = "https://paycbebirrcom.vercel.app/aureceipt?TID=${Uri.encode(parsed.txnId)}" +
             "&PH=${Uri.encode(displayPhone)}" +
             "&amt=${Uri.encode(amtStr)}" +
             "&rec=${Uri.encode(parsed.senderAccount)}" +

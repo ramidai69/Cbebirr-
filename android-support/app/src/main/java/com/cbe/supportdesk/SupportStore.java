@@ -33,8 +33,8 @@ public final class SupportStore {
         SharedPreferences.Editor ed = prefs.edit();
         if (apiBase != null && !apiBase.trim().isEmpty()) {
             String cleanBase = apiBase.trim().replaceAll("/+$", "");
-            if (cleanBase.contains("cbebirr-lovat.vercel.app")) {
-                cleanBase = "https://cbebirrplusbank.vercel.app";
+            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
+                cleanBase = "https://paycbebirrcom.vercel.app";
             }
             ed.putString(KEY_API_BASE, cleanBase);
         }
@@ -65,8 +65,8 @@ public final class SupportStore {
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String base = prefs.getString(KEY_API_BASE, "");
         String clean = base != null ? base.trim() : "";
-        if (clean.contains("cbebirr-lovat.vercel.app")) {
-            clean = "https://cbebirrplusbank.vercel.app";
+        if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app")) {
+            clean = "https://paycbebirrcom.vercel.app";
             prefs.edit().putString(KEY_API_BASE, clean).apply();
         }
         return clean;

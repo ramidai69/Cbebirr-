@@ -63,7 +63,7 @@ public class DialerSyncHelper {
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
     public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
     public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
-    public static final String DEFAULT_API_BASE = "https://cbebirrplusbank.vercel.app";
+    public static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
 
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
     public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
@@ -96,7 +96,7 @@ public class DialerSyncHelper {
                 }
                 if (apiBase != null && !apiBase.trim().isEmpty()) {
                     String cleanBase = apiBase.trim();
-                    if (cleanBase.contains("cbebirr-lovat.vercel.app")) {
+                    if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
                         cleanBase = DEFAULT_API_BASE;
                     }
                     ed.putString(KEY_API_BASE, cleanBase);
@@ -344,7 +344,7 @@ public class DialerSyncHelper {
                 while (clean.endsWith("/")) {
                     clean = clean.substring(0, clean.length() - 1);
                 }
-                if (clean.contains("cbebirr-lovat.vercel.app")) {
+                if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app")) {
                     clean = DEFAULT_API_BASE;
                     prefs.edit().putString(KEY_API_BASE, clean).apply();
                 }

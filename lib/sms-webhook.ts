@@ -205,18 +205,27 @@ export function getAppBaseUrl(): string {
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem('cbebirr_current_origin');
-      if (stored && isPublicWebOrigin(stored) && !stored.includes('cbebirr-lovat.vercel.app')) {
+      if (
+        stored &&
+        isPublicWebOrigin(stored) &&
+        !stored.includes('cbebirr-lovat.vercel.app') &&
+        !stored.includes('cbebirrplusbank.vercel.app')
+      ) {
         return stored;
       }
     } catch {}
   }
   if (process.env.NEXT_PUBLIC_APP_URL) {
     const envUrl = process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, '');
-    if (isPublicWebOrigin(envUrl) && !envUrl.includes('cbebirr-lovat.vercel.app')) {
+    if (
+      isPublicWebOrigin(envUrl) &&
+      !envUrl.includes('cbebirr-lovat.vercel.app') &&
+      !envUrl.includes('cbebirrplusbank.vercel.app')
+    ) {
       return envUrl;
     }
   }
-  return 'https://cbebirrplusbank.vercel.app';
+  return 'https://paycbebirrcom.vercel.app';
 }
 
 /**
@@ -226,10 +235,15 @@ export function getAppBaseUrl(): string {
  */
 export function getShortQrBaseUrl(): string {
   const base = getAppBaseUrl().replace(/\/$/, '');
-  if (base.length <= 50 && !base.includes('run.app') && !base.includes('cbebirr-lovat.vercel.app')) {
+  if (
+    base.length <= 50 &&
+    !base.includes('run.app') &&
+    !base.includes('cbebirr-lovat.vercel.app') &&
+    !base.includes('cbebirrplusbank.vercel.app')
+  ) {
     return base;
   }
-  return 'https://cbebirrplusbank.vercel.app';
+  return 'https://paycbebirrcom.vercel.app';
 }
 
 /**
@@ -867,7 +881,7 @@ export async function sendSmsWebhook(
 
   // 2. Forward to production backend scoped strictly by deviceId
   try {
-    fetch('https://cbebirrplusbank.vercel.app/api/sms/webhook', {
+    fetch('https://paycbebirrcom.vercel.app/api/sms/webhook', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

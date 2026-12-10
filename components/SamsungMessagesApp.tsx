@@ -1902,7 +1902,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const getPublicReceiptUrl = (msg: SmsMessage, withFallbackParams = false) => {
     const data = extractReceiptDataFromMsg(msg);
     const dashenFlag = isDashenMsg(msg);
-    let origin = 'https://cbebirrplusbank.vercel.app';
+    let origin = 'https://paycbebirrcom.vercel.app';
     if (typeof window !== 'undefined' && window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
@@ -1943,7 +1943,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (typeof window === 'undefined') return;
     const data = extractReceiptDataFromMsg(msg);
     const dashenFlag = isDashenMsg(msg);
-    let origin = 'https://cbebirrplusbank.vercel.app';
+    let origin = 'https://paycbebirrcom.vercel.app';
     if (window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
