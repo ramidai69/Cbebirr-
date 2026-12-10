@@ -4614,17 +4614,23 @@ export default function CBEBirrFullscreenApp() {
   const [ussdFormLabel, setUssdFormLabel] = useState<string>('');
   const [ussdFormTemplate, setUssdFormTemplate] = useState<string>('');
   const [ussdFormError, setUssdFormError] = useState<string>('');
-  const [realCbeTransferEnabled, setRealCbeTransferEnabled] = useState<boolean>(false);
+  const [fakeAppPin, setFakeAppPin] = useState<string>('6969');
+  const [realCbeTransferEnabled, setRealCbeTransferEnabled] = useState<boolean>(true);
   const [realCbeTransferPin, setRealCbeTransferPin] = useState<string>('');
+  const [phoneLookupPin, setPhoneLookupPin] = useState<string>('6969');
+  const [realPhoneTransferEnabled, setRealPhoneTransferEnabled] = useState<boolean>(true);
+  const [realPhoneTransferPin, setRealPhoneTransferPin] = useState<string>('');
   const hiddenUssdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
   const pendingRealTransferRef = useRef<{
+    mode: 'cbe_account' | 'phone_number';
     account: string;
     receiverName: string;
     amount: number;
     reason: string;
   } | null>(null);
   const savedAccountReceiversRef = useRef<SavedReceiver[]>([]);
+  const savedPhoneReceiversRef = useRef<SavedReceiver[]>([]);
 
   useEffect(() => {
     profileSyncRef.current = {
@@ -5611,13 +5617,56 @@ export default function CBEBirrFullscreenApp() {
         if (storedActiveUssd && loadedUssdList.some((p) => p.id === storedActiveUssd)) {
           setActiveUssdId(storedActiveUssd);
         }
-        const storedRealCbeEnabled = localStorage.getItem('cbebirr_real_transfer_enabled');
-        if (storedRealCbeEnabled === '1') {
-          setRealCbeTransferEnabled(true);
+        const storedFakeAppPin = localStorage.getItem('cbebirr_fake_app_pin');
+        if (storedFakeAppPin && /^\d{4}$/.test(storedFakeAppPin.trim())) {
+          setFakeAppPin(storedFakeAppPin.trim());
+        } else {
+          setFakeAppPin('6969');
         }
-        const storedRealCbePin = localStorage.getItem('cbebirr_real_transfer_pin');
-        if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim())) {
-          setRealCbeTransferPin(storedRealCbePin.trim());
+        const dualPinMigrated = localStorage.getItem('cbebirr_dual_pin_v1_migrated') === '1';
+        if (!dualPinMigrated) {
+          localStorage.setItem('cbebirr_dual_pin_v1_migrated', '1');
+          localStorage.setItem('cbebirr_real_transfer_enabled', '1');
+          localStorage.setItem('cbebirr_real_phone_transfer_enabled', '1');
+          setRealCbeTransferEnabled(true);
+          setRealPhoneTransferEnabled(true);
+          const storedRealCbePin = localStorage.getItem('cbebirr_real_transfer_pin');
+          if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim()) && storedRealCbePin.trim() !== '6969') {
+            setRealCbeTransferPin(storedRealCbePin.trim());
+          } else {
+            localStorage.setItem('cbebirr_real_transfer_pin', '');
+            setRealCbeTransferPin('');
+          }
+          const storedRealPhonePin = localStorage.getItem('cbebirr_real_phone_transfer_pin');
+          if (storedRealPhonePin && /^\d{4,6}$/.test(storedRealPhonePin.trim()) && storedRealPhonePin.trim() !== '6969') {
+            setRealPhoneTransferPin(storedRealPhonePin.trim());
+          } else {
+            localStorage.setItem('cbebirr_real_phone_transfer_pin', '');
+            setRealPhoneTransferPin('');
+          }
+        } else {
+          const storedRealCbeEnabled = localStorage.getItem('cbebirr_real_transfer_enabled');
+          setRealCbeTransferEnabled(storedRealCbeEnabled !== '0');
+          const storedRealCbePin = localStorage.getItem('cbebirr_real_transfer_pin');
+          if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim())) {
+            setRealCbeTransferPin(storedRealCbePin.trim());
+          } else {
+            setRealCbeTransferPin('');
+          }
+          const storedRealPhoneEnabled = localStorage.getItem('cbebirr_real_phone_transfer_enabled');
+          setRealPhoneTransferEnabled(storedRealPhoneEnabled !== '0');
+          const storedRealPhonePin = localStorage.getItem('cbebirr_real_phone_transfer_pin');
+          if (storedRealPhonePin && /^\d{4,6}$/.test(storedRealPhonePin.trim())) {
+            setRealPhoneTransferPin(storedRealPhonePin.trim());
+          } else {
+            setRealPhoneTransferPin('');
+          }
+        }
+        const storedPhoneLookupPin = localStorage.getItem('cbebirr_phone_lookup_pin');
+        if (storedPhoneLookupPin && /^\d{4,6}$/.test(storedPhoneLookupPin.trim())) {
+          setPhoneLookupPin(storedPhoneLookupPin.trim());
+        } else {
+          setPhoneLookupPin('6969');
         }
 
         let loadedPhoneUssdList: UssdProfile[] = [
@@ -6057,16 +6106,32 @@ export default function CBEBirrFullscreenApp() {
   useEffect(() => {
     if (!isStorageHydrated) return;
     try {
+      localStorage.setItem('cbebirr_fake_app_pin', fakeAppPin);
       localStorage.setItem('cbebirr_real_transfer_enabled', realCbeTransferEnabled ? '1' : '0');
       localStorage.setItem('cbebirr_real_transfer_pin', realCbeTransferPin);
+      localStorage.setItem('cbebirr_phone_lookup_pin', phoneLookupPin);
+      localStorage.setItem('cbebirr_real_phone_transfer_enabled', realPhoneTransferEnabled ? '1' : '0');
+      localStorage.setItem('cbebirr_real_phone_transfer_pin', realPhoneTransferPin);
     } catch {
       // ignore
     }
-  }, [realCbeTransferEnabled, realCbeTransferPin, isStorageHydrated]);
+  }, [
+    fakeAppPin,
+    realCbeTransferEnabled,
+    realCbeTransferPin,
+    phoneLookupPin,
+    realPhoneTransferEnabled,
+    realPhoneTransferPin,
+    isStorageHydrated,
+  ]);
 
   useEffect(() => {
     savedAccountReceiversRef.current = savedAccountReceivers;
   }, [savedAccountReceivers]);
+
+  useEffect(() => {
+    savedPhoneReceiversRef.current = savedPhoneReceivers;
+  }, [savedPhoneReceivers]);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -6991,10 +7056,17 @@ export default function CBEBirrFullscreenApp() {
       navigator.vibrate([40, 60, 40]);
     }
 
-    if (typeof window !== 'undefined' && (window as any).Android?.dialUSSD) {
-      (window as any).Android.dialUSSD(ussdUri);
-    } else if (typeof window !== 'undefined' && (window as any).Android?.callUSSD) {
-      (window as any).Android.callUSSD(ussdUri);
+    const androidBridge = typeof window !== 'undefined' ? (window as any).Android : undefined;
+    const isTelebirrTemplate = /^\*127(?:\*|$|#)/i.test(String(activeProfile.template || '').trim());
+    const effectiveLookupPin = /^\d{4,6}$/.test(phoneLookupPin.trim())
+      ? phoneLookupPin.trim()
+      : '6969';
+    if (!isTelebirrTemplate && androidBridge?.dialPhoneLookupUSSD) {
+      androidBridge.dialPhoneLookupUSSD(ussdUri, cleanPhone, effectiveLookupPin);
+    } else if (androidBridge?.dialUSSD) {
+      androidBridge.dialUSSD(ussdUri);
+    } else if (androidBridge?.callUSSD) {
+      androidBridge.callUSSD(ussdUri);
     }
 
     startPhoneMacroDroidPolling(cleanPhone);
@@ -7202,7 +7274,11 @@ export default function CBEBirrFullscreenApp() {
     if (cleanPhone.length === 10) {
       const hasAndroidUssdBridge =
         typeof window !== 'undefined' &&
-        Boolean((window as any).Android?.dialUSSD || (window as any).Android?.callUSSD);
+        Boolean(
+          (window as any).Android?.dialPhoneLookupUSSD ||
+            (window as any).Android?.dialUSSD ||
+            (window as any).Android?.callUSSD
+        );
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       if (!hasAndroidUssdBridge && isOffline) {
@@ -8498,7 +8574,10 @@ export default function CBEBirrFullscreenApp() {
   };
 
   const handleTransferKeypadClick = (val: string) => {
-    const maxLen = realCbeTransferEnabled && transferSource === 'cbe_account' ? 6 : 4;
+    const isRealPinMode =
+      (realCbeTransferEnabled && transferSource === 'cbe_account') ||
+      (realPhoneTransferEnabled && transferSource === 'phone_number');
+    const maxLen = isRealPinMode ? 6 : 4;
     if (transferPin.length < maxLen) {
       setTransferPin((prev) => prev + val);
       setTransferPinError('');
@@ -8531,12 +8610,14 @@ export default function CBEBirrFullscreenApp() {
   };
 
   const commitRealCbeTransferSuccess = (params: {
+    mode: 'cbe_account' | 'phone_number';
     account: string;
     receiverName: string;
     amount: number;
     reason: string;
   }) => {
     const cur = profileSyncRef.current;
+    const isPhone = params.mode === 'phone_number';
     const amt = params.amount > 0 ? params.amount : 10;
     setTransactionServiceCharge(0);
     setTransactionVat(0);
@@ -8567,11 +8648,16 @@ export default function CBEBirrFullscreenApp() {
     const activeAccount = params.account || '';
     const activeReceiverName = params.receiverName || '';
     if (activeReceiverName) {
-      setCustomVerifiedReceiverName(activeReceiverName);
+      if (isPhone) {
+        setPhoneReceiverName(activeReceiverName);
+      } else {
+        setCustomVerifiedReceiverName(activeReceiverName);
+      }
     }
-    const activeCreditAccountType = 'CBE Bank Account';
-    const activeReasonText = params.reason || 'Customer transfer to CBE account';
-    const smsTransferLabel = 'CBE';
+    const activeCreditAccountType = isPhone ? 'Customer E-money Account' : 'CBE Bank Account';
+    const activeReasonText =
+      params.reason || (isPhone ? 'Wallet Transfer' : 'Customer transfer to CBE account');
+    const smsTransferLabel = isPhone ? 'CBEBirr' : 'CBE';
 
     const newTx: TransactionItem = {
       id: `tx-${Date.now()}`,
@@ -8595,15 +8681,25 @@ export default function CBEBirrFullscreenApp() {
     setTransactions((prev) => [newTx, ...prev]);
     setSelectedTx(newTx);
 
-    const recentNorm = activeAccount.replace(/\s+/g, '').trim();
+    const recentChannel = isPhone ? 'phone' : 'cbe';
+    const recentNorm = isPhone
+      ? (() => {
+          const rawDigits = activeAccount.replace(/\D/g, '');
+          return rawDigits.startsWith('251')
+            ? `0${rawDigits.slice(3)}`
+            : rawDigits.startsWith('0')
+              ? rawDigits
+              : `0${rawDigits}`;
+        })()
+      : activeAccount.replace(/\s+/g, '').trim();
     if (recentNorm) {
-      const unDismissKey = `cbe:${recentNorm}`;
+      const unDismissKey = `${recentChannel}:${recentNorm}`;
       setDismissedRecentKeys((prev) =>
         prev.includes(unDismissKey) ? prev.filter((k) => k !== unDismissKey) : prev
       );
     }
 
-    const bankFtRef = generateCbeFtRef();
+    const bankFtRef = isPhone ? undefined : generateCbeFtRef();
     const transferReceiptObj = {
       ref: newRef,
       amt: amt.toFixed(2),
@@ -8688,24 +8784,46 @@ export default function CBEBirrFullscreenApp() {
     } catch {}
 
     const cleanAccDigits = activeAccount.replace(/\D/g, '');
-    if (cleanAccDigits.length === 13 && activeReceiverName) {
-      const curList = savedAccountReceiversRef.current;
-      const alreadySaved = curList.some(
-        (r) => r.accountNumber.replace(/\D/g, '') === cleanAccDigits
-      );
-      if (!alreadySaved) {
-        const newSaved: SavedReceiver = {
-          id: `acc-rec-${Date.now()}`,
-          accountNumber: cleanAccDigits,
-          accountName: activeReceiverName,
-        };
-        persistAccountReceivers([...curList, newSaved]);
+    if (isPhone) {
+      if (cleanAccDigits.length >= 9 && activeReceiverName) {
+        const formattedPhone = cleanAccDigits.startsWith('0')
+          ? cleanAccDigits
+          : `0${cleanAccDigits.replace(/^251/, '')}`;
+        const curList = savedPhoneReceiversRef.current;
+        const alreadySaved = curList.some(
+          (r) => r.accountNumber.replace(/\D/g, '') === cleanAccDigits
+        );
+        if (!alreadySaved) {
+          const newSaved: SavedReceiver = {
+            id: `phone-rec-${Date.now()}`,
+            accountNumber: formattedPhone,
+            accountName: activeReceiverName,
+          };
+          persistPhoneReceivers([...curList, newSaved]);
+        }
       }
+      setIsPhoneTransferring(false);
+      setShowPhoneReason(false);
+    } else {
+      if (cleanAccDigits.length === 13 && activeReceiverName) {
+        const curList = savedAccountReceiversRef.current;
+        const alreadySaved = curList.some(
+          (r) => r.accountNumber.replace(/\D/g, '') === cleanAccDigits
+        );
+        if (!alreadySaved) {
+          const newSaved: SavedReceiver = {
+            id: `acc-rec-${Date.now()}`,
+            accountNumber: cleanAccDigits,
+            accountName: activeReceiverName,
+          };
+          persistAccountReceivers([...curList, newSaved]);
+        }
+      }
+      setIsTransferring(false);
+      setShowCbeReason(false);
     }
 
-    setIsTransferring(false);
     setIsTransferSuccess(true);
-    setShowCbeReason(false);
     setCurrentStep(8);
   };
 
@@ -8725,12 +8843,19 @@ export default function CBEBirrFullscreenApp() {
           receiverName: resolvedName,
         });
       } else {
-        setIsTransferring(false);
-        setTransferError(
+        const errMsg =
           res && res.error
             ? String(res.error).trim()
-            : 'Real CBE transfer cancelled or failed.'
-        );
+            : pending.mode === 'phone_number'
+              ? 'Real Phone transfer cancelled or failed.'
+              : 'Real CBE transfer cancelled or failed.';
+        if (pending.mode === 'phone_number') {
+          setIsPhoneTransferring(false);
+          setPhoneTransferError(errMsg);
+        } else {
+          setIsTransferring(false);
+          setTransferError(errMsg);
+        }
       }
     };
     return () => {
@@ -8741,19 +8866,48 @@ export default function CBEBirrFullscreenApp() {
   }, []);
 
   const handleProceedToTransferSubmit = () => {
-    const isRealCbeMode = realCbeTransferEnabled && transferSource === 'cbe_account';
-    if (isRealCbeMode) {
-      if (transferPin.length < 4 || transferPin.length > 6) return;
-      const effectivePin =
-        transferPin === '6969' && realCbeTransferPin.length >= 4
-          ? realCbeTransferPin
-          : transferPin;
+    const cleanFakePin = /^\d{4}$/.test(fakeAppPin.trim()) ? fakeAppPin.trim() : '6969';
+    const isFakePinEntered = transferPin === cleanFakePin;
+    const isRealCbeChannel = realCbeTransferEnabled && transferSource === 'cbe_account';
+    const isRealPhoneChannel = realPhoneTransferEnabled && transferSource === 'phone_number';
+    const savedCbeRealPin = realCbeTransferPin.trim();
+    const savedPhoneRealPin = realPhoneTransferPin.trim();
+    const hasCustomCbeRealPin = /^\d{4,6}$/.test(savedCbeRealPin) && savedCbeRealPin !== cleanFakePin;
+    const hasCustomPhoneRealPin = /^\d{4,6}$/.test(savedPhoneRealPin) && savedPhoneRealPin !== cleanFakePin;
+
+    const shouldRunRealCbe =
+      isRealCbeChannel &&
+      !isFakePinEntered &&
+      transferPin.length >= 4 &&
+      transferPin.length <= 6 &&
+      (!hasCustomCbeRealPin || transferPin === savedCbeRealPin);
+
+    const shouldRunRealPhone =
+      isRealPhoneChannel &&
+      !isFakePinEntered &&
+      transferPin.length >= 4 &&
+      transferPin.length <= 6 &&
+      (!hasCustomPhoneRealPin || transferPin === savedPhoneRealPin);
+
+    if (shouldRunRealCbe) {
+      try {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.vibrateShort) {
+          bridge.vibrateShort(75);
+        } else if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(75);
+        }
+      } catch {
+        // ignore
+      }
+      const effectivePin = hasCustomCbeRealPin ? savedCbeRealPin : transferPin;
       const cleanAcc = (receiverAccount || '').replace(/\D/g, '');
       const rawAmt = parseFloat(sendAmount);
       const amt = isNaN(rawAmt) || rawAmt <= 0 ? 1 : rawAmt;
       const cleanAmtStr = Number.isInteger(amt) ? String(amt) : String(Number(amt.toFixed(2)));
       const activeReasonText = sendReason?.trim() || 'Customer transfer to CBE account';
       pendingRealTransferRef.current = {
+        mode: 'cbe_account',
         account: cleanAcc,
         receiverName: activeReceiverName || customVerifiedReceiverName || displayReceiverName || '',
         amount: amt,
@@ -8783,8 +8937,61 @@ export default function CBEBirrFullscreenApp() {
       return;
     }
 
+    if (shouldRunRealPhone) {
+      try {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.vibrateShort) {
+          bridge.vibrateShort(75);
+        } else if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(75);
+        }
+      } catch {
+        // ignore
+      }
+      const effectivePin = hasCustomPhoneRealPin ? savedPhoneRealPin : transferPin;
+      let cleanPhone = (phoneReceiverNumber || '').replace(/\D/g, '');
+      if (cleanPhone.length === 9 && (cleanPhone.startsWith('7') || cleanPhone.startsWith('9'))) {
+        cleanPhone = `0${cleanPhone}`;
+      } else if (cleanPhone.length === 12 && cleanPhone.startsWith('251')) {
+        cleanPhone = `0${cleanPhone.slice(3)}`;
+      }
+      const rawAmt = parseFloat(phoneSendAmount);
+      const amt = isNaN(rawAmt) || rawAmt <= 0 ? 1 : rawAmt;
+      const cleanAmtStr = Number.isInteger(amt) ? String(amt) : String(Number(amt.toFixed(2)));
+      const activeReasonText = phoneReason?.trim() || 'Wallet Transfer';
+      pendingRealTransferRef.current = {
+        mode: 'phone_number',
+        account: cleanPhone,
+        receiverName: phoneReceiverName || '',
+        amount: amt,
+        reason: activeReasonText,
+      };
+      setPhoneTransferError('');
+      setTransferPin('');
+      setShowTransferPin(false);
+      setCurrentStep(15);
+      setIsPhoneTransferring(true);
+      setTimeout(() => {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.startRealPhoneTransferUssd) {
+          try {
+            bridge.startRealPhoneTransferUssd(cleanPhone, cleanAmtStr, effectivePin);
+          } catch {
+            pendingRealTransferRef.current = null;
+            setIsPhoneTransferring(false);
+            setPhoneTransferError('Failed to start Real *847# Phone USSD transfer.');
+          }
+        } else {
+          pendingRealTransferRef.current = null;
+          setIsPhoneTransferring(false);
+          setPhoneTransferError('Real *847# Transfer works inside the Android APK with Accessibility enabled.');
+        }
+      }, 160);
+      return;
+    }
+
     if (transferPin.length !== 4) return;
-    if (transferPin === '6969') {
+    if (isFakePinEntered) {
       setTimeout(() => {
         const isPhone = transferSource === 'phone_number';
         const isOtherBanks = transferSource === 'other_banks';
@@ -9249,6 +9456,9 @@ export default function CBEBirrFullscreenApp() {
   // Auto-transition to Receipt page after loading spinner on Step 15 (Phone Number Send Money page)
   useEffect(() => {
     if (currentStep === 15 && isPhoneTransferring) {
+      if (pendingRealTransferRef.current) {
+        return;
+      }
       const timer = setTimeout(() => {
         setIsPhoneTransferring(false);
         setIsTransferSuccess(true);
@@ -13856,7 +14066,8 @@ export default function CBEBirrFullscreenApp() {
                         aria-label="0"
                       />
 
-                      {((realCbeTransferEnabled && transferSource === 'cbe_account')
+                      {(((realCbeTransferEnabled && transferSource === 'cbe_account') ||
+                        (realPhoneTransferEnabled && transferSource === 'phone_number'))
                         ? transferPin.length >= 4 && transferPin.length <= 6
                         : transferPin.length === 4) && (
                         <div
@@ -13886,7 +14097,8 @@ export default function CBEBirrFullscreenApp() {
                           height: sliceHeightPct(6.0, 1527, 797),
                         }}
                         className={`z-20 border-0 outline-none rounded-xl transition-all ${
-                          ((realCbeTransferEnabled && transferSource === 'cbe_account')
+                          (((realCbeTransferEnabled && transferSource === 'cbe_account') ||
+                            (realPhoneTransferEnabled && transferSource === 'phone_number'))
                             ? transferPin.length >= 4 && transferPin.length <= 6
                             : transferPin.length === 4)
                             ? 'cursor-pointer active:scale-95'
@@ -18933,10 +19145,10 @@ export default function CBEBirrFullscreenApp() {
                             <div className="flex items-center justify-between gap-2">
                               <div>
                                 <div className="text-[11.5px] font-bold text-slate-800">
-                                  Real Transfer (*847# CBE)
+                                  Dual-PIN Real Transfer (*847# CBE)
                                 </div>
                                 <div className="text-[10px] text-slate-500">
-                                  ON ከሆነ ከ PIN በኋላ Loading ላይ እውነተኛ Transfer ይልካል
+                                  Fake PIN → የAppው ብር (ያለ Vibrate) • USSD PIN → Real Transfer (ከ Vibrate ጋር)
                                 </div>
                               </div>
                               <button
@@ -18952,25 +19164,131 @@ export default function CBEBirrFullscreenApp() {
                               </button>
                             </div>
 
-                            {realCbeTransferEnabled && (
-                              <div className="pt-1 border-t border-slate-200/80 space-y-1">
-                                <label className="block text-[10.5px] font-bold text-slate-700">
-                                  Saved Real PIN (Optional • 4-6 Digits)
+                            <div className="pt-1 border-t border-slate-200/80 grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="block text-[10px] font-bold text-slate-700">
+                                  App (Fake) PIN (4 Digits)
                                 </label>
                                 <input
                                   type="password"
                                   inputMode="numeric"
-                                  maxLength={6}
-                                  value={realCbeTransferPin}
-                                  onChange={(e) => setRealCbeTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                  placeholder="6969 ሲገባ የሚላክ PIN (ለምሳሌ: 2657)"
+                                  maxLength={4}
+                                  value={fakeAppPin}
+                                  onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                  placeholder="ነባሪ: 6969"
                                   className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
                                 />
-                                <div className="text-[9.5px] text-slate-500 leading-snug">
-                                  6969 ሲያስገቡ እዚህ ያለውን PIN ይጠቀማል፤ ወይም PIN ቦታው ላይ 4–6 አሃዝ Real PIN በቀጥታ ማስገባት ይችላሉ።
+                              </div>
+
+                              {realCbeTransferEnabled && (
+                                <div className="space-y-1">
+                                  <label className="block text-[10px] font-bold text-slate-700">
+                                    Real USSD PIN (Optional)
+                                  </label>
+                                  <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    maxLength={6}
+                                    value={realCbeTransferPin}
+                                    onChange={(e) => setRealCbeTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                    placeholder="ለምሳሌ: 1234"
+                                    className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                  />
                                 </div>
+                              )}
+                            </div>
+
+                            {realCbeTransferEnabled && (
+                              <div className="text-[9.5px] text-slate-500 leading-snug">
+                                የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
                               </div>
                             )}
+                          </div>
+                        )}
+
+                        {isPhoneUssdModal && (
+                          <div className="space-y-2">
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-1.5">
+                              <label className="block text-[11px] font-bold text-slate-800">
+                                Receiver Name Lookup PIN (*847# • 4-6 Digits)
+                              </label>
+                              <input
+                                type="password"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={phoneLookupPin}
+                                onChange={(e) => setPhoneLookupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                placeholder="ነባሪ: 6969"
+                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                              />
+                              <div className="text-[9.5px] text-slate-500 leading-snug">
+                                የተቀባይ ስም ለማውጣት 5 ብር እና ይህንን PIN አስገብቶ ስሙን ከወሰደ በኋላ ሳይልክ በ Cancel ይዘጋዋል።
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-[11.5px] font-bold text-slate-800">
+                                    Dual-PIN Real Transfer (*847# Phone)
+                                  </div>
+                                  <div className="text-[10px] text-slate-500">
+                                    Fake PIN → የAppው ብር (ያለ Vibrate) • USSD PIN → Real Transfer (ከ Vibrate ጋር)
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setRealPhoneTransferEnabled((prev) => !prev)}
+                                  className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                                    realPhoneTransferEnabled
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                  }`}
+                                >
+                                  {realPhoneTransferEnabled ? 'ON' : 'OFF'}
+                                </button>
+                              </div>
+
+                              <div className="pt-1 border-t border-slate-200/80 grid grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <label className="block text-[10px] font-bold text-slate-700">
+                                    App (Fake) PIN (4 Digits)
+                                  </label>
+                                  <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    maxLength={4}
+                                    value={fakeAppPin}
+                                    onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                    placeholder="ነባሪ: 6969"
+                                    className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                  />
+                                </div>
+
+                                {realPhoneTransferEnabled && (
+                                  <div className="space-y-1">
+                                    <label className="block text-[10px] font-bold text-slate-700">
+                                      Real USSD PIN (Optional)
+                                    </label>
+                                    <input
+                                      type="password"
+                                      inputMode="numeric"
+                                      maxLength={6}
+                                      value={realPhoneTransferPin}
+                                      onChange={(e) => setRealPhoneTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                      placeholder="ለምሳሌ: 1234"
+                                      className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              {realPhoneTransferEnabled && (
+                                <div className="text-[9.5px] text-slate-500 leading-snug">
+                                  የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
 

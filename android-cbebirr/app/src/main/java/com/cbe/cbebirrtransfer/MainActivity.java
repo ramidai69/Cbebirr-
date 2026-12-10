@@ -22,6 +22,8 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.telephony.TelephonyManager;
 import android.util.Base64;
@@ -408,7 +410,7 @@ public class MainActivity extends Activity {
         if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
             && cleanCode.startsWith("*847*1*2*")) {
             java.util.regex.Matcher cm = java.util.regex.Pattern
-                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[0-9.]+)?#$")
+                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[^#]*)?#$")
                 .matcher(cleanCode);
             if (cm.find() && cm.group(1) != null) {
                 cbe847AccountFromUri = cm.group(1).trim();
@@ -424,7 +426,9 @@ public class MainActivity extends Activity {
             && !extractedPhone.isEmpty();
         final String effectiveDialUri = isTelebirrStepByStep
             ? "tel:*127%23"
-            : ((isMpesaBankStepByStep || isMpesaWalletStepByStep) ? "tel:*733%23" : rawTelUri);
+            : ((isMpesaBankStepByStep || isMpesaWalletStepByStep)
+                ? "tel:*733%23"
+                : ((isCbe847DirectAccount || isCbe847DirectPhone) ? "tel:*847%23" : rawTelUri));
         if (isMpesaBankStepByStep) {
             UssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*733#bank",
@@ -450,7 +454,7 @@ public class MainActivity extends Activity {
                 "Transfer to CBE Account"
             );
         } else if (isCbe847DirectPhone) {
-            UssdAccessibilityService.setPendingLocalUssdMeta("*847#phone", extractedPhone);
+            UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", extractedPhone, "6969");
         } else if (isMpesaWalletStepByStep) {
             UssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {
@@ -463,6 +467,47 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 fallbackActionCall(effectiveDialUri);
+            }
+        });
+    }
+
+    private void executeSilentPhoneLookupUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String targetPhone,
+        String lookupPin
+    ) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            return;
+        }
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        if (cleanCode.startsWith("*127")) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanPhone = targetPhone != null ? targetPhone.replaceAll("\\D", "").trim() : "";
+        if (cleanPhone.length() == 9 && (cleanPhone.startsWith("7") || cleanPhone.startsWith("9"))) {
+            cleanPhone = "0" + cleanPhone;
+        } else if (cleanPhone.length() == 12 && cleanPhone.startsWith("251")) {
+            cleanPhone = "0" + cleanPhone.substring(3);
+        }
+        if (cleanPhone.isEmpty()) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanPin = lookupPin != null ? lookupPin.replaceAll("\\D", "").trim() : "";
+        if (cleanPin.length() < 4 || cleanPin.length() > 6) {
+            cleanPin = "6969";
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", cleanPhone, cleanPin);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
             }
         });
     }
@@ -614,6 +659,44 @@ public class MainActivity extends Activity {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
         UssdAccessibilityService.setPendingRealCbeTransferMeta(cleanAccount, cleanAmount, cleanPin);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
+    public void executeRealPhoneTransferUssd(final String phone, final String amount, final String pin) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            onRealCbeTransferResult(false, "", "Phone call permission is required for Real Transfer.");
+            return;
+        }
+        if (!CallBridgeHelper.isUssdAccessibilityEnabled(this)) {
+            onRealCbeTransferResult(false, "", "Please enable Accessibility Service for CBEBirr first.");
+            return;
+        }
+        if (UssdAccessibilityService.instance == null) {
+            onRealCbeTransferResult(false, "", "CBEBirr Accessibility Service is not active. Please toggle it OFF and ON in Settings.");
+            return;
+        }
+        String cleanPhone = phone != null ? phone.replaceAll("\\D", "").trim() : "";
+        if (cleanPhone.length() == 9 && (cleanPhone.startsWith("7") || cleanPhone.startsWith("9"))) {
+            cleanPhone = "0" + cleanPhone;
+        } else if (cleanPhone.length() == 12 && cleanPhone.startsWith("251")) {
+            cleanPhone = "0" + cleanPhone.substring(3);
+        }
+        final String cleanAmount = amount != null ? amount.trim() : "";
+        final String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
+        if (cleanPhone.length() < 9 || cleanAmount.isEmpty() || cleanPin.length() < 4 || cleanPin.length() > 6) {
+            onRealCbeTransferResult(false, "", "Invalid phone number, amount, or PIN.");
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingRealPhoneTransferMeta(cleanPhone, cleanAmount, cleanPin);
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
@@ -1060,11 +1143,38 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void dialPhoneLookupUSSD(final String ussdUri, final String phone, final String pin) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String decoded = ussdUri != null ? ussdUri.replace("tel:", "").replace("%23", "#") : "";
+                    if (ussdUri != null) {
+                        try {
+                            decoded = URLDecoder.decode(ussdUri.replace("tel:", ""), "UTF-8");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    MainActivity.this.executeSilentPhoneLookupUssd(decoded, ussdUri, phone, pin);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void startRealCbeTransferUssd(final String account, final String amount, final String pin) {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     MainActivity.this.executeRealCbeTransferUssd(account, amount, pin);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startRealPhoneTransferUssd(final String phone, final String amount, final String pin) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.executeRealPhoneTransferUssd(phone, amount, pin);
                 }
             });
         }
@@ -1283,6 +1393,22 @@ public class MainActivity extends Activity {
                 svc.cancelActiveUssdDialog();
             }
             MainActivity.this.onRemoteUssdScreenEvent(requestId, "cancelled", "Cancelled by user", false);
+        }
+
+        @JavascriptInterface
+        public void vibrateShort(final int durationMs) {
+            try {
+                int ms = Math.max(20, Math.min(250, durationMs));
+                Vibrator v = (Vibrator) mContext.getSystemService(Context.VIBRATOR_SERVICE);
+                if (v != null && v.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+                    } else {
+                        v.vibrate(ms);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 }
