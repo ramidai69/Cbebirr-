@@ -28,6 +28,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -109,6 +110,10 @@
                 <action android:name="com.cbe.cbebirrdialer.USSD_RUNNER_SYNC" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".SelfApkInstallReceiver"
+            android:exported="false" />
 
     </application>
 </manifest>

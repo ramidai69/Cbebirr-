@@ -1707,13 +1707,46 @@ if (fs.existsSync(downloaderDir)) {
 
 fs.rmSync(webStageDir, { recursive: true, force: true });
 
+const aapt2Bin = path.join(latestBuildTools, 'aapt2');
+const readApkVersionMeta = (apkFile, fallbackCode, fallbackName) => {
+  if (!fs.existsSync(apkFile) || !fs.existsSync(aapt2Bin)) {
+    return { versionCode: fallbackCode, versionName: fallbackName };
+  }
+  try {
+    const out = execFileSync(aapt2Bin, ['dump', 'badging', apkFile], {
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const codeMatch = out.match(/versionCode='(\d+)'/);
+    const nameMatch = out.match(/versionName='([^']+)'/);
+    const parsedCode = codeMatch ? Number.parseInt(codeMatch[1], 10) : NaN;
+    return {
+      versionCode: Number.isFinite(parsedCode) && parsedCode > 0 ? parsedCode : fallbackCode,
+      versionName: nameMatch && nameMatch[1] ? nameMatch[1] : fallbackName,
+    };
+  } catch {
+    return { versionCode: fallbackCode, versionName: fallbackName };
+  }
+};
+
 // 4. Write consolidated public/apk-version.json metadata
 const apkVersionPath = path.join(rootDir, 'public', 'apk-version.json');
 const ciRunNumMeta = Number.parseInt(process.env.GITHUB_RUN_NUMBER || '', 10);
 const versionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 1000 : 1005;
 const versionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 90}` : '1.0.95';
+const msgVersionNameFallback = Number.isFinite(ciRunNumMeta) ? `1.2.${ciRunNumMeta + 90}` : '1.2.95';
 const cbeVersionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 1000 : 1005;
 const cbeVersionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 190}` : '1.0.195';
+
+const cbeMetaInfo = readApkVersionMeta(cbeApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
+const dashenMetaInfo = readApkVersionMeta(dashenApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
+const msgMetaInfo = readApkVersionMeta(cbeOutApk, versionCodeMeta, msgVersionNameFallback);
+const ramMetaInfo = readApkVersionMeta(ramControlOutApk, versionCodeMeta, versionNameMeta);
+const dialerMetaInfo = readApkVersionMeta(dialerOutApk, versionCodeMeta, versionNameMeta);
+const supportMetaInfo = readApkVersionMeta(supportOutApk, versionCodeMeta, versionNameMeta);
+const downloaderMetaInfo = readApkVersionMeta(downloaderOutApk, versionCodeMeta, versionNameMeta);
+
 const cbeBuf = fs.existsSync(cbeApkPath) ? fs.readFileSync(cbeApkPath) : null;
 const dashenBuf = fs.existsSync(dashenApkPath) ? fs.readFileSync(dashenApkPath) : null;
 const msgBuf = fs.existsSync(cbeOutApk) ? fs.readFileSync(cbeOutApk) : null;
@@ -1762,6 +1795,13 @@ if (
   prevMeta.dialerApkSha256 !== dialerApkSha256 ||
   prevMeta.supportApkSha256 !== supportApkSha256 ||
   prevMeta.downloaderApkSha256 !== downloaderApkSha256 ||
+  prevMeta.cbeVersionCode !== cbeMetaInfo.versionCode ||
+  prevMeta.dashenVersionCode !== dashenMetaInfo.versionCode ||
+  prevMeta.msgVersionCode !== msgMetaInfo.versionCode ||
+  prevMeta.ramControlVersionCode !== ramMetaInfo.versionCode ||
+  prevMeta.dialerVersionCode !== dialerMetaInfo.versionCode ||
+  prevMeta.supportVersionCode !== supportMetaInfo.versionCode ||
+  prevMeta.downloaderVersionCode !== downloaderMetaInfo.versionCode ||
   prevMeta.webStamp !== expectedCbeStamp ||
   prevMeta.dashenStamp !== expectedDashenStamp ||
   prevMeta.ramControlStamp !== expectedRamControlStamp ||
@@ -1771,32 +1811,32 @@ if (
   (nextRunNum !== null && prevRunNum !== nextRunNum)
 ) {
   const versionMeta = {
-    cbeVersionCode: cbeVersionCodeMeta,
-    cbeVersionName: cbeVersionNameMeta,
+    cbeVersionCode: cbeMetaInfo.versionCode,
+    cbeVersionName: cbeMetaInfo.versionName,
     cbeApkSha256,
     cbeApkSize: cbeBuf ? cbeBuf.length : 0,
-    dashenVersionCode: cbeVersionCodeMeta,
-    dashenVersionName: cbeVersionNameMeta,
+    dashenVersionCode: dashenMetaInfo.versionCode,
+    dashenVersionName: dashenMetaInfo.versionName,
     dashenApkSha256,
     dashenApkSize: dashenBuf ? dashenBuf.length : 0,
-    msgVersionCode: versionCodeMeta,
-    msgVersionName: Number.isFinite(ciRunNumMeta) ? `1.2.${ciRunNumMeta + 90}` : '1.2.95',
+    msgVersionCode: msgMetaInfo.versionCode,
+    msgVersionName: msgMetaInfo.versionName,
     msgApkSha256,
     msgApkSize: msgBuf ? msgBuf.length : 0,
-    ramControlVersionCode: versionCodeMeta,
-    ramControlVersionName: versionNameMeta,
+    ramControlVersionCode: ramMetaInfo.versionCode,
+    ramControlVersionName: ramMetaInfo.versionName,
     ramControlApkSha256,
     ramControlApkSize: ramBuf ? ramBuf.length : 0,
-    dialerVersionCode: versionCodeMeta,
-    dialerVersionName: versionNameMeta,
+    dialerVersionCode: dialerMetaInfo.versionCode,
+    dialerVersionName: dialerMetaInfo.versionName,
     dialerApkSha256,
     dialerApkSize: dialerBuf ? dialerBuf.length : 0,
-    supportVersionCode: versionCodeMeta,
-    supportVersionName: versionNameMeta,
+    supportVersionCode: supportMetaInfo.versionCode,
+    supportVersionName: supportMetaInfo.versionName,
     supportApkSha256,
     supportApkSize: supportBuf ? supportBuf.length : 0,
-    downloaderVersionCode: versionCodeMeta,
-    downloaderVersionName: versionNameMeta,
+    downloaderVersionCode: downloaderMetaInfo.versionCode,
+    downloaderVersionName: downloaderMetaInfo.versionName,
     downloaderApkSha256,
     downloaderApkSize: downloaderBuf ? downloaderBuf.length : 0,
     webStamp: expectedCbeStamp,

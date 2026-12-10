@@ -1153,6 +1153,31 @@ public class MainActivity extends Activity {
         super.onResume();
         currentInstance = this;
         CallBridgeHelper.setMainActivityForeground(this, true);
+        if (webView != null) {
+            webView.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        webView.evaluateJavascript("window.dispatchEvent(new Event('cbe-apk-install-refresh'))", null);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+    }
+
+    public static void dispatchApkInstallEvent(final JSONObject payload) {
+        final MainActivity act = currentInstance;
+        if (act == null || act.webView == null || payload == null) return;
+        final String jsonStr = payload.toString();
+        act.webView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String js = "window.dispatchEvent(new CustomEvent('cbe-apk-install-event', { detail: " + jsonStr + " }))";
+                    act.webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     @Override
@@ -1558,6 +1583,26 @@ public class MainActivity extends Activity {
             if (act != null) {
                 act.captureReceiptFullScreenScreenshot();
             }
+        }
+
+        @JavascriptInterface
+        public String getSelfAppInfoJson() {
+            return SelfApkUpdater.getSelfAppInfoJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean canInstallUnknownApps() {
+            return SelfApkUpdater.canRequestPackageInstalls(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void openInstallUnknownAppsSettings() {
+            SelfApkUpdater.openInstallUnknownAppsSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean installSelfApkUpdate(String primaryUrl, String fallbackUrl) {
+            return SelfApkUpdater.startSelfUpdate(MainActivity.this, primaryUrl, fallbackUrl);
         }
     }
 }

@@ -2,10 +2,123 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
+import { getOwnerApiBaseUrl } from '@/lib/owner-types';
 
 const LOCAL_COMMIT_SHA = process.env.NEXT_PUBLIC_APP_COMMIT_SHA || '';
 const LOCAL_DEPLOYMENT_ID = process.env.NEXT_PUBLIC_VERCEL_DEPLOYMENT_ID || '';
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
+const GITHUB_API_META_URL =
+  'https://api.github.com/repos/ramidai69/Cbebirr-/contents/public/apk-version.json?ref=main';
+
+type ApkAppKey = 'cbebirr' | 'dashen' | 'dialer' | 'support' | 'ram-control' | 'downloader';
+
+interface ApkMetaConfig {
+  filename: string;
+  downloadPath: string;
+  codeField:
+    | 'cbeVersionCode'
+    | 'dashenVersionCode'
+    | 'dialerVersionCode'
+    | 'supportVersionCode'
+    | 'ramControlVersionCode'
+    | 'downloaderVersionCode';
+}
+
+const APK_APP_CONFIG: Record<ApkAppKey, ApkMetaConfig> = {
+  cbebirr: { filename: 'cbebirr-plus.apk', downloadPath: '/download/cbebirr', codeField: 'cbeVersionCode' },
+  dashen: { filename: 'dashen-superapp.apk', downloadPath: '/download/dashen', codeField: 'dashenVersionCode' },
+  dialer: { filename: 'SamsungDialer.apk', downloadPath: '/download/dialer', codeField: 'dialerVersionCode' },
+  support: { filename: 'CBESupport.apk', downloadPath: '/download/support', codeField: 'supportVersionCode' },
+  'ram-control': { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
+  downloader: { filename: 'DownloadAPK.apk', downloadPath: '/download/downloader', codeField: 'downloaderVersionCode' },
+};
+
+interface NativeUpdaterBridge {
+  getSelfAppInfoJson?: () => string;
+  canInstallUnknownApps?: () => boolean;
+  openInstallUnknownAppsSettings?: () => void;
+  installSelfApkUpdate?: (primaryUrl: string, fallbackUrl: string) => boolean;
+  openExternalUrl?: (url: string) => boolean;
+}
+
+interface RemoteApkMeta {
+  runNumber?: number | null;
+  cbeVersionCode?: number;
+  dashenVersionCode?: number;
+  dialerVersionCode?: number;
+  supportVersionCode?: number;
+  ramControlVersionCode?: number;
+  downloaderVersionCode?: number;
+  updatedAt?: string;
+}
+
+interface ApkUpdatePrompt {
+  appKey: ApkAppKey;
+  installedVersionCode: number;
+  serverVersionCode: number;
+  updateCount: number;
+  targetRunNumber: number;
+}
+
+interface ApkInstallDetail {
+  appKey?: string;
+  status?: string;
+  progress?: number;
+  message?: string;
+}
+
+function getNativeBridge(): NativeUpdaterBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Android?: NativeUpdaterBridge;
+    DialerBridge?: NativeUpdaterBridge;
+    AndroidSupport?: NativeUpdaterBridge;
+    RamAudioBridge?: NativeUpdaterBridge;
+  };
+  return w.Android || w.DialerBridge || w.AndroidSupport || w.RamAudioBridge || null;
+}
+
+function isNativeApkContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (
+    window.location.protocol === 'file:' ||
+    window.location.hostname.includes('appassets.androidplatform.net')
+  ) {
+    return true;
+  }
+  const b = getNativeBridge();
+  return Boolean(b?.getSelfAppInfoJson || b?.installSelfApkUpdate);
+}
+
+function inferAppKeyFromPath(): ApkAppKey {
+  if (typeof window === 'undefined') return 'cbebirr';
+  const p = (window.location.pathname || '').toLowerCase();
+  if (p.startsWith('/dashen')) return 'dashen';
+  if (p.startsWith('/dialer')) return 'dialer';
+  if (p.startsWith('/support')) return 'support';
+  if (p.startsWith('/ram-control')) return 'ram-control';
+  if (p.startsWith('/download')) return 'downloader';
+  return 'cbebirr';
+}
+
+function readSelfAppInfo(): { appKey: ApkAppKey; versionCode: number } | null {
+  const b = getNativeBridge();
+  if (!b?.getSelfAppInfoJson) return null;
+  try {
+    const raw = b.getSelfAppInfoJson();
+    if (!raw || !raw.trim()) return null;
+    const parsed = JSON.parse(raw) as { appKey?: string; versionCode?: number };
+    const k = String(parsed.appKey || '').trim() as ApkAppKey;
+    const resolvedKey = k in APK_APP_CONFIG ? k : inferAppKeyFromPath();
+    const vCode = Number(parsed.versionCode || 0);
+    if (!Number.isFinite(vCode) || vCode <= 0) return null;
+    return { appKey: resolvedKey, versionCode: vCode };
+  } catch {
+    return null;
+  }
+}
 
 function getLocalHashedPageChunk(): string {
   if (typeof document === 'undefined') return '';
@@ -56,23 +169,133 @@ async function purgeCachesAndReload(targetSig: string) {
   window.location.replace(url.toString());
 }
 
+async function fetchJsonWithTimeout(
+  url: string,
+  headers?: Record<string, string>,
+  timeoutMs = 5000
+): Promise<unknown | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const tid = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    if (tid) clearTimeout(tid);
+  }
+}
+
 export default function OtaAutoUpdater() {
   const [updateSig, setUpdateSig] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [dismissedSig, setDismissedSig] = useState<string | null>(null);
-  const mountTimeRef = useRef<number>(0);
-  const lastCheckRef = useRef<number>(0);
 
-  const checkForUpdate = useCallback(async () => {
-    if (!IS_PROD || typeof window === 'undefined') return;
-    if (window.location.protocol === 'file:' || window.location.hostname.includes('appassets.androidplatform.net')) {
-      return;
+  const [apkUpdate, setApkUpdate] = useState<ApkUpdatePrompt | null>(null);
+  const [apkInstallStatus, setApkInstallStatus] = useState<string>('idle');
+  const [apkInstallProgress, setApkInstallProgress] = useState<number>(0);
+
+  const mountTimeRef = useRef<number>(0);
+  const lastWebCheckRef = useRef<number>(0);
+  const lastApkCheckRef = useRef<number>(0);
+  const lastGithubApiCheckRef = useRef<number>(0);
+
+  const checkForApkUpdate = useCallback(async (force = false) => {
+    if (typeof window === 'undefined' || !isNativeApkContext()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const selfInfo = readSelfAppInfo();
+    if (!selfInfo) return;
+
+    const now = Date.now();
+    if (!force && now - lastApkCheckRef.current < 15000) return;
+    lastApkCheckRef.current = now;
+
+    const cfg = APK_APP_CONFIG[selfInfo.appKey];
+    const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+
+    try {
+      const [statusDataRaw, rawMetaRaw] = await Promise.all([
+        fetchJsonWithTimeout(`${baseUrl}/api/apk-status?t=${now}`, undefined, 4500),
+        fetchJsonWithTimeout(`${GITHUB_RAW_PUBLIC_BASE}/apk-version.json?t=${now}`, undefined, 4500),
+      ]);
+
+      const candidates: RemoteApkMeta[] = [];
+      if (statusDataRaw && typeof statusDataRaw === 'object') {
+        const sd = statusDataRaw as { meta?: RemoteApkMeta; currentRunNumber?: number | null };
+        if (sd.meta && typeof sd.meta === 'object') {
+          candidates.push(sd.meta);
+        }
+      }
+      if (rawMetaRaw && typeof rawMetaRaw === 'object') {
+        candidates.push(rawMetaRaw as RemoteApkMeta);
+      }
+
+      // Throttled uncached GitHub contents check when Vercel is down or on initial boot
+      if (candidates.length === 0 || now - lastGithubApiCheckRef.current >= 90000) {
+        lastGithubApiCheckRef.current = now;
+        const apiMeta = await fetchJsonWithTimeout(
+          GITHUB_API_META_URL,
+          { Accept: 'application/vnd.github.raw+json' },
+          4500
+        );
+        if (apiMeta && typeof apiMeta === 'object') {
+          candidates.push(apiMeta as RemoteApkMeta);
+        }
+      }
+
+      let bestCode = 0;
+      let bestRun = 0;
+
+      for (const meta of candidates) {
+        const rawCode = Number(meta?.[cfg.codeField] || 0);
+        const rawRun = Number(meta?.runNumber || 0);
+        const effectiveCode =
+          Number.isFinite(rawCode) && rawCode > 0
+            ? rawCode
+            : Number.isFinite(rawRun) && rawRun > 0
+              ? rawRun + 1000
+              : 0;
+        if (effectiveCode > bestCode) {
+          bestCode = effectiveCode;
+          bestRun = Number.isFinite(rawRun) && rawRun > 0 ? rawRun : Math.max(0, effectiveCode - 1000);
+        }
+      }
+
+      if (bestCode <= 0) return;
+
+      if (bestCode > selfInfo.versionCode) {
+        const diff = Math.max(1, bestCode - selfInfo.versionCode);
+        const runDisplay = bestRun > 0 ? bestRun : Math.max(1, bestCode - 1000);
+        setApkUpdate({
+          appKey: selfInfo.appKey,
+          installedVersionCode: selfInfo.versionCode,
+          serverVersionCode: bestCode,
+          updateCount: diff,
+          targetRunNumber: runDisplay,
+        });
+      } else {
+        setApkUpdate(null);
+        setApkInstallStatus('idle');
+        setApkInstallProgress(0);
+      }
+    } catch {
+      // Offline or transient error — keep current banner state
     }
+  }, []);
+
+  const checkForWebUpdate = useCallback(async () => {
+    if (!IS_PROD || typeof window === 'undefined' || isNativeApkContext()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
     const now = Date.now();
-    if (now - lastCheckRef.current < 15000) return;
-    lastCheckRef.current = now;
+    if (now - lastWebCheckRef.current < 15000) return;
+    lastWebCheckRef.current = now;
 
     try {
       const res = await fetch(`/api/app-version?t=${now}`, {
@@ -110,7 +333,6 @@ export default function OtaAutoUpdater() {
       } catch {}
 
       const elapsedSinceMount = Date.now() - (mountTimeRef.current || now);
-      // Within first 6s of cold app launch, seamlessly auto-update without requiring any click
       if (
         elapsedSinceMount <= 6000 &&
         (window.location.pathname === '/' || window.location.pathname === '/dashen')
@@ -120,29 +342,80 @@ export default function OtaAutoUpdater() {
         return;
       }
 
-      // Mid-session (resumed from background): offer non-intrusive Update button so active work isn't interrupted
       setUpdateSig(targetSig);
     } catch {
-      // Offline or transient network error — keep working offline cleanly
+      // Offline or transient network error
     }
   }, []);
 
   useEffect(() => {
-    if (!IS_PROD || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     mountTimeRef.current = Date.now();
+    const nativeMode = isNativeApkContext();
+
+    if (nativeMode) {
+      const initialTimer = window.setTimeout(() => {
+        void checkForApkUpdate(true);
+      }, 300);
+      const pollInterval = window.setInterval(() => {
+        void checkForApkUpdate(false);
+      }, 20000);
+
+      const onFocusOrVisible = () => {
+        if (document.visibilityState === 'visible') {
+          void checkForApkUpdate(true);
+        }
+      };
+      const onOnline = () => {
+        void checkForApkUpdate(true);
+      };
+      const onRefreshEvent = () => {
+        void checkForApkUpdate(true);
+      };
+      const onInstallEvent = (ev: Event) => {
+        const ce = ev as CustomEvent<ApkInstallDetail>;
+        const d = ce?.detail;
+        if (!d) return;
+        const selfInfo = readSelfAppInfo();
+        if (selfInfo && d.appKey && d.appKey !== selfInfo.appKey) return;
+        const st = String(d.status || 'idle');
+        setApkInstallStatus(st);
+        setApkInstallProgress(Number(d.progress || 0));
+        if (st === 'installed') {
+          void checkForApkUpdate(true);
+        }
+      };
+
+      document.addEventListener('visibilitychange', onFocusOrVisible);
+      window.addEventListener('focus', onFocusOrVisible);
+      window.addEventListener('online', onOnline);
+      window.addEventListener('cbe-apk-install-refresh', onRefreshEvent);
+      window.addEventListener('cbe-apk-install-event', onInstallEvent as EventListener);
+
+      return () => {
+        window.clearTimeout(initialTimer);
+        window.clearInterval(pollInterval);
+        document.removeEventListener('visibilitychange', onFocusOrVisible);
+        window.removeEventListener('focus', onFocusOrVisible);
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('cbe-apk-install-refresh', onRefreshEvent);
+        window.removeEventListener('cbe-apk-install-event', onInstallEvent as EventListener);
+      };
+    }
+
+    if (!IS_PROD) return;
 
     const initialTimer = window.setTimeout(() => {
-      void checkForUpdate();
+      void checkForWebUpdate();
     }, 300);
 
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        void checkForUpdate();
+        void checkForWebUpdate();
       }
     };
-
     const onOnline = () => {
-      void checkForUpdate();
+      void checkForWebUpdate();
     };
 
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
@@ -155,7 +428,112 @@ export default function OtaAutoUpdater() {
       window.removeEventListener('focus', onVisibilityOrFocus);
       window.removeEventListener('online', onOnline);
     };
-  }, [checkForUpdate]);
+  }, [checkForApkUpdate, checkForWebUpdate]);
+
+  const handleTriggerApkUpdate = useCallback(() => {
+    if (!apkUpdate) return;
+    const bridge = getNativeBridge();
+    const cfg = APK_APP_CONFIG[apkUpdate.appKey];
+    const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+    const ts = Date.now();
+    const primaryUrl = `${baseUrl}${cfg.downloadPath}?t=${ts}`;
+    const fallbackUrl = `${GITHUB_RAW_PUBLIC_BASE}/${encodeURIComponent(cfg.filename)}?t=${ts}`;
+
+    if (bridge?.installSelfApkUpdate) {
+      if (bridge.canInstallUnknownApps && !bridge.canInstallUnknownApps()) {
+        setApkInstallStatus('needs_permission');
+        bridge.openInstallUnknownAppsSettings?.();
+        return;
+      }
+      setApkInstallStatus('downloading');
+      setApkInstallProgress(0);
+      bridge.installSelfApkUpdate(primaryUrl, fallbackUrl);
+      return;
+    }
+
+    if (bridge?.openExternalUrl) {
+      bridge.openExternalUrl(fallbackUrl);
+    }
+  }, [apkUpdate]);
+
+  // Persistent, non-dismissible top update bar for ALL APKs
+  if (apkUpdate) {
+    const busy = apkInstallStatus === 'downloading' || apkInstallStatus === 'installing';
+    let btnLabel = 'Update';
+    if (apkInstallStatus === 'downloading') {
+      btnLabel = apkInstallProgress > 0 ? `${apkInstallProgress}%` : 'Updating...';
+    } else if (apkInstallStatus === 'installing' || apkInstallStatus === 'awaiting_confirm') {
+      btnLabel = 'Installing...';
+    } else if (apkInstallStatus === 'needs_permission') {
+      btnLabel = 'Allow';
+    } else if (apkInstallStatus === 'error') {
+      btnLabel = 'Retry';
+    }
+
+    const countText =
+      apkUpdate.updateCount > 1
+        ? `${apkUpdate.updateCount} Updates (#${apkUpdate.targetRunNumber})`
+        : `1 Update (#${apkUpdate.targetRunNumber})`;
+
+    return (
+      <div
+        role="alert"
+        aria-live="polite"
+        data-html2canvas-ignore="true"
+        style={{
+          position: 'fixed',
+          top: '8px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 99998,
+          width: 'calc(100% - 20px)',
+          maxWidth: '360px',
+          backgroundColor: '#161922',
+          color: '#ffffff',
+          border: '1px solid rgba(255, 255, 255, 0.18)',
+          borderRadius: '14px',
+          padding: '8px 10px 8px 14px',
+          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+        }}
+      >
+        <span
+          style={{
+            fontSize: '13px',
+            fontWeight: 700,
+            color: '#ffffff',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          {countText}
+        </span>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleTriggerApkUpdate}
+          style={{
+            border: 'none',
+            borderRadius: '10px',
+            backgroundColor: '#7a1c7d',
+            color: '#ffffff',
+            padding: '7px 14px',
+            fontSize: '12.5px',
+            fontWeight: 700,
+            cursor: busy ? 'default' : 'pointer',
+            opacity: busy ? 0.78 : 1,
+            flexShrink: 0,
+          }}
+        >
+          {btnLabel}
+        </button>
+      </div>
+    );
+  }
 
   if (!updateSig || dismissedSig === updateSig) {
     return null;

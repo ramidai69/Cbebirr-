@@ -420,7 +420,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshWebViewMessages() {
         webView.post {
             webView.evaluateJavascript(
-                "if(window.onNativeResume){window.onNativeResume();} if(window.updatePermissionBanner){window.updatePermissionBanner();}",
+                "if(window.onNativeResume){window.onNativeResume();} if(window.updatePermissionBanner){window.updatePermissionBanner();} try{window.dispatchEvent(new Event('cbe-apk-install-refresh'));}catch(e){}",
                 null
             )
         }
@@ -1109,6 +1109,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun getSelfAppInfoJson(): String {
+            return SelfApkUpdater.getSelfAppInfoJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun canInstallUnknownApps(): Boolean {
+            return SelfApkUpdater.canRequestPackageInstalls(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun openInstallUnknownAppsSettings() {
+            SelfApkUpdater.openInstallUnknownAppsSettings(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun installSelfApkUpdate(primaryUrl: String, fallbackUrl: String): Boolean {
+            return SelfApkUpdater.startSelfUpdate(this@MainActivity, primaryUrl, fallbackUrl)
+        }
     }
 
     private fun openUrlInExternalBrowser(rawUrl: String): Boolean {
@@ -1223,6 +1243,19 @@ class MainActivity : AppCompatActivity() {
                         "if(window.onNativeSmsReceived){window.onNativeSmsReceived(JSON.parse($quoted));}",
                         null
                     )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        fun dispatchApkInstallEvent(payload: JSONObject?) {
+            val activity = activeInstance?.get() ?: return
+            if (payload == null) return
+            val jsonStr = payload.toString()
+            activity.runOnUiThread {
+                try {
+                    val js = "window.dispatchEvent(new CustomEvent('cbe-apk-install-event', { detail: $jsonStr }))"
+                    activity.webView.evaluateJavascript(js, null)
                 } catch (_: Throwable) {
                 }
             }

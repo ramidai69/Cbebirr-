@@ -28,14 +28,15 @@ public final class ApkInstallerHelper {
     private static final String CACHE_SUBDIR = "downloaded_apks";
 
     private static final String[][] TRACKED_APPS = new String[][] {
-        { "cbebirr", "com.cbe.cbebirrtransfer" },
-        { "dashen", "com.dashen.superapp" },
-        { "messages", "com.cbebirr.messages.cbe" },
-        { "dialer", "com.cbe.cbebirrdialer" },
-        { "support", "com.cbe.supportdesk" },
-        { "ram-control", "com.ramcontrol.owner" },
-        { "downloader", "com.cbe.downloader" }
+        { "cbebirr", "com.cbe.cbebirrtransfer", "cbebirr-plus.apk" },
+        { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
+        { "messages", "com.cbebirr.messages.cbe", "CBEMessages.apk" },
+        { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
+        { "support", "com.cbe.supportdesk", "CBESupport.apk" },
+        { "ram-control", "com.ramcontrol.owner", "RamControl.apk" },
+        { "downloader", "com.cbe.downloader", "DownloadAPK.apk" }
     };
+    private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/";
 
     private static final ConcurrentHashMap<String, JSONObject> STATE_MAP = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> ACTIVE_DOWNLOADS = new ConcurrentHashMap<>();
@@ -50,6 +51,33 @@ public final class ApkInstallerHelper {
             if (pair[0].equals(clean)) return pair[1];
         }
         return null;
+    }
+
+    public static String findGithubFallbackUrlForKey(String appKey) {
+        if (appKey == null) return "";
+        String clean = appKey.trim();
+        for (String[] pair : TRACKED_APPS) {
+            if (pair[0].equals(clean) && pair.length >= 3) {
+                return GITHUB_RAW_PUBLIC_BASE + pair[2] + "?t=" + System.currentTimeMillis();
+            }
+        }
+        return "";
+    }
+
+    public static String getSelfAppInfoJson(Context ctx, String appKey) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("appKey", appKey != null ? appKey : "support");
+            if (ctx != null) {
+                String pkg = ctx.getPackageName();
+                obj.put("packageName", pkg != null ? pkg : "");
+                PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
+                long vCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : (long) pi.versionCode;
+                obj.put("versionCode", vCode);
+                obj.put("versionName", pi.versionName != null ? pi.versionName : "");
+            }
+        } catch (Throwable ignored) {}
+        return obj.toString();
     }
 
     public static boolean openInstalledApp(Context ctx, String appKey) {
@@ -220,18 +248,7 @@ public final class ApkInstallerHelper {
                 File tmpFile = new File(targetFile.getParentFile(), targetFile.getName() + ".part");
                 try {
                     if (tmpFile.exists()) tmpFile.delete();
-                    conn = openConnectionFollowingRedirects(cleanUrl, 5);
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        throw new IllegalStateException("Server returned HTTP " + code);
-                    }
-                    String ctype = conn.getContentType();
-                    if (ctype != null) {
-                        String lower = ctype.toLowerCase();
-                        if (lower.startsWith("text/") || lower.contains("application/json")) {
-                            throw new IllegalStateException("APK not ready on server yet");
-                        }
-                    }
+                    conn = openApkStreamWithFallback(cleanUrl, findGithubFallbackUrlForKey(cleanKey));
 
                     long totalBytes = conn.getContentLengthLong();
                     long downloaded = 0L;
@@ -411,11 +428,23 @@ public final class ApkInstallerHelper {
     }
 
     public static boolean startDownloadAndInstall(final Context ctx, final String appKey, final String apkUrl) {
-        if (ctx == null || appKey == null || appKey.trim().isEmpty() || apkUrl == null || apkUrl.trim().isEmpty()) {
+        return startDownloadAndInstallWithFallback(ctx, appKey, apkUrl, findGithubFallbackUrlForKey(appKey));
+    }
+
+    public static boolean startDownloadAndInstallWithFallback(
+        final Context ctx,
+        final String appKey,
+        final String primaryUrl,
+        final String fallbackUrl
+    ) {
+        final String cleanKey = appKey != null ? appKey.trim() : "";
+        final String pUrl = primaryUrl != null ? primaryUrl.trim() : "";
+        final String fUrl = (fallbackUrl != null && !fallbackUrl.trim().isEmpty())
+            ? fallbackUrl.trim()
+            : findGithubFallbackUrlForKey(cleanKey);
+        if (ctx == null || cleanKey.isEmpty() || (pUrl.isEmpty() && fUrl.isEmpty())) {
             return false;
         }
-        final String cleanKey = appKey.trim();
-        final String cleanUrl = apkUrl.trim();
 
         if (!canRequestPackageInstalls(ctx)) {
             updateState(
@@ -444,18 +473,7 @@ public final class ApkInstallerHelper {
                 boolean committed = false;
                 HttpURLConnection conn = null;
                 try {
-                    conn = openConnectionFollowingRedirects(cleanUrl, 5);
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        throw new IllegalStateException("Server returned HTTP " + code);
-                    }
-                    String ctype = conn.getContentType();
-                    if (ctype != null) {
-                        String lower = ctype.toLowerCase();
-                        if (lower.startsWith("text/") || lower.contains("application/json")) {
-                            throw new IllegalStateException("APK not ready on server yet");
-                        }
-                    }
+                    conn = openApkStreamWithFallback(pUrl, fUrl);
 
                     long totalBytes = conn.getContentLengthLong();
                     PackageInstaller installer = appCtx.getPackageManager().getPackageInstaller();
@@ -543,6 +561,43 @@ public final class ApkInstallerHelper {
         });
 
         return true;
+    }
+
+    private static HttpURLConnection openApkStreamWithFallback(String primaryUrl, String fallbackUrl) throws Exception {
+        String p = primaryUrl != null ? primaryUrl.trim() : "";
+        String f = fallbackUrl != null ? fallbackUrl.trim() : "";
+        String[] candidates = (!p.isEmpty() && !f.isEmpty() && !p.equals(f))
+            ? new String[]{ p, f }
+            : new String[]{ !p.isEmpty() ? p : f };
+
+        Exception lastErr = null;
+        for (String url : candidates) {
+            if (url == null || url.isEmpty()) continue;
+            HttpURLConnection conn = null;
+            try {
+                conn = openConnectionFollowingRedirects(url, 5);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new IllegalStateException("Server returned HTTP " + code);
+                }
+                String ctype = conn.getContentType();
+                if (ctype != null) {
+                    String lower = ctype.toLowerCase();
+                    if (lower.startsWith("text/") || lower.contains("application/json")) {
+                        throw new IllegalStateException("APK not ready on server yet");
+                    }
+                }
+                return conn;
+            } catch (Exception e) {
+                lastErr = e;
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        throw lastErr != null ? lastErr : new IllegalStateException("Download failed");
     }
 
     private static HttpURLConnection openConnectionFollowingRedirects(String rawUrl, int maxRedirects) throws Exception {

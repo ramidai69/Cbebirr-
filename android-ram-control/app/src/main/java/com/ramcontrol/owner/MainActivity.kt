@@ -29,8 +29,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
@@ -229,7 +231,21 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.loadUrl("https://appassets.androidplatform.net/ram-control")
+        activeInstance = WeakReference(this)
         requestInitialOwnerPermissions()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activeInstance = WeakReference(this)
+        if (::webView.isInitialized) {
+            webView.post {
+                try {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('cbe-apk-install-refresh'))", null)
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     private var focusReq: AudioFocusRequest? = null
@@ -246,8 +262,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
         releaseCallWakeLock()
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstance: WeakReference<MainActivity>? = null
+
+        fun dispatchApkInstallEvent(payload: JSONObject?) {
+            val activity = activeInstance?.get() ?: return
+            if (payload == null) return
+            val jsonStr = payload.toString()
+            activity.webView.post {
+                try {
+                    val js = "window.dispatchEvent(new CustomEvent('cbe-apk-install-event', { detail: $jsonStr }))"
+                    activity.webView.evaluateJavascript(js, null)
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     inner class RamAudioBridge {
@@ -334,6 +371,44 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(rawUrl: String): Boolean {
+            val clean = rawUrl.trim()
+            if (clean.isEmpty()) return false
+            return try {
+                val parsed = Uri.parse(clean)
+                val scheme = parsed.scheme?.lowercase() ?: ""
+                if (scheme != "http" && scheme != "https") return false
+                val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun getSelfAppInfoJson(): String {
+            return SelfApkUpdater.getSelfAppInfoJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun canInstallUnknownApps(): Boolean {
+            return SelfApkUpdater.canRequestPackageInstalls(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun openInstallUnknownAppsSettings() {
+            SelfApkUpdater.openInstallUnknownAppsSettings(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun installSelfApkUpdate(primaryUrl: String, fallbackUrl: String): Boolean {
+            return SelfApkUpdater.startSelfUpdate(this@MainActivity, primaryUrl, fallbackUrl)
         }
     }
 

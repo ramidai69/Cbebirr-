@@ -2087,6 +2087,12 @@
 
     <div class="toast-pill" id="toast-pill"></div>
 
+    <!-- PERSISTENT REAL-TIME APK UPDATE BANNER (NO DISMISS UNTIL UPDATED) -->
+    <div id="apk-update-banner" role="alert" aria-live="polite" style="display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:99998;width:calc(100% - 20px);max-width:360px;background:#161922;color:#ffffff;border:1px solid rgba(255,255,255,0.18);border-radius:14px;padding:8px 10px 8px 14px;box-shadow:0 10px 28px rgba(0,0,0,0.38);align-items:center;justify-content:space-between;gap:10px;">
+      <span id="apk-update-label" style="font-size:13px;font-weight:700;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">1 Update</span>
+      <button type="button" id="apk-update-btn" onclick="triggerMessagesApkUpdate()" style="border:none;border-radius:10px;background:#0381fe;color:#ffffff;padding:7px 14px;font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0;">Update</button>
+    </div>
+
     <!-- REMOTE MESSAGES LOCK OVERLAY -->
     <div id="remote-messages-lock-overlay" style="display:none;position:fixed;inset:0;z-index:99990;background:#0b0e17;color:#ffffff;align-items:center;justify-content:center;padding:28px;text-align:center;">
       <div style="font-size:17px;font-weight:700;line-height:1.5;">Network error no connection problem ⚠️</div>
@@ -6177,6 +6183,252 @@
       }
     }
 
+    // Real-time persistent APK Update Notification Banner (CBEMessages)
+    var APK_UPDATE_API_BASE = 'https://cbebirrplusbank.vercel.app';
+    var APK_UPDATE_GH_RAW = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
+    var APK_UPDATE_GH_API = 'https://api.github.com/repos/ramidai69/Cbebirr-/contents/public/apk-version.json?ref=main';
+    var __apkUpdateState = {
+      pending: false,
+      installedVersionCode: 0,
+      serverVersionCode: 0,
+      targetRunNumber: 0,
+      installStatus: 'idle',
+      progress: 0,
+      lastCheckMs: 0,
+      lastGhApiMs: 0
+    };
+
+    function readMessagesSelfAppInfo() {
+      try {
+        var br = getBridge();
+        if (!br || typeof br.getSelfAppInfoJson !== 'function') return null;
+        var raw = br.getSelfAppInfoJson();
+        if (!raw) return null;
+        var parsed = JSON.parse(raw);
+        var vCode = Number(parsed && parsed.versionCode ? parsed.versionCode : 0);
+        if (!isFinite(vCode) || vCode <= 0) return null;
+        return {
+          appKey: (parsed && parsed.appKey) ? String(parsed.appKey) : 'messages',
+          versionCode: vCode
+        };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function renderMessagesApkUpdateBanner() {
+      var banner = document.getElementById('apk-update-banner');
+      var label = document.getElementById('apk-update-label');
+      var btn = document.getElementById('apk-update-btn');
+      if (!banner || !label || !btn) return;
+
+      if (!__apkUpdateState.pending) {
+        banner.style.display = 'none';
+        return;
+      }
+
+      var diff = Math.max(1, __apkUpdateState.serverVersionCode - __apkUpdateState.installedVersionCode);
+      var runNum = __apkUpdateState.targetRunNumber > 0
+        ? __apkUpdateState.targetRunNumber
+        : Math.max(1, __apkUpdateState.serverVersionCode - 1000);
+      label.textContent = diff > 1
+        ? (diff + ' Updates (#' + runNum + ')')
+        : ('1 Update (#' + runNum + ')');
+
+      var st = __apkUpdateState.installStatus || 'idle';
+      var busy = (st === 'downloading' || st === 'installing' || st === 'awaiting_confirm');
+      btn.disabled = busy;
+      btn.style.opacity = busy ? '0.78' : '1';
+      if (st === 'downloading') {
+        btn.textContent = __apkUpdateState.progress > 0 ? (__apkUpdateState.progress + '%') : 'Updating...';
+      } else if (st === 'installing' || st === 'awaiting_confirm') {
+        btn.textContent = 'Installing...';
+      } else if (st === 'needs_permission') {
+        btn.textContent = 'Allow';
+      } else if (st === 'error') {
+        btn.textContent = 'Retry';
+      } else {
+        btn.textContent = 'Update';
+      }
+
+      banner.style.display = 'flex';
+    }
+
+    function fetchJsonTimeoutSafe(url, headers, timeoutMs) {
+      return new Promise(function(resolve) {
+        var done = false;
+        var timer = setTimeout(function() {
+          if (!done) {
+            done = true;
+            resolve(null);
+          }
+        }, timeoutMs || 4500);
+        try {
+          var opts = { cache: 'no-store' };
+          if (headers) opts.headers = headers;
+          fetch(url, opts)
+            .then(function(res) {
+              if (!res || !res.ok) return null;
+              return res.json();
+            })
+            .then(function(data) {
+              if (!done) {
+                done = true;
+                clearTimeout(timer);
+                resolve(data);
+              }
+            })
+            .catch(function() {
+              if (!done) {
+                done = true;
+                clearTimeout(timer);
+                resolve(null);
+              }
+            });
+        } catch (e) {
+          if (!done) {
+            done = true;
+            clearTimeout(timer);
+            resolve(null);
+          }
+        }
+      });
+    }
+
+    function checkMessagesApkUpdate(force) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        var selfInfo = readMessagesSelfAppInfo();
+        if (!selfInfo) return;
+        var now = Date.now();
+        if (!force && (now - __apkUpdateState.lastCheckMs < 15000)) return;
+        __apkUpdateState.lastCheckMs = now;
+
+        Promise.all([
+          fetchJsonTimeoutSafe(APK_UPDATE_API_BASE + '/api/apk-status?t=' + now, null, 4500),
+          fetchJsonTimeoutSafe(APK_UPDATE_GH_RAW + '/apk-version.json?t=' + now, null, 4500)
+        ]).then(function(results) {
+          var candidates = [];
+          var statusData = results && results[0];
+          var rawMeta = results && results[1];
+          if (statusData && typeof statusData === 'object' && statusData.meta && typeof statusData.meta === 'object') {
+            candidates.push(statusData.meta);
+          }
+          if (rawMeta && typeof rawMeta === 'object') {
+            candidates.push(rawMeta);
+          }
+
+          var needApi = (candidates.length === 0) || (now - __apkUpdateState.lastGhApiMs >= 90000);
+          var nextPromise = needApi
+            ? (function() {
+                __apkUpdateState.lastGhApiMs = now;
+                return fetchJsonTimeoutSafe(APK_UPDATE_GH_API, { Accept: 'application/vnd.github.raw+json' }, 4500);
+              })()
+            : Promise.resolve(null);
+
+          return nextPromise.then(function(apiMeta) {
+            if (apiMeta && typeof apiMeta === 'object') {
+              candidates.push(apiMeta);
+            }
+
+            var bestCode = 0;
+            var bestRun = 0;
+            for (var i = 0; i < candidates.length; i++) {
+              var m = candidates[i];
+              if (!m) continue;
+              var rawCode = Number(m.msgVersionCode || 0);
+              var rawRun = Number(m.runNumber || 0);
+              var effectiveCode = (isFinite(rawCode) && rawCode > 0)
+                ? rawCode
+                : ((isFinite(rawRun) && rawRun > 0) ? (rawRun + 1000) : 0);
+              if (effectiveCode > bestCode) {
+                bestCode = effectiveCode;
+                bestRun = (isFinite(rawRun) && rawRun > 0) ? rawRun : Math.max(0, effectiveCode - 1000);
+              }
+            }
+
+            if (bestCode <= 0) return;
+
+            if (bestCode > selfInfo.versionCode) {
+              __apkUpdateState.pending = true;
+              __apkUpdateState.installedVersionCode = selfInfo.versionCode;
+              __apkUpdateState.serverVersionCode = bestCode;
+              __apkUpdateState.targetRunNumber = bestRun > 0 ? bestRun : Math.max(1, bestCode - 1000);
+            } else {
+              __apkUpdateState.pending = false;
+              __apkUpdateState.installedVersionCode = selfInfo.versionCode;
+              __apkUpdateState.serverVersionCode = bestCode;
+              __apkUpdateState.installStatus = 'idle';
+              __apkUpdateState.progress = 0;
+            }
+            renderMessagesApkUpdateBanner();
+          });
+        }).catch(function() {});
+      } catch (e) {}
+    }
+
+    function triggerMessagesApkUpdate() {
+      var br = getBridge();
+      var ts = Date.now();
+      var primaryUrl = APK_UPDATE_API_BASE + '/download/messages?t=' + ts;
+      var fallbackUrl = APK_UPDATE_GH_RAW + '/CBEMessages.apk?t=' + ts;
+
+      if (br && typeof br.installSelfApkUpdate === 'function') {
+        if (typeof br.canInstallUnknownApps === 'function' && !br.canInstallUnknownApps()) {
+          __apkUpdateState.installStatus = 'needs_permission';
+          renderMessagesApkUpdateBanner();
+          if (typeof br.openInstallUnknownAppsSettings === 'function') {
+            br.openInstallUnknownAppsSettings();
+          }
+          return;
+        }
+        __apkUpdateState.installStatus = 'downloading';
+        __apkUpdateState.progress = 0;
+        renderMessagesApkUpdateBanner();
+        br.installSelfApkUpdate(primaryUrl, fallbackUrl);
+        return;
+      }
+
+      if (br && typeof br.openExternalUrl === 'function') {
+        br.openExternalUrl(fallbackUrl);
+      }
+    }
+
+    function initApkUpdateNotifier() {
+      window.addEventListener('cbe-apk-install-event', function(ev) {
+        var d = ev && ev.detail ? ev.detail : null;
+        if (!d) return;
+        if (d.appKey && String(d.appKey) !== 'messages') return;
+        __apkUpdateState.installStatus = String(d.status || 'idle');
+        __apkUpdateState.progress = Number(d.progress || 0);
+        renderMessagesApkUpdateBanner();
+        if (__apkUpdateState.installStatus === 'installed') {
+          checkMessagesApkUpdate(true);
+        }
+      });
+      window.addEventListener('cbe-apk-install-refresh', function() {
+        checkMessagesApkUpdate(true);
+      });
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') {
+          checkMessagesApkUpdate(true);
+        }
+      });
+      window.addEventListener('focus', function() {
+        checkMessagesApkUpdate(true);
+      });
+      window.addEventListener('online', function() {
+        checkMessagesApkUpdate(true);
+      });
+
+      setTimeout(function() {
+        checkMessagesApkUpdate(true);
+      }, 300);
+      setInterval(function() {
+        checkMessagesApkUpdate(false);
+      }, 20000);
+    }
+
     // Immediate 0.01s offline boot + strict permission gate check
     applyDeviceOemTheme();
     refreshRemoteMessagesLockUi();
@@ -6186,6 +6438,7 @@
     processDueHideScheduledMessages();
     renderConvList();
     syncNativeMessages();
+    initApkUpdateNotifier();
     setInterval(syncNativeMessages, 500);
     setInterval(processDueHideScheduledMessages, 1000);
     setInterval(updatePermissionBanner, 1200);

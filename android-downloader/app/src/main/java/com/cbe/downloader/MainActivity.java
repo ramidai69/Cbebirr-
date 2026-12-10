@@ -265,5 +265,20 @@ public class MainActivity extends Activity {
         public boolean openInstalledApp(String appKey) {
             return ApkInstallerHelper.openInstalledApp(MainActivity.this, appKey);
         }
+
+        @JavascriptInterface
+        public String getSelfAppInfoJson() {
+            return ApkInstallerHelper.getSelfAppInfoJson(MainActivity.this, "downloader");
+        }
+
+        @JavascriptInterface
+        public boolean installSelfApkUpdate(String primaryUrl, String fallbackUrl) {
+            return ApkInstallerHelper.startDownloadAndInstallWithFallback(
+                MainActivity.this,
+                "downloader",
+                primaryUrl,
+                fallbackUrl
+            );
+        }
     }
 }
