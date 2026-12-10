@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
+import { domToPng } from 'modern-screenshot';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
 import CBETransferLoadingBox from './CBETransferLoadingBox';
 import ReceiptBadgeSwap from './ReceiptBadgeSwap';
@@ -3820,6 +3821,11 @@ export default function CBEBirrFullscreenApp() {
   const [transactionTotalCharges, setTransactionTotalCharges] = useState<number>(0);
   const [transactionTotalDeductions, setTransactionTotalDeductions] = useState<number>(0);
   const [receiptToast, setReceiptToast] = useState<string>('');
+  const step8ReceiptRef = useRef<HTMLDivElement | null>(null);
+  const [capturedScreenshotPreviewUrl, setCapturedScreenshotPreviewUrl] = useState<string>('');
+  const [capturedScreenshotFileName, setCapturedScreenshotFileName] = useState<string>('');
+  const [isViewingCapturedScreenshot, setIsViewingCapturedScreenshot] = useState<boolean>(false);
+  const screenshotPreviewTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [officialReceiptQrState, setOfficialReceiptQrState] = useState<{ target: string; dataUrl: string }>({ target: '', dataUrl: '' });
   const [isOpeningOfficialReceipt, setIsOpeningOfficialReceipt] = useState<boolean>(false);
   const officialReceiptLoadingTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -9332,6 +9338,75 @@ export default function CBEBirrFullscreenApp() {
     setTimeout(() => setReceiptToast(''), 3500);
   };
 
+  const handleCaptureReceiptScreenshot = async () => {
+    setReceiptToast('');
+    setCapturedScreenshotPreviewUrl('');
+    setIsViewingCapturedScreenshot(false);
+    if (screenshotPreviewTimerRef.current) {
+      clearTimeout(screenshotPreviewTimerRef.current);
+      screenshotPreviewTimerRef.current = null;
+    }
+
+    await new Promise<void>((resolve) => {
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      } else {
+        setTimeout(resolve, 40);
+      }
+    });
+
+    const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+    if (bridge?.captureFullScreenScreenshot) {
+      try {
+        bridge.captureFullScreenScreenshot();
+      } catch {
+        setReceiptToast('Screenshot ማንሳት አልተቻለም');
+        setTimeout(() => setReceiptToast(''), 3000);
+      }
+      return;
+    }
+
+    const targetEl = step8ReceiptRef.current;
+    if (!targetEl) return;
+
+    try {
+      const now = new Date();
+      const pad2 = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+      const filename = `Screenshot_${stamp}_CBEBirr.png`;
+      const dataUrl = await domToPng(targetEl, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        features: {
+          restoreScrollPosition: false,
+          copyScrollbar: false,
+        },
+      });
+
+      if (dataUrl) {
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+          if (document.body.contains(link)) document.body.removeChild(link);
+        }, 1200);
+
+        setCapturedScreenshotPreviewUrl(dataUrl);
+        setCapturedScreenshotFileName(filename);
+        setReceiptToast('Screenshot ተቀምጧል');
+        setTimeout(() => setReceiptToast(''), 2400);
+        screenshotPreviewTimerRef.current = setTimeout(() => {
+          setCapturedScreenshotPreviewUrl('');
+        }, 6500);
+      }
+    } catch {
+      setReceiptToast('Screenshot ማንሳት አልተቻለም');
+      setTimeout(() => setReceiptToast(''), 3000);
+    }
+  };
+
   const handleShareReceipt = async () => {
     const activeTx = selectedTx || (transactions.length > 0 ? transactions[0] : null);
     const isPhone = transferSource === 'phone_number' || (activeTx?.account && (activeTx.account.startsWith('09') || activeTx.account.startsWith('07')));
@@ -14117,6 +14192,7 @@ export default function CBEBirrFullscreenApp() {
           {currentStep === 8 && (
             <motion.div
               key="step-8-receipt"
+              ref={step8ReceiptRef}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -14136,6 +14212,22 @@ export default function CBEBirrFullscreenApp() {
                     sliceY={0}
                     sliceHeight={1035}
                   >
+                    {/* Hotspot: Top-Right Circular QR Icon -> Captures untouched full-screen screenshot of the receipt */}
+                    <button
+                      type="button"
+                      onClick={handleCaptureReceiptScreenshot}
+                      style={{
+                        position: 'absolute',
+                        top: sliceTopPct(1.8, 1527, 0, 1035),
+                        left: '84.2%',
+                        width: '11.8%',
+                        height: sliceHeightPct(5.4, 1527, 1035),
+                      }}
+                      aria-label="Capture Full Screen Receipt Screenshot"
+                      title="Screenshot Receipt"
+                      className="cursor-pointer bg-transparent border-0 outline-none active:scale-95 active:bg-white/15 transition-all z-30 rounded-full"
+                    />
+
                     {/* Center Receipt Badge: Alternates cleanly every 10s via circular splash between CBE Birr Plus & Checkmark */}
                     <ReceiptBadgeSwap
                       style={{
@@ -14164,11 +14256,11 @@ export default function CBEBirrFullscreenApp() {
                     >
                       <div
                         style={{
-                          fontSize: '2.95cqw',
-                          lineHeight: 1.42,
-                          paddingLeft: '4.2%',
-                          paddingRight: '4.2%',
-                          paddingTop: '1.2%',
+                          fontSize: '3.35cqw',
+                          lineHeight: 1.38,
+                          paddingLeft: '3.8%',
+                          paddingRight: '3.8%',
+                          paddingTop: '1.0%',
                         }}
                         className="text-[#1a1a1a] font-normal shrink-0"
                       >
@@ -14404,6 +14496,71 @@ export default function CBEBirrFullscreenApp() {
                   className="z-30 text-center font-semibold text-white bg-black/80 py-2 px-3 rounded-full shadow-lg backdrop-blur-xs animate-fade-in"
                 >
                   {receiptToast}
+                </div>
+              )}
+
+              {/* Web Preview Only: Floating Screenshot Thumbnail + Full Preview Modal (captured cleanly beforehand with zero overlays) */}
+              {capturedScreenshotPreviewUrl && (
+                <div className="absolute bottom-[10.5%] left-[4%] z-40 flex flex-col items-start gap-1.5">
+                  <div className="relative bg-white p-1 rounded-xl shadow-2xl border border-slate-300 w-[22cqw]">
+                    <button
+                      type="button"
+                      onClick={() => setCapturedScreenshotPreviewUrl('')}
+                      aria-label="Close Screenshot Thumbnail"
+                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-black/80 text-white flex items-center justify-center shadow-md cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsViewingCapturedScreenshot(true)}
+                      className="block w-full rounded-lg overflow-hidden cursor-pointer border-0 p-0 bg-transparent"
+                      title="Tap to view full screenshot"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={capturedScreenshotPreviewUrl}
+                        alt="Captured Full-Screen Receipt Screenshot"
+                        className="w-full h-auto block rounded-lg"
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isViewingCapturedScreenshot && capturedScreenshotPreviewUrl && (
+                <div className="absolute inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-3">
+                  <div className="w-full flex items-center justify-between text-white mb-2 px-1">
+                    <span className="text-[2.8cqw] font-semibold truncate pr-2">
+                      {capturedScreenshotFileName || 'Screenshot'}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={capturedScreenshotPreviewUrl}
+                        download={capturedScreenshotFileName || 'Screenshot_CBEBirr.png'}
+                        className="px-2.5 py-1 rounded-lg bg-[#7a1c7d] text-white text-[2.5cqw] font-bold flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Save</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setIsViewingCapturedScreenshot(false)}
+                        className="p-1 rounded-full bg-white/15 text-white cursor-pointer"
+                        aria-label="Close Preview"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={capturedScreenshotPreviewUrl}
+                      alt="Full Receipt Screenshot"
+                      className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+                    />
+                  </div>
                 </div>
               )}
             </motion.div>

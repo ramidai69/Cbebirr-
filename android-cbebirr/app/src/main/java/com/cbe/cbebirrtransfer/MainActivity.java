@@ -51,7 +51,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -1007,6 +1009,145 @@ public class MainActivity extends Activity {
         }
     }
 
+    public void captureReceiptFullScreenScreenshot() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                final int w = webView.getWidth();
+                final int h = webView.getHeight();
+                if (w <= 0 || h <= 0) return;
+                final int[] loc = new int[2];
+                webView.getLocationOnScreen(loc);
+
+                if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
+                    try {
+                        final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+                        PixelCopy.request(
+                            getWindow(),
+                            rect,
+                            gpuBmp,
+                            new PixelCopy.OnPixelCopyFinishedListener() {
+                                @Override
+                                public void onPixelCopyFinished(int copyResult) {
+                                    if (copyResult == PixelCopy.SUCCESS) {
+                                        saveScreenshotBitmapToGallery(gpuBmp);
+                                    } else {
+                                        captureWebViewBitmapFallback(w, h);
+                                    }
+                                }
+                            },
+                            uiHandler
+                        );
+                        return;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                captureWebViewBitmapFallback(w, h);
+            }
+        });
+    }
+
+    private void captureWebViewBitmapFallback(int w, int h) {
+        try {
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            webView.draw(canvas);
+            saveScreenshotBitmapToGallery(bmp);
+        } catch (Throwable e) {
+            Toast.makeText(this, "Screenshot ማንሳት አልተቻለም", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void saveScreenshotBitmapToGallery(final Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                    final String filename = "Screenshot_" + ts + "_CBEBirr.png";
+                    boolean savedViaMediaStore = false;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        try {
+                            ContentValues values = new ContentValues();
+                            values.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
+                            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                            values.put(
+                                MediaStore.Images.Media.RELATIVE_PATH,
+                                Environment.DIRECTORY_PICTURES + File.separator + "Screenshots"
+                            );
+                            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                            Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                            if (uri != null) {
+                                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                                    if (os != null) {
+                                        bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+                                        os.flush();
+                                        savedViaMediaStore = true;
+                                    }
+                                }
+                                ContentValues doneVals = new ContentValues();
+                                doneVals.put(MediaStore.Images.Media.IS_PENDING, 0);
+                                getContentResolver().update(uri, doneVals, null, null);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+
+                    if (!savedViaMediaStore) {
+                        File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                        File screenshotsDir = new File(picturesDir, "Screenshots");
+                        if (!screenshotsDir.exists()) {
+                            screenshotsDir.mkdirs();
+                        }
+                        File outFile = new File(screenshotsDir, filename);
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                            fos.flush();
+                        }
+                        MediaScannerConnection.scanFile(
+                            MainActivity.this,
+                            new String[]{outFile.getAbsolutePath()},
+                            new String[]{"image/png"},
+                            null
+                        );
+                    }
+
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(
+                                MainActivity.this,
+                                "Screenshot በስልክዎ Screenshots ውስጥ ተቀምጧል",
+                                Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    });
+                } catch (final Throwable e) {
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(
+                                MainActivity.this,
+                                "Screenshot ማስቀመጥ አልተቻለም: " + e.getMessage(),
+                                Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    });
+                } finally {
+                    try {
+                        if (!bmp.isRecycled()) {
+                            bmp.recycle();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }).start();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -1408,6 +1549,14 @@ public class MainActivity extends Activity {
                     }
                 }
             } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void captureFullScreenScreenshot() {
+            MainActivity act = MainActivity.currentInstance;
+            if (act != null) {
+                act.captureReceiptFullScreenScreenshot();
             }
         }
     }
