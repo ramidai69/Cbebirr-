@@ -1886,14 +1886,20 @@ object LocalMessageStore {
         }
 
         val isIncomingDeposit = lower.contains("deposited to your") ||
+            lower.contains("deposited in your") ||
+            lower.contains("deposited into your") ||
+            lower.contains("deposited on your") ||
             lower.contains("has been deposited") ||
+            lower.contains("was deposited") ||
             lower.contains("birr deposit") ||
             lower.contains("cash deposit") ||
             lower.contains("deposit of") ||
             (lower.contains("deposited") && lower.contains("your account")) ||
             norm.contains("ገቢ ሆኗል") ||
+            norm.contains("ገቢ ሆኖል") ||
             norm.contains("ገቢ ተደርጓል") ||
-            norm.contains("ገቢ ተደረገ")
+            norm.contains("ገቢ ተደረገ") ||
+            norm.contains("ገቢ ተደርጎል")
 
         val isOutgoingDeposit = !isIncomingDeposit && (
             lower.contains("you have deposited") ||
@@ -1908,31 +1914,68 @@ object LocalMessageStore {
         val isAmharicCredit = norm.contains("ተልኮልታል") ||
             norm.contains("ተልኮሎታል") ||
             norm.contains("ተልኮልዎታል") ||
+            norm.contains("ተልኮልሃል") ||
+            norm.contains("ተልኮልሻል") ||
+            norm.contains("ተልኳል") ||
             norm.contains("ደርሶታል") ||
+            norm.contains("ደርሶዎታል") ||
+            norm.contains("ደርሶሎታል") ||
             norm.contains("ተላልፎሎታል") ||
+            norm.contains("ተላልፎልዎታል") ||
+            norm.contains("ተላልፏል") ||
             norm.contains("ተቀብለዋል") ||
+            norm.contains("ተቀብለሀል") ||
+            norm.contains("ተቀብለሻል") ||
+            norm.contains("ገብቶልዎታል") ||
+            norm.contains("ገብቶሎታል") ||
+            norm.contains("ገብቶልታል") ||
+            norm.contains("ገብቷል") ||
             norm.contains("ገቢ ሆኗል") ||
+            norm.contains("ገቢ ሆኖል") ||
             norm.contains("ገቢ ተደርጓል") ||
-            norm.contains("ገቢ ተደረገ")
+            norm.contains("ገቢ ተደረገ") ||
+            norm.contains("ገቢ ተደርጎል") ||
+            norm.contains("ተጨምሯል")
         val isEnglishCredit = isIncomingDeposit ||
             lower.contains("you have received") ||
+            lower.contains("you received") ||
             lower.contains("has been credited") ||
+            lower.contains("is credited") ||
+            lower.contains("was credited") ||
+            lower.contains("account credited") ||
             lower.contains("credited with") ||
             lower.contains("credited to your") ||
             lower.contains("transferred to you") ||
             lower.contains("sent to you") ||
+            (lower.contains("credited") && (lower.contains("account") || lower.contains("from") || lower.contains("balance"))) ||
             (lower.contains("deposit") && !lower.contains("fixed deposit")) ||
-            (lower.contains("received") && lower.contains(" from "))
+            (lower.contains("received") && (lower.contains(" from ") || lower.contains("birr") || lower.contains("etb") || lower.contains("br")))
 
         if (!isAmharicCredit && !isEnglishCredit) return null
 
-        val amtStr = Regex("""(?:ውድ[^,]{0,60}?,\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:Br\.?|Birr|ብር|ETB)\s*ከ""", RegexOption.IGNORE_CASE)
-            .find(norm)?.groupValues?.getOrNull(1)
-            ?: Regex("""(?:received|credited\s+with|transferred|deposited|deposit(?:\s+of)?)\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*(?:Br\.?|Birr|ብር|ETB)""", RegexOption.IGNORE_CASE)
-                .find(norm)?.groupValues?.getOrNull(1)
-            ?: Regex("""([\d,]+(?:\.\d{1,2})?)\s*,?\s*(?:Br\.?|Birr|ብር|ETB)\b""", RegexOption.IGNORE_CASE)
-                .find(norm)?.groupValues?.getOrNull(1)
-            ?: return null
+        val currTok = """(?:Br\.?|Birr|ብር|ETB)"""
+        val boundaryEnd = """(?![A-Za-z0-9])"""
+
+        // Strip trailing "current balance / ቀሪ ሂሳብ" clause when looking for transaction amount so balance is never picked instead
+        val txnFrontHalf = norm.split(
+            Regex("""(?:your\s+(?:current\s+)?(?:cbe\s*birr\s+)?(?:account\s+)?balance|current\s+balance|account\s+balance|ቀሪ\s*ሂሳብ|ያሎት\s*ቀሪ)""", RegexOption.IGNORE_CASE),
+            limit = 2
+        ).firstOrNull()?.trim()?.ifEmpty { norm } ?: norm
+
+        fun findAmountIn(text: String): String? {
+            return Regex("""(?:ውድ[^,]{0,60}?,\s*)?([\d,]+(?:\.\d{1,2})?)\s*$currTok\s*ከ""", RegexOption.IGNORE_CASE)
+                .find(text)?.groupValues?.getOrNull(1)
+                ?: Regex("""(?:received|credited\s+(?:with|for)?|transferred|deposited|deposit(?:\s+of)?)\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*$currTok$boundaryEnd""", RegexOption.IGNORE_CASE)
+                    .find(text)?.groupValues?.getOrNull(1)
+                ?: Regex("""(?:received|credited\s+(?:with|for)?|transferred|deposited|deposit(?:\s+of)?)\s*\(?\s*$currTok\s*([\d,]+(?:\.\d{1,2})?)\s*\)?""", RegexOption.IGNORE_CASE)
+                    .find(text)?.groupValues?.getOrNull(1)
+                ?: Regex("""([\d,]+(?:\.\d{1,2})?)\s*,?\s*$currTok$boundaryEnd""", RegexOption.IGNORE_CASE)
+                    .find(text)?.groupValues?.getOrNull(1)
+                ?: Regex("""$currTok\s*([\d,]+(?:\.\d{1,2})?)(?![0-9])""", RegexOption.IGNORE_CASE)
+                    .find(text)?.groupValues?.getOrNull(1)
+        }
+
+        val amtStr = findAmountIn(txnFrontHalf) ?: findAmountIn(norm) ?: return null
 
         val amount = amtStr.replace(",", "").toDoubleOrNull() ?: return null
         if (amount <= 0.0 || !amount.isFinite()) return null
@@ -1940,13 +1983,13 @@ object LocalMessageStore {
         var senderAccount = ""
         var senderName = ""
 
-        val amMatch = Regex("""ከ\s+([0-9A-Za-z+]{5,24})\s*[-–—]\s*(.+?)(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
+        val amMatch = Regex("""ከ\s*([0-9A-Za-z+]{5,24})\s*[-–—]\s*(.+?)(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
             .find(norm)
         if (amMatch != null) {
             senderAccount = amMatch.groupValues[1].trim()
             senderName = amMatch.groupValues[2].trim()
         } else {
-            val amAccOnly = Regex("""ከ\s+([0-9A-Za-z+]{5,24})(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
+            val amAccOnly = Regex("""ከ\s*([0-9A-Za-z+]{5,24})(?=\s+በቀን\b|\s+በደረሰኝ\b|\.|።|$)""")
                 .find(norm)
             if (amAccOnly != null) {
                 senderAccount = amAccOnly.groupValues[1].trim()
