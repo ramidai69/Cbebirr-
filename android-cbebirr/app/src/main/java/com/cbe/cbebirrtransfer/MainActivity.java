@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private Runnable pendingDialRunnable = null;
     private WebView webView;
+    private volatile boolean isActivityResumed = false;
+    private volatile String pendingResolvedReceiverName = null;
+    private volatile long pendingResolvedReceiverAtMs = 0L;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -472,7 +475,7 @@ public class MainActivity extends Activity {
                 "Transfer to CBE Account"
             );
         } else if (isCbe847DirectPhone) {
-            UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", extractedPhone, "6969");
+            UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", extractedPhone, "696969");
         } else if (isMpesaWalletStepByStep) {
             UssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {
@@ -515,7 +518,7 @@ public class MainActivity extends Activity {
         }
         String cleanPin = lookupPin != null ? lookupPin.replaceAll("\\D", "").trim() : "";
         if (cleanPin.length() < 4 || cleanPin.length() > 6) {
-            cleanPin = "6969";
+            cleanPin = "696969";
         }
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
@@ -751,16 +754,24 @@ public class MainActivity extends Activity {
 
     private void injectReceiverName(final String name) {
         isExpectingUssdResponse = false;
+        final String trimmedName = name != null ? name.trim() : "";
+        if (trimmedName.isEmpty()) return;
+        if (!isActivityResumed) {
+            pendingResolvedReceiverName = trimmedName;
+            pendingResolvedReceiverAtMs = System.currentTimeMillis();
+        } else {
+            pendingResolvedReceiverName = null;
+        }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (webView != null && name != null && !name.isEmpty()) {
-                    String safeName = name.replace("\\", "\\\\").replace("'", "\\'");
+                if (webView != null) {
+                    String safeName = trimmedName.replace("\\", "\\\\").replace("'", "\\'");
                     String js = "if (window.onReceiverNameReceived) { window.onReceiverNameReceived('"
                         + safeName
-                        + "'); }if (window.setReceiverNameDirectly) { window.setReceiverNameDirectly('"
+                        + "'); } else if (window.setReceiverNameDirectly) { window.setReceiverNameDirectly('"
                         + safeName
-                        + "'); }var m = document.querySelectorAll('#fullscreenModal, .fullscreen-modal, [role=dialog]'); for(var i=0; i<m.length; i++) { m[i].remove(); }";
+                        + "'); }";
                     webView.evaluateJavascript(js, null);
                 }
             }
@@ -804,6 +815,7 @@ public class MainActivity extends Activity {
 
     public void notifyUssdLookupError(final String reason) {
         isExpectingUssdResponse = false;
+        pendingResolvedReceiverName = null;
         uiHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -1199,7 +1211,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         currentInstance = this;
+        isActivityResumed = true;
         CallBridgeHelper.setMainActivityForeground(this, true);
+        final String deferredName = pendingResolvedReceiverName;
+        final long deferredAt = pendingResolvedReceiverAtMs;
+        if (deferredName != null && !deferredName.isEmpty()) {
+            pendingResolvedReceiverName = null;
+            if (System.currentTimeMillis() - deferredAt < 10000L) {
+                injectReceiverName(deferredName);
+            }
+        }
         if (webView != null) {
             webView.post(new Runnable() {
                 @Override
@@ -1229,6 +1250,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        isActivityResumed = false;
         CallBridgeHelper.setMainActivityForeground(this, false);
         super.onPause();
     }
@@ -1432,6 +1454,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void hideLoadingOverlay() {
             MainActivity.isExpectingUssdResponse = false;
+            pendingResolvedReceiverName = null;
             uiHandler.post(new Runnable() {
                 @Override
                 public void run() {

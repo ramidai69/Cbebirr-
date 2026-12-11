@@ -78,7 +78,7 @@ public class UssdAccessibilityService extends AccessibilityService {
     private static volatile String pendingRealCbeAccount = "";
     private static volatile String pendingRealCbeAmount = "";
     private static volatile String pendingRealCbePin = "";
-    private static volatile String pendingLocalPhoneLookupPin = "6969";
+    private static volatile String pendingLocalPhoneLookupPin = "696969";
     private static volatile String realCbeResolvedName = "";
     private int lastRealCbeStage = 0;
     private long lastRealCbeReplyAtMs = 0L;
@@ -359,7 +359,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingRealCbeAccount = "";
         pendingRealCbeAmount = "";
         pendingRealCbePin = "";
-        pendingLocalPhoneLookupPin = "6969";
+        pendingLocalPhoneLookupPin = "696969";
         realCbeResolvedName = "";
         pendingLocalDialCode = dialCode != null ? dialCode.trim() : "";
         pendingLocalTargetPhone = targetPhone != null ? targetPhone.trim() : "";
@@ -379,7 +379,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalDialCode = dialCode != null ? dialCode.trim() : "*847#phone";
         pendingLocalTargetPhone = targetPhone != null ? targetPhone.trim() : "";
         String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
-        pendingLocalPhoneLookupPin = (cleanPin.length() >= 4 && cleanPin.length() <= 6) ? cleanPin : "6969";
+        pendingLocalPhoneLookupPin = (cleanPin.length() >= 4 && cleanPin.length() <= 6) ? cleanPin : "696969";
         pendingLocalBankAccount = "";
         pendingLocalBankId = "";
         pendingLocalBankMenuNum = "";
@@ -398,7 +398,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingRealCbeAccount = "";
         pendingRealCbeAmount = "";
         pendingRealCbePin = "";
-        pendingLocalPhoneLookupPin = "6969";
+        pendingLocalPhoneLookupPin = "696969";
         realCbeResolvedName = "";
         pendingLocalDialCode = dialCode != null ? dialCode.trim() : "*733#bank";
         pendingLocalTargetPhone = "";
@@ -419,7 +419,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalBankId = "";
         pendingLocalBankMenuNum = "";
         pendingLocalBankNameHints = "";
-        pendingLocalPhoneLookupPin = "6969";
+        pendingLocalPhoneLookupPin = "696969";
         pendingRealCbeMode = "cbe";
         pendingRealCbeAccount = account != null ? account.trim() : "";
         pendingRealCbeAmount = amount != null ? amount.trim() : "";
@@ -435,7 +435,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalBankId = "";
         pendingLocalBankMenuNum = "";
         pendingLocalBankNameHints = "";
-        pendingLocalPhoneLookupPin = "6969";
+        pendingLocalPhoneLookupPin = "696969";
         pendingRealCbeMode = "phone";
         pendingRealCbeAccount = phone != null ? phone.trim() : "";
         pendingRealCbeAmount = amount != null ? amount.trim() : "";
@@ -451,7 +451,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalBankId = "";
         pendingLocalBankMenuNum = "";
         pendingLocalBankNameHints = "";
-        pendingLocalPhoneLookupPin = "6969";
+        pendingLocalPhoneLookupPin = "696969";
         pendingRealCbeTransferActive = false;
         pendingRealCbeMode = "cbe";
         pendingRealCbeAccount = "";
@@ -1014,12 +1014,24 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     private boolean clickButtonByLabels(AccessibilityNodeInfo root, String[] labels) {
         if (root == null || labels == null) return false;
+        try {
+            AccessibilityNodeInfo matched = findButtonByLabelsRecursive(root, labels);
+            if (matched != null) {
+                if (matched.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         for (String label : labels) {
             try {
                 List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(label);
                 if (nodes != null) {
                     for (AccessibilityNodeInfo node : nodes) {
                         if (node == null || node.isEditable()) continue;
+                        CharSequence nt = node.getText();
+                        String nts = nt != null ? nt.toString().trim() : "";
+                        if (nts.length() > 24) continue;
                         if (node.isClickable() && node.isEnabled()) {
                             return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                         }
@@ -1031,13 +1043,6 @@ public class UssdAccessibilityService extends AccessibilityService {
                 }
             } catch (Throwable ignored) {
             }
-        }
-        try {
-            AccessibilityNodeInfo matched = findButtonByLabelsRecursive(root, labels);
-            if (matched != null) {
-                return matched.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-            }
-        } catch (Throwable ignored) {
         }
         return false;
     }
@@ -2688,13 +2693,13 @@ public class UssdAccessibilityService extends AccessibilityService {
                             || fullText.contains("ፒን"))
                         && !hasNumberedMenu) {
                         if (localPhoneLookupPinSent) {
-                            cancelLocalUssdSession("Wrong *847# Lookup PIN. Set your real PIN in Calculator (6969).");
+                            cancelLocalUssdSession("Wrong *847# Lookup PIN. Update Receiver Name Lookup PIN in Hide Settings (696969).");
                             return;
                         }
                         stage = 5;
                         reply = (pendingLocalPhoneLookupPin != null && pendingLocalPhoneLookupPin.length() >= 4)
                             ? pendingLocalPhoneLookupPin
-                            : "6969";
+                            : "696969";
                     } else if (!isCbeMode
                         && (lowerText.contains("enter amount")
                             || lowerText.contains("enter the amount")
@@ -2702,6 +2707,7 @@ public class UssdAccessibilityService extends AccessibilityService {
                             || fullText.contains("የገንዘብ መጠን")
                             || fullText.contains("መጠን ያስገቡ")
                             || fullText.contains("ብር ያስገቡ")
+                            || (fullText.contains("ብር") && fullText.contains("ያስገቡ"))
                             || fullText.contains("መጠን"))
                         && !hasNumberedMenu) {
                         stage = 4;
@@ -2748,7 +2754,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                         || lowerText.contains("transfer to other bank")
                         || fullText.contains("ወደ ሲቢኢ")
                         || fullText.contains("ወደ ኢትዮጵያ ንግድ ባንክ")
-                        || fullText.contains("ወደ ሌላ ባንክ")) {
+                        || fullText.contains("ወደ ሌላ ባንክ")
+                        || (fullText.contains("ይምረጡ") && fullText.contains("ብር ለመላክ"))) {
                         stage = 2;
                         reply = isCbeMode
                             ? extractMenuOptionNumber(
@@ -2868,9 +2875,9 @@ public class UssdAccessibilityService extends AccessibilityService {
                             MainActivity.currentInstance.onTransferOverlayHidden();
                         }
                     }
-                }, 1100L);
+                }, 950L);
             }
-        }, 550L);
+        }, 380L);
     }
 
     private String getAllText(AccessibilityNodeInfo node) {
@@ -3084,7 +3091,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         Matcher mCbe847Phone = Pattern.compile(
-            "(?is)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?)?(?:ብር|Birr|ETB)\\s+(?:ለ|to|for)\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\(|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|(?:\\+?251|0)\\d{7,12}|tel(?:ephone)?|phone|mobile|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
+            "(?is)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?)?(?:ብር|Br\\.?|Birr|ETB)\\s+(?:ለ|to|for)\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\(|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|(?:\\+?251|0)\\d{7,12}|tel(?:ephone)?|phone|mobile|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
         ).matcher(text);
         if (mCbe847Phone.find()) {
             String g = sanitizeAccountNamePrefix(mCbe847Phone.group(1));

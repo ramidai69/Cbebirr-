@@ -1885,6 +1885,15 @@ object LocalMessageStore {
             return null
         }
 
+        val isSelfWalletDeposit = norm.contains("ገቢ አድርገዋል") &&
+            (norm.contains("ሂሳብ ላይ") ||
+                norm.contains("ሂሳብዎ") ||
+                lower.contains("cbe birr") ||
+                lower.contains("cbebirr") ||
+                norm.contains("ሲቢኢ ብር")) &&
+            !lower.contains("to bank") &&
+            !norm.contains("ወደ ባንክ")
+
         val isIncomingDeposit = lower.contains("deposited to your") ||
             lower.contains("deposited in your") ||
             lower.contains("deposited into your") ||
@@ -1895,6 +1904,7 @@ object LocalMessageStore {
             lower.contains("cash deposit") ||
             lower.contains("deposit of") ||
             (lower.contains("deposited") && lower.contains("your account")) ||
+            isSelfWalletDeposit ||
             norm.contains("ገቢ ሆኗል") ||
             norm.contains("ገቢ ሆኖል") ||
             norm.contains("ገቢ ተደርጓል") ||
@@ -1911,7 +1921,8 @@ object LocalMessageStore {
             return null
         }
 
-        val isAmharicCredit = norm.contains("ተልኮልታል") ||
+        val isAmharicCredit = isIncomingDeposit ||
+            norm.contains("ተልኮልታል") ||
             norm.contains("ተልኮሎታል") ||
             norm.contains("ተልኮልዎታል") ||
             norm.contains("ተልኮልሃል") ||
@@ -1956,9 +1967,9 @@ object LocalMessageStore {
         val currTok = """(?:Br\.?|Birr|ብር|ETB)"""
         val boundaryEnd = """(?![A-Za-z0-9])"""
 
-        // Strip trailing "current balance / ቀሪ ሂሳብ" clause when looking for transaction amount so balance is never picked instead
+        // Strip trailing "current balance / ቀሪ ሂሳብ / ያሎት ሂሳብ" clause when looking for transaction amount so balance is never picked instead
         val txnFrontHalf = norm.split(
-            Regex("""(?:your\s+(?:current\s+)?(?:cbe\s*birr\s+)?(?:account\s+)?balance|current\s+balance|account\s+balance|ቀሪ\s*ሂሳብ|ያሎት\s*ቀሪ)""", RegexOption.IGNORE_CASE),
+            Regex("""(?:your\s+(?:current\s+)?(?:cbe\s*birr\s+)?(?:account\s+)?balance|current\s+balance|account\s+balance|ቀሪ\s*ሂሳብ|ያሎት\s*ቀሪ|ያሎት\s*ሂሳብ)""", RegexOption.IGNORE_CASE),
             limit = 2
         ).firstOrNull()?.trim()?.ifEmpty { norm } ?: norm
 

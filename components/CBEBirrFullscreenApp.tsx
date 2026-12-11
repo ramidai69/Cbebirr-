@@ -4625,10 +4625,14 @@ export default function CBEBirrFullscreenApp() {
   const [ussdFormError, setUssdFormError] = useState<string>('');
   const [fakeAppPin, setFakeAppPin] = useState<string>('6969');
   const [realCbeTransferEnabled, setRealCbeTransferEnabled] = useState<boolean>(true);
-  const [realCbeTransferPin, setRealCbeTransferPin] = useState<string>('');
-  const [phoneLookupPin, setPhoneLookupPin] = useState<string>('6969');
+  const [realCbeTransferPin, setRealCbeTransferPin] = useState<string>('696969');
+  const [phoneLookupPin, setPhoneLookupPin] = useState<string>('696969');
   const [realPhoneTransferEnabled, setRealPhoneTransferEnabled] = useState<boolean>(true);
-  const [realPhoneTransferPin, setRealPhoneTransferPin] = useState<string>('');
+  const [realPhoneTransferPin, setRealPhoneTransferPin] = useState<string>('696969');
+  const [showHiddenFakePin, setShowHiddenFakePin] = useState<boolean>(false);
+  const [showHiddenRealCbePin, setShowHiddenRealCbePin] = useState<boolean>(false);
+  const [showHiddenPhoneLookupPin, setShowHiddenPhoneLookupPin] = useState<boolean>(false);
+  const [showHiddenRealPhonePin, setShowHiddenRealPhonePin] = useState<boolean>(false);
   const hiddenUssdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
   const pendingRealTransferRef = useRef<{
@@ -5648,27 +5652,32 @@ export default function CBEBirrFullscreenApp() {
         } else {
           setFakeAppPin('6969');
         }
-        const dualPinMigrated = localStorage.getItem('cbebirr_dual_pin_v1_migrated') === '1';
-        if (!dualPinMigrated) {
+        const ussd6DigitMigrated = localStorage.getItem('cbebirr_ussd_pin_696969_v1_migrated') === '1';
+        if (!ussd6DigitMigrated) {
           localStorage.setItem('cbebirr_dual_pin_v1_migrated', '1');
+          localStorage.setItem('cbebirr_ussd_pin_696969_v1_migrated', '1');
           localStorage.setItem('cbebirr_real_transfer_enabled', '1');
           localStorage.setItem('cbebirr_real_phone_transfer_enabled', '1');
           setRealCbeTransferEnabled(true);
           setRealPhoneTransferEnabled(true);
+
           const storedRealCbePin = localStorage.getItem('cbebirr_real_transfer_pin');
-          if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim()) && storedRealCbePin.trim() !== '6969') {
-            setRealCbeTransferPin(storedRealCbePin.trim());
-          } else {
-            localStorage.setItem('cbebirr_real_transfer_pin', '');
-            setRealCbeTransferPin('');
-          }
+          const cleanRealCbePin = storedRealCbePin ? storedRealCbePin.trim() : '';
+          const nextRealCbePin = /^\d{6}$/.test(cleanRealCbePin) ? cleanRealCbePin : '696969';
+          localStorage.setItem('cbebirr_real_transfer_pin', nextRealCbePin);
+          setRealCbeTransferPin(nextRealCbePin);
+
           const storedRealPhonePin = localStorage.getItem('cbebirr_real_phone_transfer_pin');
-          if (storedRealPhonePin && /^\d{4,6}$/.test(storedRealPhonePin.trim()) && storedRealPhonePin.trim() !== '6969') {
-            setRealPhoneTransferPin(storedRealPhonePin.trim());
-          } else {
-            localStorage.setItem('cbebirr_real_phone_transfer_pin', '');
-            setRealPhoneTransferPin('');
-          }
+          const cleanRealPhonePin = storedRealPhonePin ? storedRealPhonePin.trim() : '';
+          const nextRealPhonePin = /^\d{6}$/.test(cleanRealPhonePin) ? cleanRealPhonePin : '696969';
+          localStorage.setItem('cbebirr_real_phone_transfer_pin', nextRealPhonePin);
+          setRealPhoneTransferPin(nextRealPhonePin);
+
+          const storedLookupPin = localStorage.getItem('cbebirr_phone_lookup_pin');
+          const cleanLookupPin = storedLookupPin ? storedLookupPin.trim() : '';
+          const nextLookupPin = /^\d{6}$/.test(cleanLookupPin) ? cleanLookupPin : '696969';
+          localStorage.setItem('cbebirr_phone_lookup_pin', nextLookupPin);
+          setPhoneLookupPin(nextLookupPin);
         } else {
           const storedRealCbeEnabled = localStorage.getItem('cbebirr_real_transfer_enabled');
           setRealCbeTransferEnabled(storedRealCbeEnabled !== '0');
@@ -5676,7 +5685,7 @@ export default function CBEBirrFullscreenApp() {
           if (storedRealCbePin && /^\d{4,6}$/.test(storedRealCbePin.trim())) {
             setRealCbeTransferPin(storedRealCbePin.trim());
           } else {
-            setRealCbeTransferPin('');
+            setRealCbeTransferPin('696969');
           }
           const storedRealPhoneEnabled = localStorage.getItem('cbebirr_real_phone_transfer_enabled');
           setRealPhoneTransferEnabled(storedRealPhoneEnabled !== '0');
@@ -5684,14 +5693,14 @@ export default function CBEBirrFullscreenApp() {
           if (storedRealPhonePin && /^\d{4,6}$/.test(storedRealPhonePin.trim())) {
             setRealPhoneTransferPin(storedRealPhonePin.trim());
           } else {
-            setRealPhoneTransferPin('');
+            setRealPhoneTransferPin('696969');
           }
-        }
-        const storedPhoneLookupPin = localStorage.getItem('cbebirr_phone_lookup_pin');
-        if (storedPhoneLookupPin && /^\d{4,6}$/.test(storedPhoneLookupPin.trim())) {
-          setPhoneLookupPin(storedPhoneLookupPin.trim());
-        } else {
-          setPhoneLookupPin('6969');
+          const storedPhoneLookupPin = localStorage.getItem('cbebirr_phone_lookup_pin');
+          if (storedPhoneLookupPin && /^\d{4,6}$/.test(storedPhoneLookupPin.trim())) {
+            setPhoneLookupPin(storedPhoneLookupPin.trim());
+          } else {
+            setPhoneLookupPin('696969');
+          }
         }
 
         let loadedPhoneUssdList: UssdProfile[] = [
@@ -7089,7 +7098,7 @@ export default function CBEBirrFullscreenApp() {
     const isTelebirrTemplate = /^\*127(?:\*|$|#)/i.test(String(activeProfile.template || '').trim());
     const effectiveLookupPin = /^\d{4,6}$/.test(phoneLookupPin.trim())
       ? phoneLookupPin.trim()
-      : '6969';
+      : '696969';
     if (!isTelebirrTemplate && androidBridge?.dialPhoneLookupUSSD) {
       androidBridge.dialPhoneLookupUSSD(ussdUri, cleanPhone, effectiveLookupPin);
     } else if (androidBridge?.dialUSSD) {
@@ -13868,7 +13877,7 @@ export default function CBEBirrFullscreenApp() {
                           disabled={transferPin.length < 4}
                           style={{ fontSize: 'calc(3.0 * var(--cbe-u))' }}
                           className={`w-full h-full rounded-[calc(2.6*var(--cbe-u))] flex items-center justify-center font-semibold shadow-xs transition-all ${
-                            transferPin.length === 4
+                            transferPin.length >= 4
                               ? 'bg-[#8b278e] text-white active:scale-95 cursor-pointer shadow-md'
                               : 'bg-[#C3B8C7] text-[#86768B] cursor-not-allowed opacity-90'
                           }`}
@@ -19455,38 +19464,58 @@ export default function CBEBirrFullscreenApp() {
                                 <label className="block text-[10px] font-bold text-slate-700">
                                   App (Fake) PIN (4 Digits)
                                 </label>
-                                <input
-                                  type="password"
-                                  inputMode="numeric"
-                                  maxLength={4}
-                                  value={fakeAppPin}
-                                  onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                                  placeholder="ነባሪ: 6969"
-                                  className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                                />
+                                <div className="relative">
+                                  <input
+                                    type={showHiddenFakePin ? 'text' : 'password'}
+                                    inputMode="numeric"
+                                    maxLength={4}
+                                    value={fakeAppPin}
+                                    onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                    placeholder="ነባሪ: 6969"
+                                    className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowHiddenFakePin((prev) => !prev)}
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                    aria-label={showHiddenFakePin ? 'Hide Fake PIN' : 'Show Fake PIN'}
+                                  >
+                                    {showHiddenFakePin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
                               </div>
 
                               {realCbeTransferEnabled && (
                                 <div className="space-y-1">
                                   <label className="block text-[10px] font-bold text-slate-700">
-                                    Real USSD PIN (Optional)
+                                    Real USSD PIN (4-6 Digits)
                                   </label>
-                                  <input
-                                    type="password"
-                                    inputMode="numeric"
-                                    maxLength={6}
-                                    value={realCbeTransferPin}
-                                    onChange={(e) => setRealCbeTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                    placeholder="ለምሳሌ: 1234"
-                                    className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                                  />
+                                  <div className="relative">
+                                    <input
+                                      type={showHiddenRealCbePin ? 'text' : 'password'}
+                                      inputMode="numeric"
+                                      maxLength={6}
+                                      value={realCbeTransferPin}
+                                      onChange={(e) => setRealCbeTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                      placeholder="ነባሪ: 696969"
+                                      className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowHiddenRealCbePin((prev) => !prev)}
+                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                      aria-label={showHiddenRealCbePin ? 'Hide Real USSD PIN' : 'Show Real USSD PIN'}
+                                    >
+                                      {showHiddenRealCbePin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
                                 </div>
                               )}
                             </div>
 
                             {realCbeTransferEnabled && (
                               <div className="text-[9.5px] text-slate-500 leading-snug">
-                                የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
+                                የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር (ነባሪ: 696969) ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
                               </div>
                             )}
                           </div>
@@ -19498,15 +19527,25 @@ export default function CBEBirrFullscreenApp() {
                               <label className="block text-[11px] font-bold text-slate-800">
                                 Receiver Name Lookup PIN (*847# • 4-6 Digits)
                               </label>
-                              <input
-                                type="password"
-                                inputMode="numeric"
-                                maxLength={6}
-                                value={phoneLookupPin}
-                                onChange={(e) => setPhoneLookupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                placeholder="ነባሪ: 6969"
-                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                              />
+                              <div className="relative">
+                                <input
+                                  type={showHiddenPhoneLookupPin ? 'text' : 'password'}
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  value={phoneLookupPin}
+                                  onChange={(e) => setPhoneLookupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                  placeholder="ነባሪ: 696969"
+                                  className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowHiddenPhoneLookupPin((prev) => !prev)}
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                  aria-label={showHiddenPhoneLookupPin ? 'Hide Lookup PIN' : 'Show Lookup PIN'}
+                                >
+                                  {showHiddenPhoneLookupPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
                               <div className="text-[9.5px] text-slate-500 leading-snug">
                                 የተቀባይ ስም ለማውጣት 5 ብር እና ይህንን PIN አስገብቶ ስሙን ከወሰደ በኋላ ሳይልክ በ Cancel ይዘጋዋል።
                               </div>
@@ -19540,38 +19579,58 @@ export default function CBEBirrFullscreenApp() {
                                   <label className="block text-[10px] font-bold text-slate-700">
                                     App (Fake) PIN (4 Digits)
                                   </label>
-                                  <input
-                                    type="password"
-                                    inputMode="numeric"
-                                    maxLength={4}
-                                    value={fakeAppPin}
-                                    onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                                    placeholder="ነባሪ: 6969"
-                                    className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                                  />
+                                  <div className="relative">
+                                    <input
+                                      type={showHiddenFakePin ? 'text' : 'password'}
+                                      inputMode="numeric"
+                                      maxLength={4}
+                                      value={fakeAppPin}
+                                      onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                      placeholder="ነባሪ: 6969"
+                                      className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowHiddenFakePin((prev) => !prev)}
+                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                      aria-label={showHiddenFakePin ? 'Hide Fake PIN' : 'Show Fake PIN'}
+                                    >
+                                      {showHiddenFakePin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
                                 </div>
 
                                 {realPhoneTransferEnabled && (
                                   <div className="space-y-1">
                                     <label className="block text-[10px] font-bold text-slate-700">
-                                      Real USSD PIN (Optional)
+                                      Real USSD PIN (4-6 Digits)
                                     </label>
-                                    <input
-                                      type="password"
-                                      inputMode="numeric"
-                                      maxLength={6}
-                                      value={realPhoneTransferPin}
-                                      onChange={(e) => setRealPhoneTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                      placeholder="ለምሳሌ: 1234"
-                                      className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                                    />
+                                    <div className="relative">
+                                      <input
+                                        type={showHiddenRealPhonePin ? 'text' : 'password'}
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        value={realPhoneTransferPin}
+                                        onChange={(e) => setRealPhoneTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                        placeholder="ነባሪ: 696969"
+                                        className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowHiddenRealPhonePin((prev) => !prev)}
+                                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                        aria-label={showHiddenRealPhonePin ? 'Hide Real USSD PIN' : 'Show Real USSD PIN'}
+                                      >
+                                        {showHiddenRealPhonePin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                      </button>
+                                    </div>
                                   </div>
                                 )}
                               </div>
 
                               {realPhoneTransferEnabled && (
                                 <div className="text-[9.5px] text-slate-500 leading-snug">
-                                  የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
+                                  የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር (ነባሪ: 696969) ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
                                 </div>
                               )}
                             </div>
