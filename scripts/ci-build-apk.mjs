@@ -96,18 +96,38 @@ if (!fs.existsSync(path.join(sdkDir, 'platforms', 'android-34'))) {
   }
 }
 
-const runGradleAssembleRelease = (projectCwd, label) => {
-  const cmd = `${gradleBin} assembleRelease --no-daemon --stacktrace --console=plain`;
+const sleepSync = (ms) => {
   try {
-    execSync(cmd, { cwd: projectCwd, env, stdio: 'inherit' });
-  } catch (firstErr) {
-    console.warn(`[CI] ${label} Gradle build failed once (${firstErr?.message || 'error'}). Retrying cleanly with --rerun-tasks...`);
-    execSync(`${gradleBin} assembleRelease --no-daemon --rerun-tasks --stacktrace --console=plain`, {
-      cwd: projectCwd,
-      env,
-      stdio: 'inherit',
-    });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
   }
+};
+
+const runGradleAssembleRelease = (projectCwd, label) => {
+  const attempts = [
+    `${gradleBin} assembleRelease --no-daemon --stacktrace --console=plain`,
+    `${gradleBin} assembleRelease --no-daemon --refresh-dependencies --stacktrace --console=plain`,
+    `${gradleBin} assembleRelease --no-daemon --rerun-tasks --refresh-dependencies --stacktrace --console=plain`,
+  ];
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      execSync(attempts[i], { cwd: projectCwd, env, stdio: 'inherit' });
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts.length - 1) {
+        const waitMs = (i + 1) * 4000;
+        console.warn(
+          `[CI] ${label} Gradle build attempt ${i + 1}/${attempts.length} failed (${err?.message || 'error'}). Waiting ${waitMs}ms before retry...`
+        );
+        sleepSync(waitMs);
+      }
+    }
+  }
+  throw lastErr;
 };
 
 const buildToolsBase = path.join(sdkDir, 'build-tools');

@@ -5196,6 +5196,10 @@ export default function CBEBirrFullscreenApp() {
     setSendReason('');
     setShowCbeReason(false);
     setTransferPin('');
+    hasTriggeredUssdForAccountRef.current = false;
+    hasResolvedUssdNameRef.current = false;
+    ussdCancelledRef.current = false;
+    setIsResolvingUssdReceiver(false);
     setTransferSource('cbe_account');
     setCurrentStep(6);
   }, []);
@@ -5210,6 +5214,10 @@ export default function CBEBirrFullscreenApp() {
     setPhoneReason('');
     setShowPhoneReason(false);
     setTransferPin('');
+    hasTriggeredUssdForPhoneRef.current = false;
+    hasResolvedPhoneUssdNameRef.current = false;
+    phoneUssdCancelledRef.current = false;
+    setIsResolvingPhoneUssdReceiver(false);
     setTransferSource('phone_number');
     setCurrentStep(15);
   }, []);
@@ -5224,6 +5232,10 @@ export default function CBEBirrFullscreenApp() {
     setBankReason('');
     setShowBankReason(false);
     setTransferPin('');
+    hasTriggeredUssdForBankRef.current = false;
+    hasResolvedBankUssdNameRef.current = false;
+    bankUssdCancelledRef.current = false;
+    setIsResolvingBankUssdReceiver(false);
     setTransferSource('other_banks');
     setCurrentStep(16);
   }, []);
@@ -6801,9 +6813,10 @@ export default function CBEBirrFullscreenApp() {
     }
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
+  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
   const cancelCbeUssdResolution = useCallback(() => {
     ussdCancelledRef.current = true;
+    hasTriggeredUssdForAccountRef.current = false;
     hasResolvedUssdNameRef.current = false;
     ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
@@ -6841,9 +6854,10 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('cbe_account');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap or 3-min timeout) of Step 15 (Send Money Phone) USSD lookup
+  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 15 (Send Money Phone) USSD lookup
   const cancelPhoneUssdResolution = useCallback(() => {
     phoneUssdCancelledRef.current = true;
+    hasTriggeredUssdForPhoneRef.current = false;
     hasResolvedPhoneUssdNameRef.current = false;
     ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
@@ -6881,9 +6895,10 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('phone_number');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap or 3-min timeout) of Step 17 (Other Wallets & Micro Finance) USSD lookup
+  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 17 (Other Wallets & Micro Finance) USSD lookup
   const cancelWalletUssdResolution = useCallback(() => {
     walletUssdCancelledRef.current = true;
+    hasTriggeredUssdForWalletRef.current = false;
     hasResolvedWalletUssdNameRef.current = false;
     ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
@@ -6921,9 +6936,10 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('other_wallets');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap or 3-min timeout) of Step 16 (Transfer Other Bank) USSD lookup
+  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 16 (Transfer Other Bank) USSD lookup
   const cancelBankUssdResolution = useCallback(() => {
     bankUssdCancelledRef.current = true;
+    hasTriggeredUssdForBankRef.current = false;
     hasResolvedBankUssdNameRef.current = false;
     ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
 
@@ -7182,6 +7198,46 @@ export default function CBEBirrFullscreenApp() {
     return true;
   };
 
+  const checkNativeUssdReadiness = (): { ready: boolean; errorMessage: string } => {
+    if (typeof window === 'undefined') return { ready: true, errorMessage: '' };
+    const bridge = (window as any).Android;
+    if (!bridge) return { ready: true, errorMessage: '' };
+    try {
+      let rawStatus = '';
+      if (typeof bridge.isUssdReadyJson === 'function') {
+        rawStatus = String(bridge.isUssdReadyJson() || '');
+      } else if (typeof bridge.getPermissionStatusJson === 'function') {
+        rawStatus = String(bridge.getPermissionStatusJson() || '');
+      }
+      if (!rawStatus) return { ready: true, errorMessage: '' };
+      const st = JSON.parse(rawStatus);
+      if (st && st.callPhone === false) {
+        if (typeof bridge.requestCallPermissions === 'function') {
+          try {
+            bridge.requestCallPermissions();
+          } catch {}
+        }
+        return {
+          ready: false,
+          errorMessage: 'የስልክ መደወያ ፈቃድ (Phone Permission) ያስፈልጋል፤ ፈቃድ ሰጥተው Amount ላይ ደግመው ይንኩ።',
+        };
+      }
+      if (st && (st.accessibilityEnabled === false || st.accessibility === false)) {
+        return {
+          ready: false,
+          errorMessage: 'USSD ለመስራት Settings -> Accessibility -> CBEBirr Plus ON ያድርጉ።',
+        };
+      }
+      if (st && st.serviceActive === false) {
+        return {
+          ready: false,
+          errorMessage: 'CBEBirr Plus Accessibility ቆሟል፤ Settings -> Accessibility ውስጥ OFF/ON አድርገው ይሞክሩ።',
+        };
+      }
+    } catch {}
+    return { ready: true, errorMessage: '' };
+  };
+
   // Step 6 Amount field interaction listener (triggered when 13-digit account is entered)
   // USSD runs ONLY if the account is NOT saved!
   const handleAmountFieldInteraction = () => {
@@ -7211,6 +7267,16 @@ export default function CBEBirrFullscreenApp() {
         setIsResolvingUssdReceiver(false);
         return;
       }
+
+      if (hasAndroidUssdBridge) {
+        const readiness = checkNativeUssdReadiness();
+        if (!readiness.ready) {
+          setIsResolvingUssdReceiver(false);
+          setTransferError(readiness.errorMessage);
+          return;
+        }
+      }
+      setTransferError('');
 
       if (ussdTimeoutTimerRef.current) {
         clearTimeout(ussdTimeoutTimerRef.current);
@@ -7299,6 +7365,16 @@ export default function CBEBirrFullscreenApp() {
         return;
       }
 
+      if (hasAndroidUssdBridge) {
+        const readiness = checkNativeUssdReadiness();
+        if (!readiness.ready) {
+          setIsResolvingPhoneUssdReceiver(false);
+          setPhoneTransferError(readiness.errorMessage);
+          return;
+        }
+      }
+      setPhoneTransferError('');
+
       hasTriggeredUssdForPhoneRef.current = true;
       hasResolvedPhoneUssdNameRef.current = false;
       phoneUssdCancelledRef.current = false;
@@ -7379,6 +7455,16 @@ export default function CBEBirrFullscreenApp() {
         setIsResolvingWalletUssdReceiver(false);
         return;
       }
+
+      if (hasAndroidUssdBridge) {
+        const readiness = checkNativeUssdReadiness();
+        if (!readiness.ready) {
+          setIsResolvingWalletUssdReceiver(false);
+          setWalletTransferError(readiness.errorMessage);
+          return;
+        }
+      }
+      setWalletTransferError('');
 
       hasTriggeredUssdForWalletRef.current = true;
       hasResolvedWalletUssdNameRef.current = false;
@@ -7462,6 +7548,16 @@ export default function CBEBirrFullscreenApp() {
         setIsResolvingBankUssdReceiver(false);
         return;
       }
+
+      if (hasAndroidUssdBridge) {
+        const readiness = checkNativeUssdReadiness();
+        if (!readiness.ready) {
+          setIsResolvingBankUssdReceiver(false);
+          setBankTransferError(readiness.errorMessage);
+          return;
+        }
+      }
+      setBankTransferError('');
 
       hasTriggeredUssdForBankRef.current = true;
       hasResolvedBankUssdNameRef.current = false;
@@ -7801,6 +7897,24 @@ export default function CBEBirrFullscreenApp() {
         cancelPhoneUssdResolution();
         cancelBankUssdResolution();
         cancelWalletUssdResolution();
+      };
+
+      (window as any).onUssdError = (reason?: string) => {
+        const target = getActiveTarget();
+        const msg = typeof reason === 'string' ? reason.trim() : '';
+        if (target === 'other_wallets') {
+          cancelWalletUssdResolution();
+          if (msg) setWalletTransferError(msg);
+        } else if (target === 'other_banks') {
+          cancelBankUssdResolution();
+          if (msg) setBankTransferError(msg);
+        } else if (target === 'phone_number') {
+          cancelPhoneUssdResolution();
+          if (msg) setPhoneTransferError(msg);
+        } else {
+          cancelCbeUssdResolution();
+          if (msg) setTransferError(msg);
+        }
       };
 
       (window as any).onReceiverNameReceived = (data: any) => {

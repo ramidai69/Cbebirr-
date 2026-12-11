@@ -40,6 +40,16 @@ jobs:
       - name: Install Dependencies
         run: npm install --no-audit --prefer-offline
 
+      - name: Cache Gradle Packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/build.gradle*', '**/settings.gradle*', 'scripts/ci-build-apk.mjs') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Build Next.js Applet
         run: npm run build
         env:

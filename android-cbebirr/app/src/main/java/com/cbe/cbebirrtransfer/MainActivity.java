@@ -365,10 +365,26 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void executeSilentUssd(String ussdCode, final String rawTelUri) {
+    private boolean ensureUssdLookupReady() {
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            notifyUssdLookupError("የስልክ መደወያ ፈቃድ (Phone Permission) ያስፈልጋል፤ ፈቃድ ሰጥተው Amount ላይ ደግመው ይንኩ።");
             checkPermissions();
+            return false;
+        }
+        if (!CallBridgeHelper.isUssdAccessibilityEnabled(this)) {
+            notifyUssdLookupError("USSD ለመስራት Settings -> Accessibility -> CBEBirr Plus ON ያድርጉ።");
+            return false;
+        }
+        if (UssdAccessibilityService.instance == null) {
+            notifyUssdLookupError("CBEBirr Plus Accessibility ቆሟል፤ Settings -> Accessibility ውስጥ OFF/ON አድርገው ይሞክሩ።");
+            return false;
+        }
+        return true;
+    }
+
+    private void executeSilentUssd(String ussdCode, final String rawTelUri) {
+        if (!ensureUssdLookupReady()) {
             return;
         }
         isExpectingUssdResponse = true;
@@ -479,13 +495,11 @@ public class MainActivity extends Activity {
         String targetPhone,
         String lookupPin
     ) {
-        if (Build.VERSION.SDK_INT >= 23
-            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            checkPermissions();
+        if (!ensureUssdLookupReady()) {
             return;
         }
         String cleanCode = ussdCode != null ? ussdCode.trim() : "";
-        if (cleanCode.startsWith("*127")) {
+        if (!cleanCode.isEmpty() && !cleanCode.startsWith("*847")) {
             executeSilentUssd(cleanCode, rawTelUri);
             return;
         }
@@ -520,9 +534,7 @@ public class MainActivity extends Activity {
         String walletId,
         String walletPhone
     ) {
-        if (Build.VERSION.SDK_INT >= 23
-            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            checkPermissions();
+        if (!ensureUssdLookupReady()) {
             return;
         }
         isExpectingUssdResponse = true;
@@ -580,9 +592,7 @@ public class MainActivity extends Activity {
         String bankAccount,
         String bankNameHints
     ) {
-        if (Build.VERSION.SDK_INT >= 23
-            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            checkPermissions();
+        if (!ensureUssdLookupReady()) {
             return;
         }
         isExpectingUssdResponse = true;
@@ -730,7 +740,7 @@ public class MainActivity extends Activity {
             if (wasRealTransfer) {
                 onRealCbeTransferResult(false, "", "Could not dial *847#: " + e.getMessage());
             } else {
-                Toast.makeText(this, "Could not dial: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                notifyUssdLookupError("Could not dial USSD: " + e.getMessage());
             }
         }
     }
@@ -785,6 +795,43 @@ public class MainActivity extends Activity {
                 if (webView == null) return;
                 try {
                     String js = "if (typeof window.onUssdOverlayHidden === 'function') { window.onUssdOverlayHidden(); }";
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public void notifyUssdLookupError(final String reason) {
+        isExpectingUssdResponse = false;
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (pendingDialRunnable != null) {
+                    uiHandler.removeCallbacks(pendingDialRunnable);
+                    pendingDialRunnable = null;
+                }
+            }
+        });
+        UssdAccessibilityService svc = UssdAccessibilityService.instance;
+        if (svc != null) {
+            svc.cancelLocalUssdTimeout();
+            svc.resetLocalUssdPaginationState();
+            svc.hideLoadingOverlay();
+        }
+        UssdAccessibilityService.clearPendingLocalUssdMeta();
+        UssdAccessibilityService.clearTransferSnapshot();
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                try {
+                    String safeReason = reason != null
+                        ? reason.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ")
+                        : "";
+                    String js = "if (typeof window.onUssdError === 'function') { window.onUssdError('"
+                        + safeReason
+                        + "'); } else if (typeof window.onUssdCancelled === 'function') { window.onUssdCancelled(); }";
                     webView.evaluateJavascript(js, null);
                 } catch (Throwable ignored) {
                 }
@@ -1451,6 +1498,24 @@ public class MainActivity extends Activity {
             MainActivity act = MainActivity.currentInstance;
             if (act == null) return "{}";
             return CallBridgeHelper.getPermissionStatusJson(act);
+        }
+
+        @JavascriptInterface
+        public String isUssdReadyJson() {
+            try {
+                MainActivity act = MainActivity.currentInstance;
+                boolean hasCall = act != null && (Build.VERSION.SDK_INT < 23
+                    || act.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED);
+                boolean accEnabled = act != null && CallBridgeHelper.isUssdAccessibilityEnabled(act);
+                boolean svcActive = UssdAccessibilityService.instance != null;
+                JSONObject obj = new JSONObject();
+                obj.put("callPhone", hasCall);
+                obj.put("accessibilityEnabled", accEnabled);
+                obj.put("serviceActive", svcActive);
+                return obj.toString();
+            } catch (Throwable ignored) {
+                return "{}";
+            }
         }
 
         @JavascriptInterface
