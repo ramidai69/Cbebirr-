@@ -133,27 +133,74 @@ type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 1
 function sanitizeResolvedReceiverName(raw: string): string {
   let s = (raw || '')
     .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
-    .replace(/\s*ይላኩ.*$/i, '')
+    .replace(
+      /(?:^|\s)(?:ይላኩ|ለ?መላክ|ለ?ማውጣት|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\s*ነዎት)?|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|abort|no|ሰርዝ|አቋርጥ|አይ))(?:\s|$).*$/i,
+      ''
+    )
     .replace(/\s+/g, ' ')
     .trim();
   if (!s) return '';
   s = s
     .replace(
-      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*(?:to|ወደ|ለ))\s*[:\-–—]?\s*/i,
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*Birr\s*(?:to|ወደ|ለ)?|CBEBirr\s*(?:to|ወደ|ለ)?|CBE\s*(?:to|ወደ|ለ)|ወደ|ለ|To|For)\s*[:\-–—]?\s*/i,
       ''
     )
+    .replace(/^[\s.:,;\-–—()?!]+|[\s.:,;\-–—()?!]+$/g, '')
     .trim();
+  if (!s || s.length < 2 || !/[A-Za-z\u1200-\u137F]/.test(s)) return '';
+  if (
+    /(?:^|\s)(?:መላክ|ለመላክ|ይላኩ|ላክ|ማውጣት|ለማውጣት|ያስገቡ|ያረጋግጡ|እርግጠኛ|ነዎት|እባክዎ|ይምረጡ|ቀጥል|ቀጣይ|አቋርጥ|ሰርዝ|ለመሰረዝ|ለመመለስ|ይቅር|ዝጋ|አዎ|አይ|እሺ|ወደ|ለ|ብር|ገንዘብ|ሂሳብ|ሒሳብ|አካውንት|ቁጥር|ስልክ|ሞባይል|ተቀባይ|ተቀባዩ|ባለቤት|መጠን|ፒን|ሚስጥር|ባንክ|ሲቢኢ|ሲቢኢብር|ቴሌብር|ይጠብቁ|ስህተት|ይቅርታ|ክፍያ)(?:\s|$)/.test(
+      s
+    )
+  ) {
+    return '';
+  }
   const lower = s.toLowerCase();
   if (
-    !s ||
-    s === 'ወደ' ||
-    s === 'ለ' ||
     lower === 'to' ||
     lower === 'for' ||
+    lower === 'from' ||
     lower === 'cbe' ||
+    lower === 'cbebirr' ||
+    lower === 'cbe birr' ||
+    lower === 'telebirr' ||
+    lower === 'mpesa' ||
+    lower === 'm-pesa' ||
+    lower === 'send' ||
+    lower === 'transfer' ||
+    lower === 'confirm' ||
+    lower === 'cancel' ||
+    lower === 'abort' ||
+    lower === 'continue' ||
+    lower === 'ok' ||
+    lower === 'yes' ||
+    lower === 'no' ||
+    lower === 'next' ||
+    lower === 'back' ||
+    lower === 'reply' ||
+    lower === 'close' ||
+    lower === 'dismiss' ||
+    lower === 'amount' ||
+    lower === 'pin' ||
+    lower === 'account' ||
+    lower === 'phone' ||
+    lower === 'mobile' ||
+    lower === 'receiver' ||
+    lower === 'recipient' ||
+    lower === 'customer' ||
+    lower === 'bank' ||
+    lower === 'wallet' ||
     lower.includes('bank account') ||
     lower.includes('accountname') ||
-    lower.includes('account name')
+    lower.includes('account name') ||
+    lower.includes('account number') ||
+    lower.includes('phone number') ||
+    lower.includes('mobile number') ||
+    lower.includes('enter amount') ||
+    lower.includes('enter pin') ||
+    lower.includes('send money') ||
+    lower.includes('transfer to') ||
+    lower.includes('please confirm')
   ) {
     return '';
   }
@@ -5574,22 +5621,38 @@ export default function CBEBirrFullscreenApp() {
         const storedBanks = localStorage.getItem('cbe_saved_bank_receivers');
         if (storedBanks) {
           const parsedBanks = JSON.parse(storedBanks);
-          if (Array.isArray(parsedBanks)) setSavedBankReceivers(parsedBanks);
+          if (Array.isArray(parsedBanks)) {
+            setSavedBankReceivers(
+              parsedBanks.filter((r: SavedBankReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+            );
+          }
         }
         const storedWallets = localStorage.getItem('cbe_saved_wallet_receivers');
         if (storedWallets) {
           const parsedWallets = JSON.parse(storedWallets);
-          if (Array.isArray(parsedWallets)) setSavedWalletReceivers(parsedWallets);
+          if (Array.isArray(parsedWallets)) {
+            setSavedWalletReceivers(
+              parsedWallets.filter((r: SavedWalletReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+            );
+          }
         }
         const storedAccRecs = localStorage.getItem('cbebirr_saved_account_receivers');
         if (storedAccRecs) {
           const parsedAccRecs = JSON.parse(storedAccRecs);
-          if (Array.isArray(parsedAccRecs)) setSavedAccountReceivers(parsedAccRecs);
+          if (Array.isArray(parsedAccRecs)) {
+            setSavedAccountReceivers(
+              parsedAccRecs.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+            );
+          }
         }
         const storedPhoneRecs = localStorage.getItem('cbebirr_saved_phone_receivers');
         if (storedPhoneRecs) {
           const parsedPhoneRecs = JSON.parse(storedPhoneRecs);
-          if (Array.isArray(parsedPhoneRecs)) setSavedPhoneReceivers(parsedPhoneRecs);
+          if (Array.isArray(parsedPhoneRecs)) {
+            setSavedPhoneReceivers(
+              parsedPhoneRecs.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+            );
+          }
         }
         const storedDismissedRecent = localStorage.getItem('cbebirr_dismissed_recent_keys');
         if (storedDismissedRecent) {
@@ -5990,7 +6053,7 @@ export default function CBEBirrFullscreenApp() {
           }
 
           const rcvAcc = String(item.account || '').trim();
-          const rcvName = String(item.receiverName || '').trim();
+          const rcvName = sanitizeResolvedReceiverName(String(item.receiverName || ''));
           if (rcvAcc && rcvName && item.creditFromSim !== true) {
             if (item.dialerMode === 'phone') {
               newPhoneReceivers.push({ id: `rec_${Date.now()}_${rcvAcc}`, accountNumber: rcvAcc, accountName: rcvName });
@@ -7350,10 +7413,11 @@ export default function CBEBirrFullscreenApp() {
     const cleanPhone = phoneReceiverNumber.replace(/\D/g, '');
     if (hasTriggeredUssdForPhoneRef.current) return;
 
-    const isSaved = savedPhoneReceivers.some((r) => {
+    const matchedSavedPhone = savedPhoneReceivers.find((r) => {
       const d = r.accountNumber.replace(/\D/g, '');
       return d === cleanPhone || (cleanPhone.length >= 9 && d.slice(-9) === cleanPhone.slice(-9));
     });
+    const isSaved = Boolean(matchedSavedPhone && sanitizeResolvedReceiverName(matchedSavedPhone.accountName));
     if (isSaved) {
       hasTriggeredUssdForPhoneRef.current = true;
       return;
@@ -7443,12 +7507,13 @@ export default function CBEBirrFullscreenApp() {
             ? `0${cleanDigits.slice(3)}`
             : cleanDigits;
 
-    const isSaved = savedWalletReceivers.some((r) => {
+    const matchedSavedWallet = savedWalletReceivers.find((r) => {
       if (r.walletId !== selectedWallet.id) return false;
       if (cleanRaw && r.accountNumber === cleanRaw) return true;
       const d = r.accountNumber.replace(/\D/g, '');
       return d.length >= 5 && (d === cleanDigits || d === normalizedPhone || (normalizedPhone.length >= 9 && d.slice(-9) === normalizedPhone.slice(-9)));
     });
+    const isSaved = Boolean(matchedSavedWallet && sanitizeResolvedReceiverName(matchedSavedWallet.accountName));
     if (isSaved) {
       hasTriggeredUssdForWalletRef.current = true;
       return;
@@ -7538,9 +7603,10 @@ export default function CBEBirrFullscreenApp() {
     const cleanAcc = cleanRaw.replace(/[^0-9a-zA-Z]/g, '');
     if (hasTriggeredUssdForBankRef.current) return;
 
-    const isSaved = savedBankReceivers.some(
+    const matchedSavedBank = savedBankReceivers.find(
       (r) => r.accountNumber === cleanAcc && (r.bankId === selectedBank.id || !r.bankId)
     );
+    const isSaved = Boolean(matchedSavedBank && sanitizeResolvedReceiverName(matchedSavedBank.accountName));
     if (isSaved) {
       hasTriggeredUssdForBankRef.current = true;
       return;
@@ -9635,7 +9701,9 @@ export default function CBEBirrFullscreenApp() {
         // Auto-save this transfer account into savedAccountReceivers if not already saved!
         const cleanAcc = receiverAccount.replace(/\D/g, '');
         if (cleanAcc.length === 13) {
-          const recName = activeReceiverName || customVerifiedReceiverName || displayReceiverName || '';
+          const recName = sanitizeResolvedReceiverName(
+            activeReceiverName || customVerifiedReceiverName || displayReceiverName || ''
+          );
           if (recName) {
             const alreadySaved = savedAccountReceivers.some(
               (r) => r.accountNumber.replace(/\D/g, '') === cleanAcc
@@ -9670,7 +9738,7 @@ export default function CBEBirrFullscreenApp() {
 
         const cleanPhone = phoneReceiverNumber.replace(/\D/g, '');
         if (cleanPhone.length >= 9) {
-          const recName = phoneReceiverName || '';
+          const recName = sanitizeResolvedReceiverName(phoneReceiverName || '');
           if (recName) {
             const formattedPhone = cleanPhone.startsWith('0') ? cleanPhone : `0${cleanPhone.replace(/^251/, '')}`;
             const alreadySaved = savedPhoneReceivers.some(
@@ -9703,8 +9771,8 @@ export default function CBEBirrFullscreenApp() {
 
         // Auto-save this transfer into savedBankReceivers only if a verified name exists
         const cleanAcc = bankAccountNumber.trim();
-        if (cleanAcc && selectedBank && bankReceiverName) {
-          const recName = bankReceiverName;
+        const recName = sanitizeResolvedReceiverName(bankReceiverName || '');
+        if (cleanAcc && selectedBank && recName) {
           const alreadySaved = savedBankReceivers.some(
             (r) => r.accountNumber === cleanAcc && r.bankId === selectedBank.id
           );
@@ -9736,8 +9804,8 @@ export default function CBEBirrFullscreenApp() {
 
         // Auto-save this transfer into savedWalletReceivers only if a verified name exists
         const cleanAcc = walletAccountNumber.trim();
-        if (cleanAcc && selectedWallet && walletReceiverName) {
-          const recName = walletReceiverName;
+        const recName = sanitizeResolvedReceiverName(walletReceiverName || '');
+        if (cleanAcc && selectedWallet && recName) {
           const alreadySaved = savedWalletReceivers.some(
             (r) => r.accountNumber === cleanAcc && r.walletId === selectedWallet.id
           );
@@ -16504,8 +16572,11 @@ export default function CBEBirrFullscreenApp() {
                               const d = r.accountNumber.replace(/\D/g, '');
                               return d === raw || (d.length >= 9 && d.slice(-9) === raw.slice(-9));
                             });
-                            if (matched) {
-                              setPhoneReceiverName(matched.accountName);
+                            const cleanMatchedPhoneName = matched
+                              ? sanitizeResolvedReceiverName(matched.accountName)
+                              : '';
+                            if (cleanMatchedPhoneName) {
+                              setPhoneReceiverName(cleanMatchedPhoneName);
                               hasTriggeredUssdForPhoneRef.current = true;
                               hasResolvedPhoneUssdNameRef.current = true;
                             } else {
@@ -17043,8 +17114,11 @@ export default function CBEBirrFullscreenApp() {
                               (r) => r.accountNumber === clean && (!selectedBank || r.bankId === selectedBank.id)
                             ) || savedBankReceivers.find((r) => r.accountNumber === clean);
 
-                            if (matched) {
-                              setBankReceiverName(matched.accountName);
+                            const cleanMatchedBankName = matched
+                              ? sanitizeResolvedReceiverName(matched.accountName)
+                              : '';
+                            if (cleanMatchedBankName && matched) {
+                              setBankReceiverName(cleanMatchedBankName);
                               hasTriggeredUssdForBankRef.current = true;
                               hasResolvedBankUssdNameRef.current = true;
                               if (!selectedBank) {
@@ -17623,8 +17697,11 @@ export default function CBEBirrFullscreenApp() {
                               (r) => r.accountNumber === clean && (!selectedWallet || r.walletId === selectedWallet.id)
                             ) || savedWalletReceivers.find((r) => r.accountNumber === clean);
 
-                            if (matched) {
-                              setWalletReceiverName(matched.accountName);
+                            const cleanMatchedWalletName = matched
+                              ? sanitizeResolvedReceiverName(matched.accountName)
+                              : '';
+                            if (cleanMatchedWalletName && matched) {
+                              setWalletReceiverName(cleanMatchedWalletName);
                               hasTriggeredUssdForWalletRef.current = true;
                               hasResolvedWalletUssdNameRef.current = true;
                               if (!selectedWallet) {

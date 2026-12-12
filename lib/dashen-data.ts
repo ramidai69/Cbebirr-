@@ -167,12 +167,46 @@ export const DASHEN_WALLETS: DashenWalletItem[] = [
 
 export function sanitizeDashenReceiverName(rawName: string): string {
   const cleaned = String(rawName || '')
+    .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
+    .replace(
+      /(?:^|\s)(?:ይላኩ|ለ?መላክ|ለ?ማውጣት|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\s*ነዎት)?|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|abort|no|ሰርዝ|አቋርጥ|አይ))(?:\s|$).*$/i,
+      ''
+    )
     .replace(/\s+/g, ' ')
+    .trim()
+    .replace(
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*Birr\s*(?:to|ወደ|ለ)?|CBEBirr\s*(?:to|ወደ|ለ)?|CBE\s*(?:to|ወደ|ለ)?|ወደ|ለ|To|For)\s*[:\-–—]?\s*/i,
+      ''
+    )
+    .replace(/^[\s.:,;\-–—()?!]+|[\s.:,;\-–—()?!]+$/g, '')
     .trim();
-  if (!cleaned) return '';
-  if (/^cbe\s*customer$/i.test(cleaned)) return '';
-  if (/^dashen\s*customer$/i.test(cleaned)) return '';
-  return cleaned.replace(/^cbe\s+/i, '').trim();
+  if (!cleaned || cleaned.length < 2) return '';
+  if (!/[A-Za-z\u1200-\u137F]/.test(cleaned)) return '';
+  if (
+    /(?:^|\s)(?:መላክ|ለመላክ|ይላኩ|ላክ|ማውጣት|ለማውጣት|ያስገቡ|ያረጋግጡ|እርግጠኛ|ነዎት|እባክዎ|ይምረጡ|ቀጥል|ቀጣይ|አቋርጥ|ሰርዝ|ለመሰረዝ|ለመመለስ|ይቅር|ዝጋ|አዎ|አይ|እሺ|ወደ|ለ|ብር|ገንዘብ|ሂሳብ|ሒሳብ|አካውንት|ቁጥር|ስልክ|ሞባይል|ተቀባይ|ተቀባዩ|ባለቤት|መጠን|ፒን|ሚስጥር|ባንክ|ሲቢኢ|ሲቢኢብር|ቴሌብር|ይጠብቁ|ስህተት|ይቅርታ|ክፍያ)(?:\s|$)/.test(
+      cleaned
+    )
+  ) {
+    return '';
+  }
+  const lower = cleaned.toLowerCase();
+  if (/^cbe\s*customer$/i.test(cleaned) || /^dashen\s*customer$/i.test(cleaned)) return '';
+  if (
+    lower === 'to' ||
+    lower === 'for' ||
+    lower === 'cbe' ||
+    lower === 'send' ||
+    lower === 'transfer' ||
+    lower === 'confirm' ||
+    lower === 'cancel' ||
+    lower.includes('bank account') ||
+    lower.includes('accountname') ||
+    lower.includes('account name') ||
+    lower.includes('account number')
+  ) {
+    return '';
+  }
+  return cleaned;
 }
 
 export function generateDashenTxRef(): string {

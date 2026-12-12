@@ -101,27 +101,74 @@ type UssdProfile = UssdProfileItem;
 function sanitizeResolvedReceiverName(raw: string): string {
   let s = (raw || '')
     .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
-    .replace(/\s*ይላኩ.*$/i, '')
+    .replace(
+      /(?:^|\s)(?:ይላኩ|ለ?መላክ|ለ?ማውጣት|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\s*ነዎት)?|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|abort|no|ሰርዝ|አቋርጥ|አይ))(?:\s|$).*$/i,
+      ''
+    )
     .replace(/\s+/g, ' ')
     .trim();
   if (!s) return '';
   s = s
     .replace(
-      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*(?:to|ወደ|ለ))\s*[:\-–—]?\s*/i,
+      /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*Birr\s*(?:to|ወደ|ለ)?|CBEBirr\s*(?:to|ወደ|ለ)?|CBE\s*(?:to|ወደ|ለ)|ወደ|ለ|To|For)\s*[:\-–—]?\s*/i,
       ''
     )
+    .replace(/^[\s.:,;\-–—()?!]+|[\s.:,;\-–—()?!]+$/g, '')
     .trim();
+  if (!s || s.length < 2 || !/[A-Za-z\u1200-\u137F]/.test(s)) return '';
+  if (
+    /(?:^|\s)(?:መላክ|ለመላክ|ይላኩ|ላክ|ማውጣት|ለማውጣት|ያስገቡ|ያረጋግጡ|እርግጠኛ|ነዎት|እባክዎ|ይምረጡ|ቀጥል|ቀጣይ|አቋርጥ|ሰርዝ|ለመሰረዝ|ለመመለስ|ይቅር|ዝጋ|አዎ|አይ|እሺ|ወደ|ለ|ብር|ገንዘብ|ሂሳብ|ሒሳብ|አካውንት|ቁጥር|ስልክ|ሞባይል|ተቀባይ|ተቀባዩ|ባለቤት|መጠን|ፒን|ሚስጥር|ባንክ|ሲቢኢ|ሲቢኢብር|ቴሌብር|ይጠብቁ|ስህተት|ይቅርታ|ክፍያ)(?:\s|$)/.test(
+      s
+    )
+  ) {
+    return '';
+  }
   const lower = s.toLowerCase();
   if (
-    !s ||
-    s === 'ወደ' ||
-    s === 'ለ' ||
     lower === 'to' ||
     lower === 'for' ||
+    lower === 'from' ||
     lower === 'cbe' ||
+    lower === 'cbebirr' ||
+    lower === 'cbe birr' ||
+    lower === 'telebirr' ||
+    lower === 'mpesa' ||
+    lower === 'm-pesa' ||
+    lower === 'send' ||
+    lower === 'transfer' ||
+    lower === 'confirm' ||
+    lower === 'cancel' ||
+    lower === 'abort' ||
+    lower === 'continue' ||
+    lower === 'ok' ||
+    lower === 'yes' ||
+    lower === 'no' ||
+    lower === 'next' ||
+    lower === 'back' ||
+    lower === 'reply' ||
+    lower === 'close' ||
+    lower === 'dismiss' ||
+    lower === 'amount' ||
+    lower === 'pin' ||
+    lower === 'account' ||
+    lower === 'phone' ||
+    lower === 'mobile' ||
+    lower === 'receiver' ||
+    lower === 'recipient' ||
+    lower === 'customer' ||
+    lower === 'bank' ||
+    lower === 'wallet' ||
     lower.includes('bank account') ||
     lower.includes('accountname') ||
-    lower.includes('account name')
+    lower.includes('account name') ||
+    lower.includes('account number') ||
+    lower.includes('phone number') ||
+    lower.includes('mobile number') ||
+    lower.includes('enter amount') ||
+    lower.includes('enter pin') ||
+    lower.includes('send money') ||
+    lower.includes('transfer to') ||
+    lower.includes('please confirm')
   ) {
     return '';
   }
@@ -1224,7 +1271,9 @@ export default function SamsungDialerApp() {
         const p = JSON.parse(sAccRecs);
         if (Array.isArray(p)) {
           lastAccRecsRawRef.current = sAccRecs;
-          setSavedAccountReceivers(p);
+          setSavedAccountReceivers(
+            p.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+          );
         }
       }
       const sPhoneRecs = localStorage.getItem('cbebirr_saved_phone_receivers');
@@ -1232,7 +1281,9 @@ export default function SamsungDialerApp() {
         const p = JSON.parse(sPhoneRecs);
         if (Array.isArray(p)) {
           lastPhoneRecsRawRef.current = sPhoneRecs;
-          setSavedPhoneReceivers(p);
+          setSavedPhoneReceivers(
+            p.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+          );
         }
       }
       const sBankRecs = localStorage.getItem('cbebirr_saved_bank_receivers');
@@ -1240,7 +1291,9 @@ export default function SamsungDialerApp() {
         const p = JSON.parse(sBankRecs);
         if (Array.isArray(p)) {
           lastBankRecsRawRef.current = sBankRecs;
-          setSavedBankReceivers(p);
+          setSavedBankReceivers(
+            p.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+          );
         }
       }
       const sWalletRecs = localStorage.getItem('cbebirr_saved_wallet_receivers');
@@ -1248,7 +1301,9 @@ export default function SamsungDialerApp() {
         const p = JSON.parse(sWalletRecs);
         if (Array.isArray(p)) {
           lastWalletRecsRawRef.current = sWalletRecs;
-          setSavedWalletReceivers(p);
+          setSavedWalletReceivers(
+            p.filter((r: SavedReceiver) => r && sanitizeResolvedReceiverName(r.accountName || '') !== '')
+          );
         }
       }
       const sRecents = localStorage.getItem(DIALER_RECENTS_KEY);
