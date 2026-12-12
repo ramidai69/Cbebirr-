@@ -427,8 +427,22 @@ public class MainActivity extends Activity {
             && cleanCode.startsWith("*733")
             && !cleanCode.startsWith("*733*3*")
             && !extractedPhone.isEmpty();
+        String cbeBankMenuFromUri = "";
+        String cbeBankAccFromUri = "";
+        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
+            && cleanCode.startsWith("*847*1*4*")) {
+            java.util.regex.Matcher cbm = java.util.regex.Pattern
+                .compile("^\\*847\\*1\\*4\\*(?:[78]\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*[0-9.]+)?#$")
+                .matcher(cleanCode);
+            if (cbm.find() && cbm.group(1) != null && cbm.group(2) != null) {
+                cbeBankMenuFromUri = cbm.group(1).trim();
+                cbeBankAccFromUri = cbm.group(2).trim();
+            }
+        }
+        final boolean isCbe847BankStepByStep = !cbeBankMenuFromUri.isEmpty() && !cbeBankAccFromUri.isEmpty();
         String cbe847AccountFromUri = "";
         if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
+            && !isCbe847BankStepByStep
             && cleanCode.startsWith("*847*1*2*")) {
             java.util.regex.Matcher cm = java.util.regex.Pattern
                 .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[^#]*)?#$")
@@ -442,6 +456,7 @@ public class MainActivity extends Activity {
             && !isMpesaBankStepByStep
             && !isMpesaDirectCbeLookup
             && !isMpesaWalletStepByStep
+            && !isCbe847BankStepByStep
             && !isCbe847DirectAccount
             && cleanCode.startsWith("*847*1*1*")
             && !extractedPhone.isEmpty();
@@ -449,7 +464,7 @@ public class MainActivity extends Activity {
             ? "tel:*127%23"
             : ((isMpesaBankStepByStep || isMpesaWalletStepByStep)
                 ? "tel:*733%23"
-                : ((isCbe847DirectAccount || isCbe847DirectPhone) ? "tel:*847%23" : rawTelUri));
+                : ((isCbe847BankStepByStep || isCbe847DirectAccount || isCbe847DirectPhone) ? "tel:*847%23" : rawTelUri));
         if (isMpesaBankStepByStep) {
             UssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*733#bank",
@@ -465,6 +480,14 @@ public class MainActivity extends Activity {
                 "cbe",
                 "1",
                 "Commercial Bank of Ethiopia|ንግድ ባንክ|CBE"
+            );
+        } else if (isCbe847BankStepByStep) {
+            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+                "*847#bank",
+                cbeBankAccFromUri,
+                "",
+                cbeBankMenuFromUri,
+                ""
             );
         } else if (isCbe847DirectAccount) {
             UssdAccessibilityService.setPendingLocalBankUssdMeta(

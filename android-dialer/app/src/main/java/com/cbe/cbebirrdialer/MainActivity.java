@@ -797,7 +797,7 @@ public class MainActivity extends Activity {
         String cbeBankAccFromUri = "";
         if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep && cleanCode.startsWith("*847*1*4*")) {
             java.util.regex.Matcher cm = java.util.regex.Pattern
-                .compile("^\\*847\\*1\\*4\\*(?:[78]\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})#$")
+                .compile("^\\*847\\*1\\*4\\*(?:[78]\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*[0-9.]+)?#$")
                 .matcher(cleanCode);
             if (cm.find() && cm.group(1) != null && cm.group(2) != null) {
                 cbeBankMenuFromUri = cm.group(1).trim();
@@ -809,7 +809,7 @@ public class MainActivity extends Activity {
         if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep && !isCbe847BankStepByStep
             && cleanCode.startsWith("*847*1*2*")) {
             java.util.regex.Matcher cam = java.util.regex.Pattern
-                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[0-9.]+)?#$")
+                .compile("^\\*847\\*1\\*2\\*([A-Za-z0-9]{6,24})(?:\\*[^#]*)?#$")
                 .matcher(cleanCode);
             if (cam.find() && cam.group(1) != null) {
                 cbe847DirectAccount = cam.group(1).trim();
@@ -828,7 +828,7 @@ public class MainActivity extends Activity {
             ? "tel:*127%23"
             : ((isMpesaBankStepByStep || isMpesaWalletStepByStep)
                 ? "tel:*733%23"
-                : (isCbe847BankStepByStep ? "tel:*847%23" : rawTelUri));
+                : ((isCbe847BankStepByStep || isCbe847DirectAccount || isCbe847DirectPhone) ? "tel:*847%23" : rawTelUri));
 
         if (isMpesaBankStepByStep) {
             DialerUssdAccessibilityService.setPendingLocalBankUssdMeta(
@@ -863,7 +863,7 @@ public class MainActivity extends Activity {
                 "Transfer to CBE Account"
             );
         } else if (isCbe847DirectPhone) {
-            DialerUssdAccessibilityService.setPendingLocalUssdMeta("*847#phone", extractedPhone);
+            DialerUssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", extractedPhone, "696969");
         } else if (isMpesaWalletStepByStep) {
             DialerUssdAccessibilityService.setPendingLocalUssdMeta("*733#wallet", extractedPhone);
         } else {
@@ -876,6 +876,51 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 fallbackActionCall(effectiveDialUri);
+            }
+        });
+    }
+
+    private void executeSilentPhoneLookupUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String targetPhone,
+        String lookupPin
+    ) {
+        if (DialerSyncHelper.isDialerLocked(this)) {
+            refreshLockOverlay();
+            Toast.makeText(this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            DialerSyncHelper.requestDialerPermissions(this);
+            return;
+        }
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        if (!cleanCode.isEmpty() && !cleanCode.startsWith("*847")) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanPhone = targetPhone != null ? targetPhone.replaceAll("\\D", "").trim() : "";
+        if (cleanPhone.length() == 9 && (cleanPhone.startsWith("7") || cleanPhone.startsWith("9"))) {
+            cleanPhone = "0" + cleanPhone;
+        } else if (cleanPhone.length() == 12 && cleanPhone.startsWith("251")) {
+            cleanPhone = "0" + cleanPhone.substring(3);
+        }
+        if (cleanPhone.isEmpty()) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanPin = lookupPin != null ? lookupPin.replaceAll("\\D", "").trim() : "";
+        if (cleanPin.length() < 4 || cleanPin.length() > 6) {
+            cleanPin = "696969";
+        }
+        isExpectingUssdResponse = true;
+        DialerUssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", cleanPhone, cleanPin);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
             }
         });
     }
@@ -1383,6 +1428,25 @@ public class MainActivity extends Activity {
                             walletId,
                             walletPhone
                         );
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialPhoneLookupUSSD(final String ussdUri, final String phone, final String pin) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        String raw = ussdUri != null ? ussdUri.trim() : "";
+                        String decoded = URLDecoder.decode(raw.replace("tel:", ""), "UTF-8");
+                        String normalized = raw.startsWith("tel:")
+                            ? raw
+                            : "tel:" + decoded.replace("#", Uri.encode("#"));
+                        MainActivity.this.executeSilentPhoneLookupUssd(decoded, normalized, phone, pin);
+                    } catch (Throwable ignored) {
+                        MainActivity.this.executeSilentPhoneLookupUssd(ussdUri, ussdUri, phone, pin);
                     }
                 }
             });
