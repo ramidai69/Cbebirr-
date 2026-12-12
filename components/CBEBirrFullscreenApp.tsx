@@ -933,6 +933,17 @@ function buildUssdDialUri(
     raw = `${bodyWithoutHash}*${cleanTarget}#`;
   }
 
+  // If user saved a bare *847# or *847*1*2# CBE Account profile without {account}, preserve target account in the tel URI
+  // so Android extracts isCbe847DirectAccount and runs *847# -> 1 -> 2 step-by-step.
+  if (mode === 'cbe_account' && cleanTarget && /^\*847(?:\*|$|#)/i.test(raw) && !raw.includes(cleanTarget)) {
+    const bodyWithoutHash = raw.replace(/#$/, '');
+    if (/^\*847(?:\*1\*2?)?$/i.test(bodyWithoutHash)) {
+      raw = `*847*1*2*${cleanTarget}#`;
+    } else {
+      raw = `${bodyWithoutHash}*${cleanTarget}#`;
+    }
+  }
+
   // Ensure USSD terminates with #
   if (!raw.endsWith('#')) {
     raw = `${raw}#`;
@@ -7119,10 +7130,17 @@ export default function CBEBirrFullscreenApp() {
     }
 
     // Android WebView bridge (Runs silently behind full-screen loading overlay)
-    if (typeof window !== 'undefined' && (window as any).Android?.dialUSSD) {
-      (window as any).Android.dialUSSD(ussdUri);
-    } else if (typeof window !== 'undefined' && (window as any).Android?.callUSSD) {
-      (window as any).Android.callUSSD(ussdUri);
+    const androidBridge = typeof window !== 'undefined' ? (window as any).Android : undefined;
+    const isSafaricomTemplate = /^\*733(?:\*|$|#)/i.test(String(activeProfile.template || '').trim());
+    const effectiveLookupPin = /^\d{4,6}$/.test(phoneLookupPin.trim())
+      ? phoneLookupPin.trim()
+      : '696969';
+    if (!isSafaricomTemplate && androidBridge?.dialCbeLookupUSSD) {
+      androidBridge.dialCbeLookupUSSD(ussdUri, cleanAcc, effectiveLookupPin);
+    } else if (androidBridge?.dialUSSD) {
+      androidBridge.dialUSSD(ussdUri);
+    } else if (androidBridge?.callUSSD) {
+      androidBridge.callUSSD(ussdUri);
     }
 
     // Start MacroDroid Webhook polling (no fixed timeout)
@@ -7332,7 +7350,11 @@ export default function CBEBirrFullscreenApp() {
     if (cleanAcc.length === 13) {
       const hasAndroidUssdBridge =
         typeof window !== 'undefined' &&
-        Boolean((window as any).Android?.dialUSSD || (window as any).Android?.callUSSD);
+        Boolean(
+          (window as any).Android?.dialCbeLookupUSSD ||
+            (window as any).Android?.dialUSSD ||
+            (window as any).Android?.callUSSD
+        );
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       if (!hasAndroidUssdBridge && isOffline) {
@@ -19513,12 +19535,41 @@ export default function CBEBirrFullscreenApp() {
                     ) : (
                       <>
                         {!isPhoneUssdModal && !isBankUssdModal && !isWalletUssdModal && (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <div className="text-[11.5px] font-bold text-slate-800">
-                                  Dual-PIN Real Transfer (*847# CBE)
-                                </div>
+                          <div className="space-y-2">
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-1.5">
+                              <label className="block text-[11px] font-bold text-slate-800">
+                                Receiver Name Lookup PIN (*847# • 4-6 Digits)
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showHiddenPhoneLookupPin ? 'text' : 'password'}
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  value={phoneLookupPin}
+                                  onChange={(e) => setPhoneLookupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                  placeholder="ነባሪ: 696969"
+                                  className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowHiddenPhoneLookupPin((prev) => !prev)}
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                  aria-label={showHiddenPhoneLookupPin ? 'Hide Lookup PIN' : 'Show Lookup PIN'}
+                                >
+                                  {showHiddenPhoneLookupPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                              <div className="text-[9.5px] text-slate-500 leading-snug">
+                                የተቀባይ ስም ለማውጣት 5 ብር እና ይህንን PIN አስገብቶ ስሙን ከወሰደ በኋላ ሳይልክ በ Cancel ይዘጋዋል።
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-[11.5px] font-bold text-slate-800">
+                                    Dual-PIN Real Transfer (*847# CBE)
+                                  </div>
                                 <div className="text-[10px] text-slate-500">
                                   Fake PIN → የAppው ብር (ያለ Vibrate) • USSD PIN → Real Transfer (ከ Vibrate ጋር)
                                 </div>
@@ -19590,11 +19641,12 @@ export default function CBEBirrFullscreenApp() {
                               )}
                             </div>
 
-                            {realCbeTransferEnabled && (
-                              <div className="text-[9.5px] text-slate-500 leading-snug">
-                                የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር (ነባሪ: 696969) ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
-                              </div>
-                            )}
+                              {realCbeTransferEnabled && (
+                                <div className="text-[9.5px] text-slate-500 leading-snug">
+                                  የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር (ነባሪ: 696969) ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
 

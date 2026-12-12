@@ -279,6 +279,17 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         pendingLocalBankNameHints = bankNameHints != null ? bankNameHints.trim() : "";
     }
 
+    public static void setPendingLocalCbeLookupMeta(String dialCode, String bankAccount, String pin) {
+        pendingLocalDialCode = dialCode != null ? dialCode.trim() : "*847#cbe";
+        pendingLocalTargetPhone = "";
+        String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
+        pendingLocalPhoneLookupPin = (cleanPin.length() >= 4 && cleanPin.length() <= 6) ? cleanPin : "696969";
+        pendingLocalBankAccount = bankAccount != null ? bankAccount.trim() : "";
+        pendingLocalBankId = "cbe";
+        pendingLocalBankMenuNum = "2";
+        pendingLocalBankNameHints = "Transfer to CBE Account";
+    }
+
     public static void clearPendingLocalUssdMeta() {
         pendingLocalDialCode = "";
         pendingLocalTargetPhone = "";
@@ -2125,6 +2136,9 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                 ).matcher(fullText).find();
                 boolean isAccountNameConfirm = lowerText.contains("accountname")
                     || lowerText.contains("account name")
+                    || lowerText.contains("account holder")
+                    || lowerText.contains("holder name")
+                    || lowerText.contains("beneficiary name")
                     || fullText.contains("የሂሳብ ባለቤት")
                     || fullText.contains("የሒሳብ ባለቤት");
                 boolean isConfirmScreen = !hasNumberedMenu && (
@@ -2136,7 +2150,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         || hasConfirmMenu
                 );
                 boolean isCbeMode = "*847#cbe".equals(pendingLocalDialCode)
-                    || pendingLocalDialCode.startsWith("*847*1*2*");
+                    || pendingLocalDialCode.startsWith("*847*1*2");
                 boolean isRunningBanner = lowerText.contains("ussd code running")
                     || lowerText.contains("running ussd")
                     || lowerText.contains("ussd running")
@@ -2192,8 +2206,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         || (fullText.contains("ብር") && fullText.contains("ያስገቡ"))
                         || fullText.contains("መጠን");
 
-                    if (!isCbeMode
-                        && (lowerText.contains("enter pin")
+                    if ((lowerText.contains("enter pin")
                             || lowerText.contains("enter your pin")
                             || lowerText.contains("cbebirr pin")
                             || (Pattern.compile("(?i)\\bpin\\b").matcher(lowerText).find()
@@ -2214,12 +2227,29 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                     } else if (hasAmountCue && !hasNumberedMenu) {
                         stage = 4;
                         reply = "5";
+                    } else if (isCbeMode
+                        && (lowerText.contains("enter remark")
+                            || lowerText.contains("enter reason")
+                            || lowerText.contains("description")
+                            || fullText.contains("ምክንያት")
+                            || fullText.contains("መግለጫ"))
+                        && !hasNumberedMenu
+                        && !lowerText.contains("account")
+                        && !fullText.contains("ሂሳብ")
+                        && !fullText.contains("ሒሳብ")) {
+                        stage = 6;
+                        reply = "1";
                     } else if (isCbeMode && !pendingLocalBankAccount.isEmpty()
                         && (lowerText.contains("enter cbe bank account")
                             || lowerText.contains("cbe bank account")
                             || lowerText.contains("receiver's account")
                             || lowerText.contains("receivers account")
                             || lowerText.contains("account number")
+                            || lowerText.contains("accountno")
+                            || lowerText.contains("account no")
+                            || lowerText.contains("acc no")
+                            || lowerText.contains("acc. no")
+                            || lowerText.contains("beneficiary")
                             || Pattern.compile("(?i)\\baccount\\b").matcher(lowerText).find()
                             || fullText.contains("ሒሳብ ቁጥር")
                             || fullText.contains("ሂሳብ ቁጥር")
@@ -2249,6 +2279,21 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         stage = 3;
                         reply = pendingLocalTargetPhone;
                     } else if (hasNumberedMenu
+                        && isCbeMode
+                        && (lowerText.contains("own account")
+                            || lowerText.contains("other account")
+                            || lowerText.contains("my account")
+                            || fullText.contains("የራስ")
+                            || fullText.contains("ሌላ ሂሳብ")
+                            || fullText.contains("ሌላ ሒሳብ")
+                            || fullText.contains("ሌላ አካውንት"))) {
+                        stage = 7;
+                        reply = extractMenuOptionNumber(
+                            fullText,
+                            "(?:Other\\s*(?:CBE\\s*)?Account|ሌላ\\s*(?:ሲቢኢ\\s*)?(?:ሂሳብ|ሒሳብ|አካውንት))",
+                            "2"
+                        );
+                    } else if (hasNumberedMenu
                         && (lowerText.contains("transfer to cbe account")
                             || lowerText.contains("transfer to cbe")
                             || lowerText.contains("send to cbe")
@@ -2267,7 +2312,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         reply = isCbeMode
                             ? extractMenuOptionNumber(
                                 fullText,
-                                "(?:Transfer\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|Send\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|CBE\\s*(?:Bank\\s*)?Account|ወደ\\s*ሲቢኢ|ወደ\\s*CBE|የ?ኢትዮጵያ\\s*ንግድ\\s*ባንክ|ንግድ\\s*ባንክ)",
+                                "(?:Transfer\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|Send\\s*to\\s*CBE\\s*(?:Bank\\s*)?Account|To\\s*CBE\\s*(?:Bank\\s*)?Account|CBE\\s*(?:Bank\\s*)?Account|Transfer\\s*to\\s*CBE(?!\\s*Birr|Birr|\\s*ብር|ብር)|Send\\s*to\\s*CBE(?!\\s*Birr|Birr|\\s*ብር|ብር)|ወደ\\s*ሲቢኢ\\s*(?:ባንክ|ሂሳብ|ሒሳብ|አካውንት)|ወደ\\s*CBE\\s*(?:Bank|Account)|ወደ\\s*(?:የ?ኢትዮጵያ\\s*)?ንግድ\\s*ባንክ|ንግድ\\s*ባንክ|ወደ\\s*ሲቢኢ(?!\\s*ብር|ብር)|ወደ\\s*CBE(?!\\s*Birr|Birr|ብር))",
                                 "2"
                             )
                             : extractMenuOptionNumber(
@@ -2562,7 +2607,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
     public static String parseAccountName(String text) {
         if (text == null) return "";
         Matcher m1 = Pattern.compile(
-            "(?is)(?:Account\\s*Name|Receiver(?:'s)?\\s*Name|Recipient(?:'s)?\\s*Name|Customer\\s*Name|Beneficiary\\s*Name|Full\\s*Name|(?<=^|\\r?\\n|\\s)Name|(?<=^|\\r?\\n|\\s)Receiver|የሂሳብ\\s*ባለቤት(?:\\s*ስም)?|የሒሳብ\\s*ባለቤት(?:\\s*ስም)?|የተቀባዩ?\\s*ስም|የደንበኛ\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|የአካውንት\\s*ስም|ስም|ተቀባይ)\\s*[:\\-]\\s*([A-Za-z\\u1200-\\u137F\\s.'&/-]+?)(?=\\s*(?:\\r?\\n|Bank\\s*Account|Account\\s*(?:Number|No\\.?)|Mobile\\s*(?:No\\.?|Number)|Phone\\s*(?:Number|No\\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\\s*[.):\\-]?\\s*OK|0\\s*[.):\\-]?\\s*Cancel|1\\s*[.):\\-]?\\s*ቀጥል|0\\s*[.):\\-]?\\s*አቋርጥ|1\\s*[.):\\-]?\\s*አዎ|0\\s*[.):\\-]?\\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))"
+            "(?is)(?:To\\s*Account\\s*Name|Account\\s*(?:Name|Holder(?:\\s*Name)?)|Holder(?:'s)?\\s*Name|Receiver(?:'s)?\\s*Name|Recipient(?:'s)?\\s*Name|Customer\\s*Name|Beneficiary(?:\\s*Name)?|Owner(?:'s)?\\s*Name|Full\\s*Name|(?<=^|\\r?\\n|\\s)Name|(?<=^|\\r?\\n|\\s)Receiver|የሂሳብ\\s*ባለቤት(?:\\s*ስም)?|የሒሳብ\\s*ባለቤት(?:\\s*ስም)?|የባለቤቱ?\\s*ስም|የተቀባዩ?\\s*ስም|የደንበኛ\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|የአካውንት\\s*ስም|ስም|ተቀባይ)(?:\\s*[:\\-]\\s*|\\s+(?=[A-Za-z\\u1200-\\u137F]))([A-Za-z\\u1200-\\u137F\\s.'&/-]+?)(?=\\s*(?:\\r?\\n|Bank\\s*Account|Account(?:\\s*(?:Number|No\\.?)|\\s*[:\\-])|AccountNo|Acc\\.?\\s*No\\.?|Bank\\s*[:\\-]|Branch\\s*[:\\-]|Mobile\\s*(?:No\\.?|Number)|Phone\\s*(?:Number|No\\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\\s*[.):\\-]?\\s*OK|0\\s*[.):\\-]?\\s*Cancel|1\\s*[.):\\-]?\\s*ቀጥል|0\\s*[.):\\-]?\\s*አቋርጥ|1\\s*[.):\\-]?\\s*አዎ|0\\s*[.):\\-]?\\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))"
         ).matcher(text);
         if (m1.find()) {
             String g = sanitizeAccountNamePrefix(m1.group(1));
@@ -2582,7 +2627,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         }
 
         Matcher mCbe847AccDashName = Pattern.compile(
-            "(?is)(?:transfer(?:r?ing)?\\s+to|ወደ|ለ|to)\\s+(?:Bank\\s*Account\\s*(?:Number|No\\.?)?\\s*)?(?=\\d*\\d)\\d{8,18}\\s*[-–—:,]\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\r?\\n|1\\s*[.):\\-]?\\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:cancel|አቋርጥ|ሰርዝ)|Enter|Amount|Birr|ETB|Fee|Service|Charge|ብር|ለ?መላክ|ያረጋግጡ|$))"
+            "(?is)(?:transfer(?:r?ing)?\\s+to|ወደ|ለ|to)\\s+(?:(?:CBE\\s*)?(?:Bank\\s*)?Account\\s*(?:Number|No\\.?)?\\s*[:\\-]?\\s*)?(?=\\d*\\d)\\d{8,18}\\s*(?:[-–—:,(\\[\\s]+)\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\)|\\]|\\r?\\n|1\\s*[.):\\-]?\\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:cancel|አቋርጥ|ሰርዝ)|Enter|Amount|Birr|ETB|Fee|Service|Charge|ብር|ለ?መላክ|ያረጋግጡ|$))"
         ).matcher(text);
         if (mCbe847AccDashName.find()) {
             String g = sanitizeAccountNamePrefix(mCbe847AccDashName.group(1));
@@ -2602,7 +2647,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         }
 
         boolean hasTelebirrConfirm = Pattern.compile(
-            "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s*[-–—:]?\\s*[A-Za-z\\u1200-\\u137F]"
+            "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,16}\\s*[-–—:(]?\\s*[A-Za-z\\u1200-\\u137F]"
         ).matcher(text).find();
 
         boolean isTelebirrMenu = !hasTelebirrConfirm && Pattern.compile(
@@ -2611,7 +2656,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
 
         if (!isTelebirrMenu) {
             Matcher mTelebirr = Pattern.compile(
-                "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,12}\\s*[-–—:]?\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\r?\\n|እባክዎ|ያረጋግጡ|ለ?መላክ|1\\.?\\s*አዎ|0\\.?\\s*ሰርዝ|Please\\s+confirm|1\\.?\\s*Yes|0\\.?\\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))"
+                "(?i)(?:^|\\r?\\n|\\s)(?:ለ|To)\\s+(?:\\+?251|0)?\\d{9,16}\\s*[-–—:(]?\\s*([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\)|\\r?\\n|እባክዎ|ያረጋግጡ|ለ?መላክ|1\\.?\\s*አዎ|0\\.?\\s*ሰርዝ|Please\\s+confirm|1\\.?\\s*Yes|0\\.?\\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|\\d+(?:\\.\\d+)?\\s*(?:ብር|Birr|ETB)|$))"
             ).matcher(text);
             if (mTelebirr.find()) {
                 String g = sanitizeAccountNamePrefix(mTelebirr.group(1));
@@ -2642,7 +2687,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         }
 
         Matcher mMpesaWallet = Pattern.compile(
-            "(?i)\\d+(?:\\.\\d+)?\\s*(?:ብር|Br\\.?|Birr|ETB)\\s+(?:ለ\\s+|ወደ\\s+|to\\s+|for\\s+)(?!\\d+(?:\\s|$))(?!መላክ(?:\\s|$))(?!ማውጣት(?:\\s|$))([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:ይላኩ|ለ?መላክ|ያረጋግጡ|እርግጠኛ|\\(|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|(?:\\+?251|0)\\d{7,12}|send\\b|Fee|Service|Charge|የአገልግሎት|ክፍያ|99\\s*(?:ቀጣይ|Next)|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
+            "(?i)\\d+(?:\\.\\d+)?\\s*(?:ብር|Br\\.?|Birr|ETB)\\s+(?:ለ\\s+|ወደ\\s+|to\\s+|for\\s+)(?!\\d+(?:\\s|$))(?!መላክ(?:\\s|$))(?!ማውጣት(?:\\s|$))([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:ይላኩ|ለ?መላክ|ያረጋግጡ|እርግጠኛ|\\(|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|(?:\\+?251|0)?\\d{7,16}|send\\b|Fee|Service|Charge|የአገልግሎት|ክፍያ|99\\s*(?:ቀጣይ|Next)|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
         ).matcher(text);
         if (mMpesaWallet.find()) {
             String g = sanitizeAccountNamePrefix(mMpesaWallet.group(1));
@@ -2652,7 +2697,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         }
 
         Matcher mCbe847Phone = Pattern.compile(
-            "(?is)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?)?(?:ብር|Br\\.?|Birr|ETB)\\s+(?:ለ|ወደ|to|for)\\s*[:\\-]?\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\(|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|(?:\\+?251|0)\\d{7,12}|tel(?:ephone)?|phone|mobile|Fee|Service|Charge|Commission|Total|የአገልግሎት|ክፍያ|ጠቅላላ|\\d+(?:\\.\\d+)?\\s*(?:ብር|Birr|ETB)|ለ?መላክ|ያረጋግጡ|እርግጠኛ|ይፈልጋሉ|\\?|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
+            "(?is)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?)?(?:ብር|Br\\.?|Birr|ETB)\\s+(?:ለ|ወደ|to|for)\\s*[:\\-]?\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:[,(]|ስ\\.?\\s*ቁ\\.?|ስልክ|ቁጥር|Account|(?:\\+?251|0)?\\d{7,16}|tel(?:ephone)?|phone|mobile|Fee|Service|Charge|Commission|Total|የአገልግሎት|ክፍያ|ጠቅላላ|\\d+(?:\\.\\d+)?\\s*(?:ብር|Birr|ETB)|ለ?መላክ|ያረጋግጡ|እርግጠኛ|ይፈልጋሉ|\\?|1\\s*[.):\\-]?\\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:አቋርጥ|ሰርዝ|cancel)|\\r?\\n|$))"
         ).matcher(text);
         if (mCbe847Phone.find()) {
             String g = sanitizeAccountNamePrefix(mCbe847Phone.group(1));
@@ -2672,7 +2717,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
         }
 
         Matcher mCbe847NameBeforeAmount = Pattern.compile(
-            "(?is)(?:^|\\r?\\n|\\s)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?\\s+)?(?:ለ|ወደ|to|for)\\s*[:\\-]?\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\(\\s*(?:\\+?251|0)?\\d{7,15}\\s*\\)|\\d+(?:\\.\\d+)?\\s*(?:ብር|Br\\.?|Birr|ETB)))"
+            "(?is)(?:^|\\r?\\n|\\s)(?:ገንዘብ\\s*ለመላክ\\s*ያረጋግጡ[^\\r\\n]*?\\s+)?(?:ለ|ወደ|to|for)\\s*[:\\-]?\\s+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'-]{1,80}?)(?=\\s*(?:\\(\\s*(?:\\+?251|0)?\\d{7,16}\\s*\\)|,?\\s*\\d{9,16}\\b|\\d+(?:\\.\\d+)?\\s*(?:ብር|Br\\.?|Birr|ETB)))"
         ).matcher(text);
         if (mCbe847NameBeforeAmount.find()) {
             String g = sanitizeAccountNamePrefix(mCbe847NameBeforeAmount.group(1));

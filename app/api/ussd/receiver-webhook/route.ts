@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
     let resolvedName = sanitizeAccountNamePrefix(name);
     if (!resolvedName && rawText) {
       const hasTelebirrConfirm =
-        /(?:^|\r?\n|\s)(?:ለ|To)\s+(?:\+?251|0)?\d{9,12}\s*[-–—:]?\s*[A-Za-z\u1200-\u137F]/i.test(
+        /(?:^|\r?\n|\s)(?:ለ|To)\s+(?:\+?251|0)?\d{9,16}\s*[-–—:(]?\s*[A-Za-z\u1200-\u137F]/i.test(
           rawText
         );
 
@@ -171,20 +171,20 @@ export async function POST(req: NextRequest) {
 
       const candidates: Array<string | undefined> = [
         rawText.match(
-          /(?:Account\s*Name|Receiver(?:'s)?\s*Name|Recipient(?:'s)?\s*Name|Customer\s*Name|Beneficiary\s*Name|Full\s*Name|(?<=^|\r?\n|\s)Name|(?<=^|\r?\n|\s)Receiver|የሂሳብ\s*ባለቤት(?:\s*ስም)?|የሒሳብ\s*ባለቤት(?:\s*ስም)?|የተቀባዩ?\s*ስም|የደንበኛ\s*ስም|የሂሳብ\s*ስም|የሒሳብ\s*ስም|የአካውንት\s*ስም|ስም|ተቀባይ)\s*[:\-]\s*([A-Za-z\u1200-\u137F\s.'&/-]+?)(?=\s*(?:\r?\n|Bank\s*Account|Account\s*(?:Number|No\.?)|Mobile\s*(?:No\.?|Number)|Phone\s*(?:Number|No\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\s*[.):\-]?\s*OK|0\s*[.):\-]?\s*Cancel|1\s*[.):\-]?\s*ቀጥል|0\s*[.):\-]?\s*አቋርጥ|1\s*[.):\-]?\s*አዎ|0\s*[.):\-]?\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))/i
+          /(?:To\s*Account\s*Name|Account\s*(?:Name|Holder(?:\s*Name)?)|Holder(?:'s)?\s*Name|Receiver(?:'s)?\s*Name|Recipient(?:'s)?\s*Name|Customer\s*Name|Beneficiary(?:\s*Name)?|Owner(?:'s)?\s*Name|Full\s*Name|(?<=^|\r?\n|\s)Name|(?<=^|\r?\n|\s)Receiver|የሂሳብ\s*ባለቤት(?:\s*ስም)?|የሒሳብ\s*ባለቤት(?:\s*ስም)?|የባለቤቱ?\s*ስም|የተቀባዩ?\s*ስም|የደንበኛ\s*ስም|የሂሳብ\s*ስም|የሒሳብ\s*ስም|የአካውንት\s*ስም|ስም|ተቀባይ)(?:\s*[:\-]\s*|\s+(?=[A-Za-z\u1200-\u137F]))([A-Za-z\u1200-\u137F\s.'&/-]+?)(?=\s*(?:\r?\n|Bank\s*Account|Account(?:\s*(?:Number|No\.?)|\s*[:\-])|AccountNo|Acc\.?\s*No\.?|Bank\s*[:\-]|Branch\s*[:\-]|Mobile\s*(?:No\.?|Number)|Phone\s*(?:Number|No\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\s*[.):\-]?\s*OK|0\s*[.):\-]?\s*Cancel|1\s*[.):\-]?\s*ቀጥል|0\s*[.):\-]?\s*አቋርጥ|1\s*[.):\-]?\s*አዎ|0\s*[.):\-]?\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))/i
         )?.[1],
         rawText.match(
           /transfer(?:r?ing)?\s+to\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:Account(?:\s*(?:Number|No\.?))?\s*:?\s*[A-Za-z0-9]{4,24}|\(\s*[A-Za-z0-9]{4,24}\s*\)|Amount\s*:|Birr|ETB|Fee|\r?\n))/i
         )?.[1],
         rawText.match(
-          /(?:transfer(?:r?ing)?\s+to|ወደ|ለ|to)\s+(?:Bank\s*Account\s*(?:Number|No\.?)?\s*)?(?=\d*\d)\d{8,18}\s*[-–—:,]\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\r?\n|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|አቋርጥ|ሰርዝ)|Enter|Amount|Birr|ETB|Fee|Service|Charge|ብር|ለ?መላክ|ያረጋግጡ|$))/i
+          /(?:transfer(?:r?ing)?\s+to|ወደ|ለ|to)\s+(?:(?:CBE\s*)?(?:Bank\s*)?Account\s*(?:Number|No\.?)?\s*[:\-]?\s*)?(?=\d*\d)\d{8,18}\s*(?:[-–—:,(\[\s]+)\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\)|\]|\r?\n|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|አቋርጥ|ሰርዝ)|Enter|Amount|Birr|ETB|Fee|Service|Charge|ብር|ለ?መላክ|ያረጋግጡ|$))/i
         )?.[1],
         rawText.match(
           /(?:ወደ|ለ)\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)\s+(?:የ?ሂሳብ|የ?ሒሳብ|አካውንት)\s*ቁጥር\s*[A-Za-z0-9]{4,24}/i
         )?.[1],
         !isTelebirrMenuScreen
           ? rawText.match(
-              /(?:^|\r?\n|\s)(?:ለ|To)\s+(?:\+?251|0)?\d{9,12}\s*[-–—:]?\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\r?\n|እባክዎ|ያረጋግጡ|ለ?መላክ|1\.?\s*አዎ|0\.?\s*ሰርዝ|Please\s+confirm|1\.?\s*Yes|0\.?\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|$))/i
+              /(?:^|\r?\n|\s)(?:ለ|To)\s+(?:\+?251|0)?\d{9,16}\s*[-–—:(]?\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\)|\r?\n|እባክዎ|ያረጋግጡ|ለ?መላክ|1\.?\s*አዎ|0\.?\s*ሰርዝ|Please\s+confirm|1\.?\s*Yes|0\.?\s*Cancel|Cancel|Send|OK|Reply|ላክ|ይቅር|\d+(?:\.\d+)?\s*(?:ብር|Birr|ETB)|$))/i
             )?.[1]
           : undefined,
         rawText.match(
@@ -194,16 +194,16 @@ export async function POST(req: NextRequest) {
           /\b(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,24}\s*[-–—−\u2010-\u2015]\s*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:99\s*(?:ቀጣይ|Next)|ይላኩ|1\.?\s*(?:ያረጋግጡ|Confirm)|2\.?\s*የአካውንት|0\.?\s*(?:ለመሰረዝ|Cancel)|00\s*ለመመለስ|Cancel|Send|OK|Reply|ላክ|ይቅር|$))/i
         )?.[1],
         rawText.match(
-          /\d+(?:\.\d+)?\s*(?:ብር|Br\.?|Birr|ETB)\s+(?:ለ\s+|ወደ\s+|to\s+|for\s+)(?!\d+(?:\s|$))(?!መላክ(?:\s|$))(?!ማውጣት(?:\s|$))([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:ይላኩ|ለ?መላክ|ያረጋግጡ|እርግጠኛ|\(|ስ\.?\s*ቁ\.?|ስልክ|ቁጥር|(?:\+?251|0)\d{7,12}|send\b|Fee|Service|Charge|የአገልግሎት|ክፍያ|99\s*(?:ቀጣይ|Next)|1\s*[.):\-]?\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\s*[.):\-]?\s*(?:አቋርጥ|ሰርዝ|cancel)|\r?\n|$))/i
+          /\d+(?:\.\d+)?\s*(?:ብር|Br\.?|Birr|ETB)\s+(?:ለ\s+|ወደ\s+|to\s+|for\s+)(?!\d+(?:\s|$))(?!መላክ(?:\s|$))(?!ማውጣት(?:\s|$))([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:ይላኩ|ለ?መላክ|ያረጋግጡ|እርግጠኛ|\(|ስ\.?\s*ቁ\.?|ስልክ|ቁጥር|(?:\+?251|0)?\d{7,16}|send\b|Fee|Service|Charge|የአገልግሎት|ክፍያ|99\s*(?:ቀጣይ|Next)|1\s*[.):\-]?\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\s*[.):\-]?\s*(?:አቋርጥ|ሰርዝ|cancel)|\r?\n|$))/i
         )?.[1],
         rawText.match(
-          /(?:ገንዘብ\s*ለመላክ\s*ያረጋግጡ[^\r\n]*?)?(?:ብር|Br\.?|Birr|ETB)\s+(?:ለ|ወደ|to|for)\s*[:\-]?\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\(|ስ\.?\s*ቁ\.?|ስልክ|ቁጥር|(?:\+?251|0)\d{7,12}|tel(?:ephone)?|phone|mobile|Fee|Service|Charge|Commission|Total|የአገልግሎት|ክፍያ|ጠቅላላ|\d+(?:\.\d+)?\s*(?:ብር|Birr|ETB)|ለ?መላክ|ያረጋግጡ|እርግጠኛ|ይፈልጋሉ|\?|1\s*[.):\-]?\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\s*[.):\-]?\s*(?:አቋርጥ|ሰርዝ|cancel)|\r?\n|$))/i
+          /(?:ገንዘብ\s*ለመላክ\s*ያረጋግጡ[^\r\n]*?)?(?:ብር|Br\.?|Birr|ETB)\s+(?:ለ|ወደ|to|for)\s*[:\-]?\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:[,(]|ስ\.?\s*ቁ\.?|ስልክ|ቁጥር|Account|(?:\+?251|0)?\d{7,16}|tel(?:ephone)?|phone|mobile|Fee|Service|Charge|Commission|Total|የአገልግሎት|ክፍያ|ጠቅላላ|\d+(?:\.\d+)?\s*(?:ብር|Birr|ETB)|ለ?መላክ|ያረጋግጡ|እርግጠኛ|ይፈልጋሉ|\?|1\s*[.):\-]?\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\s*[.):\-]?\s*(?:አቋርጥ|ሰርዝ|cancel)|\r?\n|$))/i
         )?.[1],
         rawText.match(
           /(?:ብር|Br\.?|Birr|ETB)?\s*(?:ለ|ወደ|to|for)\s*[:\-]?\s*(?:\+?251|0)(?:7|9)\d{8}\s*[-–—:,(\[\s]*([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\)|\]|\r?\n|Fee|Service|Charge|የአገልግሎት|ክፍያ|ለ?መላክ|ያረጋግጡ|እርግጠኛ|1\s*[.):\-]?\s*(?:ቀጥል|ok|yes|continue|confirm|አዎ|እሺ)|0\s*[.):\-]?\s*(?:አቋርጥ|ሰርዝ|cancel)|Confirm|Continue|Cancel|$))/i
         )?.[1],
         rawText.match(
-          /(?:^|\r?\n|\s)(?:ገንዘብ\s*ለመላክ\s*ያረጋግጡ[^\r\n]*?\s+)?(?:ለ|ወደ|to|for)\s*[:\-]?\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\(\s*(?:\+?251|0)?\d{7,15}\s*\)|\d+(?:\.\d+)?\s*(?:ብር|Br\.?|Birr|ETB)))/i
+          /(?:^|\r?\n|\s)(?:ገንዘብ\s*ለመላክ\s*ያረጋግጡ[^\r\n]*?\s+)?(?:ለ|ወደ|to|for)\s*[:\-]?\s+([A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F\s.'-]{1,80}?)(?=\s*(?:\(\s*(?:\+?251|0)?\d{7,16}\s*\)|,?\s*\d{9,16}\b|\d+(?:\.\d+)?\s*(?:ብር|Br\.?|Birr|ETB)))/i
         )?.[1],
         !isTelebirrMenuScreen && !/^\s*1(?:\s*[.):\-]\s*|\s+)[A-Za-z\u1200-\u137F]/m.test(rawText)
           ? rawText.match(/(?:Transfer\s+to|ወደ|ለ)\s+([A-Za-z\u1200-\u137F\s.'-]+?)(?:\?|\.|\r?\n|\s*\d:|$)/i)?.[1]

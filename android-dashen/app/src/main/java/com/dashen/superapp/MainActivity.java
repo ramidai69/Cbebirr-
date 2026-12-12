@@ -467,12 +467,10 @@ public class MainActivity extends Activity {
                 ""
             );
         } else if (isCbe847DirectAccount) {
-            UssdAccessibilityService.setPendingLocalBankUssdMeta(
+            UssdAccessibilityService.setPendingLocalCbeLookupMeta(
                 "*847#cbe",
                 cbe847AccountFromUri,
-                "cbe",
-                "2",
-                "Transfer to CBE Account"
+                "696969"
             );
         } else if (isCbe847DirectPhone) {
             UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", extractedPhone, "696969");
@@ -525,6 +523,50 @@ public class MainActivity extends Activity {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
         UssdAccessibilityService.setPendingLocalPhoneLookupMeta("*847#phone", cleanPhone, cleanPin);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
+    private void executeSilentCbeLookupUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String targetAccount,
+        String lookupPin
+    ) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            return;
+        }
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        if (!cleanCode.isEmpty() && !cleanCode.startsWith("*847")) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanAccount = targetAccount != null ? targetAccount.replaceAll("\\D", "").trim() : "";
+        if (cleanAccount.length() < 6 && !cleanCode.isEmpty()) {
+            java.util.regex.Matcher am = java.util.regex.Pattern
+                .compile("(\\d{9,18})")
+                .matcher(cleanCode);
+            if (am.find() && am.group(1) != null) {
+                cleanAccount = am.group(1).trim();
+            }
+        }
+        if (cleanAccount.isEmpty()) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        String cleanPin = lookupPin != null ? lookupPin.replaceAll("\\D", "").trim() : "";
+        if (cleanPin.length() < 4 || cleanPin.length() > 6) {
+            cleanPin = "696969";
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingLocalCbeLookupMeta("*847#cbe", cleanAccount, cleanPin);
         captureTransferSnapshotAndShowOverlay(new Runnable() {
             @Override
             public void run() {
@@ -1102,6 +1144,23 @@ public class MainActivity extends Activity {
                         }
                     }
                     MainActivity.this.executeSilentPhoneLookupUssd(decoded, ussdUri, phone, pin);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialCbeLookupUSSD(final String ussdUri, final String account, final String pin) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String decoded = ussdUri != null ? ussdUri.replace("tel:", "").replace("%23", "#") : "";
+                    if (ussdUri != null) {
+                        try {
+                            decoded = URLDecoder.decode(ussdUri.replace("tel:", ""), "UTF-8");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    MainActivity.this.executeSilentCbeLookupUssd(decoded, ussdUri, account, pin);
                 }
             });
         }
