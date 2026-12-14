@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
-    "build": "NODE_ENV=production next build && node scripts/ci-build-apk.mjs",
+    "build": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=1280' next build && node scripts/ci-build-apk.mjs",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "NODE_OPTIONS='--max-old-space-size=1280' eslint ."
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

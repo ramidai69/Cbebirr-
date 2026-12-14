@@ -175,6 +175,9 @@ const createNextConfig = (phase: string): NextConfig => ({
   },
   transpilePackages: ['motion'],
   experimental: {
+    cpus: 1,
+    webpackBuildWorker: true,
+    webpackMemoryOptimizations: true,
     optimizePackageImports: ['lucide-react', 'motion'],
   },
   webpack: (config, {dev}) => {
