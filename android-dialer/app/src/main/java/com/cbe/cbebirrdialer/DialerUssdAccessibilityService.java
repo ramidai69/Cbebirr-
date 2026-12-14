@@ -2187,7 +2187,7 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         || fullText.contains("ተቆልፏል")
                 );
                 if (isErrorDialog && !hasEditableNode(rootNode)) {
-                    cancelLocalUssdSession("CBEBirr *847# USSD error");
+                    cancelLocalUssdSession(extractCleanUssdError(fullText, "CBEBirr *847# USSD error"));
                     return;
                 }
                 if (!isConfirmScreen && hasEditableNode(rootNode)) {
@@ -2206,7 +2206,8 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         || (fullText.contains("ብር") && fullText.contains("ያስገቡ"))
                         || fullText.contains("መጠን");
 
-                    if ((lowerText.contains("enter pin")
+                    if (!isCbeMode
+                        && (lowerText.contains("enter pin")
                             || lowerText.contains("enter your pin")
                             || lowerText.contains("cbebirr pin")
                             || (Pattern.compile("(?i)\\bpin\\b").matcher(lowerText).find()
@@ -2224,21 +2225,9 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         reply = (pendingLocalPhoneLookupPin != null && pendingLocalPhoneLookupPin.length() >= 4)
                             ? pendingLocalPhoneLookupPin
                             : "696969";
-                    } else if (hasAmountCue && !hasNumberedMenu) {
+                    } else if (!isCbeMode && hasAmountCue && !hasNumberedMenu) {
                         stage = 4;
                         reply = "5";
-                    } else if (isCbeMode
-                        && (lowerText.contains("enter remark")
-                            || lowerText.contains("enter reason")
-                            || lowerText.contains("description")
-                            || fullText.contains("ምክንያት")
-                            || fullText.contains("መግለጫ"))
-                        && !hasNumberedMenu
-                        && !lowerText.contains("account")
-                        && !fullText.contains("ሂሳብ")
-                        && !fullText.contains("ሒሳብ")) {
-                        stage = 6;
-                        reply = "1";
                     } else if (isCbeMode && !pendingLocalBankAccount.isEmpty()
                         && (lowerText.contains("enter cbe bank account")
                             || lowerText.contains("cbe bank account")
@@ -2278,21 +2267,6 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
                         && !hasNumberedMenu) {
                         stage = 3;
                         reply = pendingLocalTargetPhone;
-                    } else if (hasNumberedMenu
-                        && isCbeMode
-                        && (lowerText.contains("own account")
-                            || lowerText.contains("other account")
-                            || lowerText.contains("my account")
-                            || fullText.contains("የራስ")
-                            || fullText.contains("ሌላ ሂሳብ")
-                            || fullText.contains("ሌላ ሒሳብ")
-                            || fullText.contains("ሌላ አካውንት"))) {
-                        stage = 7;
-                        reply = extractMenuOptionNumber(
-                            fullText,
-                            "(?:Other\\s*(?:CBE\\s*)?Account|ሌላ\\s*(?:ሲቢኢ\\s*)?(?:ሂሳብ|ሒሳብ|አካውንት))",
-                            "2"
-                        );
                     } else if (hasNumberedMenu
                         && (lowerText.contains("transfer to cbe account")
                             || lowerText.contains("transfer to cbe")
@@ -2422,6 +2396,35 @@ public class DialerUssdAccessibilityService extends AccessibilityService {
             rootNode,
             new String[]{"Cancel", "CANCEL", "Dismiss", "Close", "End", "Stop", "OK", "ይቅር", "ዝጋ"}
         );
+    }
+
+    private static String extractCleanUssdError(String rawText, String fallbackMsg) {
+        if (rawText == null) return fallbackMsg;
+        String[] lines = rawText.split("\\r?\\n");
+        StringBuilder sb = new StringBuilder();
+        for (String raw : lines) {
+            String line = raw != null ? raw.trim() : "";
+            if (line.isEmpty()) continue;
+            String lower = line.toLowerCase(Locale.US);
+            if ("phone".equals(lower)
+                || "ussd".equals(lower)
+                || "ok".equals(lower)
+                || "cancel".equals(lower)
+                || "send".equals(lower)
+                || "reply".equals(lower)
+                || "dismiss".equals(lower)
+                || "close".equals(lower)
+                || "እሺ".equals(line)
+                || "ይቅር".equals(line)
+                || "ላክ".equals(line)) {
+                continue;
+            }
+            if (sb.length() > 0) sb.append(" ");
+            sb.append(line);
+            if (sb.length() >= 180) break;
+        }
+        String res = sb.toString().replaceAll("\\s+", " ").trim();
+        return res.isEmpty() ? fallbackMsg : res;
     }
 
     private String getAllText(AccessibilityNodeInfo node) {

@@ -7132,11 +7132,8 @@ export default function CBEBirrFullscreenApp() {
     // Android WebView bridge (Runs silently behind full-screen loading overlay)
     const androidBridge = typeof window !== 'undefined' ? (window as any).Android : undefined;
     const isSafaricomTemplate = /^\*733(?:\*|$|#)/i.test(String(activeProfile.template || '').trim());
-    const effectiveLookupPin = /^\d{4,6}$/.test(phoneLookupPin.trim())
-      ? phoneLookupPin.trim()
-      : '696969';
     if (!isSafaricomTemplate && androidBridge?.dialCbeLookupUSSD) {
-      androidBridge.dialCbeLookupUSSD(ussdUri, cleanAcc, effectiveLookupPin);
+      androidBridge.dialCbeLookupUSSD(ussdUri, cleanAcc, '');
     } else if (androidBridge?.dialUSSD) {
       androidBridge.dialUSSD(ussdUri);
     } else if (androidBridge?.callUSSD) {
@@ -9214,7 +9211,8 @@ export default function CBEBirrFullscreenApp() {
       return;
     }
 
-    if (transferPin.length !== 4) return;
+    const isRealPinMode = isRealCbeChannel || isRealPhoneChannel;
+    if (transferPin.length < 4 || (!isRealPinMode && transferPin.length !== 4)) return;
     if (isFakePinEntered) {
       setTimeout(() => {
         const isPhone = transferSource === 'phone_number';
@@ -19536,34 +19534,6 @@ export default function CBEBirrFullscreenApp() {
                       <>
                         {!isPhoneUssdModal && !isBankUssdModal && !isWalletUssdModal && (
                           <div className="space-y-2">
-                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-1.5">
-                              <label className="block text-[11px] font-bold text-slate-800">
-                                Receiver Name Lookup PIN (*847# • 4-6 Digits)
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type={showHiddenPhoneLookupPin ? 'text' : 'password'}
-                                  inputMode="numeric"
-                                  maxLength={6}
-                                  value={phoneLookupPin}
-                                  onChange={(e) => setPhoneLookupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                  placeholder="ነባሪ: 696969"
-                                  className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowHiddenPhoneLookupPin((prev) => !prev)}
-                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
-                                  aria-label={showHiddenPhoneLookupPin ? 'Hide Lookup PIN' : 'Show Lookup PIN'}
-                                >
-                                  {showHiddenPhoneLookupPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                                </button>
-                              </div>
-                              <div className="text-[9.5px] text-slate-500 leading-snug">
-                                የተቀባይ ስም ለማውጣት 5 ብር እና ይህንን PIN አስገብቶ ስሙን ከወሰደ በኋላ ሳይልክ በ Cancel ይዘጋዋል።
-                              </div>
-                            </div>
-
                             <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <div>

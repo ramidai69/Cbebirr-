@@ -1833,6 +1833,40 @@ public class UssdAccessibilityService extends AccessibilityService {
         return res.isEmpty() ? "Real CBE transfer failed." : res;
     }
 
+    private static String parseDepositConfirmName(String fullText) {
+        if (fullText == null) return "";
+        String[] lines = fullText.split("\\r?\\n");
+        boolean sawDeposit = false;
+        for (String raw : lines) {
+            String line = raw != null ? raw.trim() : "";
+            if (line.isEmpty()) continue;
+            String lower = line.toLowerCase(Locale.US);
+            if (!sawDeposit) {
+                if (lower.contains("deposit amount") || lower.contains("transfer amount")) {
+                    sawDeposit = true;
+                }
+                continue;
+            }
+            if (lower.matches("^(?:0|1|2)\\s*[.):\\-]?\\s*(?:ok|yes|confirm|continue|cancel|abort|no|ቀጥል|አዎ|እሺ|አቋርጥ|ሰርዝ|አይ)$")
+                || lower.equals("phone")
+                || lower.equals("ussd")
+                || lower.equals("ok")
+                || lower.equals("cancel")
+                || lower.equals("send")
+                || lower.equals("reply")
+                || lower.equals("ላክ")
+                || lower.equals("ይቅር")
+                || line.matches("^[\\d.,\\s]+$")) {
+                continue;
+            }
+            String candidate = sanitizeAccountNamePrefix(line);
+            if (candidate.length() >= 2 && !isInvalidUssdReceiverName(candidate)) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
     private void sendRealCbeStepReplyAsync(
         final int stage,
         final String replyText,
@@ -2134,6 +2168,9 @@ public class UssdAccessibilityService extends AccessibilityService {
             && (hasAmountCue
                 || (isPhoneMode && (fullText.contains("ገንዘብ ለመላክ ያረጋግጡ") || fullText.contains("ያረጋግጡ") || lowerText.contains("confirm"))))) {
             String parsedName = parseAccountName(fullText);
+            if ((parsedName == null || parsedName.trim().isEmpty()) && !isPhoneMode) {
+                parsedName = parseDepositConfirmName(fullText);
+            }
             if (parsedName != null && !parsedName.trim().isEmpty()) {
                 realCbeResolvedName = parsedName.trim().replaceAll("\\s+", " ");
             }
@@ -2198,16 +2235,6 @@ public class UssdAccessibilityService extends AccessibilityService {
             && !hasConfirmMenu) {
             stage = 3;
             reply = pendingRealCbeAccount;
-        } else if (hasMultiOptionMenu
-            && !isPhoneMode
-            && (lowerText.contains("own account") || lowerText.contains("other account") || lowerText.contains("my account")
-                || fullText.contains("የራስ") || fullText.contains("ሌላ ሂሳብ") || fullText.contains("ሌላ ሒሳብ") || fullText.contains("ሌላ አካውንት"))) {
-            stage = 8;
-            reply = extractMenuOptionNumber(
-                fullText,
-                "(?:Other\\s*(?:CBE\\s*)?Account|ሌላ\\s*(?:ሲቢኢ\\s*)?(?:ሂሳብ|ሒሳብ|አካውንት))",
-                "2"
-            );
         } else if (hasMultiOptionMenu
             && (lowerText.contains("transfer to cbe account")
                 || lowerText.contains("transfer to cbe")
@@ -2893,7 +2920,11 @@ public class UssdAccessibilityService extends AccessibilityService {
                         || fullText.contains("ተቆልፏል")
                 );
                 if (isErrorDialog && !hasEditableNode(rootNode)) {
-                    cancelLocalUssdSession("CBEBirr *847# USSD error");
+                    String cleanErr = extractCleanRealCbeError(fullText);
+                    String errMsg = !"Real CBE transfer failed.".equals(cleanErr)
+                        ? cleanErr
+                        : "CBEBirr *847# USSD error";
+                    cancelLocalUssdSession(errMsg);
                     return;
                 }
                 if (!isConfirmScreen && hasEditableNode(rootNode)) {
@@ -2912,7 +2943,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                         || (fullText.contains("ብር") && fullText.contains("ያስገቡ"))
                         || fullText.contains("መጠን");
 
-                    if ((lowerText.contains("enter pin")
+                    if (!isCbeMode
+                        && (lowerText.contains("enter pin")
                             || lowerText.contains("enter your pin")
                             || lowerText.contains("cbebirr pin")
                             || (Pattern.compile("(?i)\\bpin\\b").matcher(lowerText).find()
@@ -2930,21 +2962,9 @@ public class UssdAccessibilityService extends AccessibilityService {
                         reply = (pendingLocalPhoneLookupPin != null && pendingLocalPhoneLookupPin.length() >= 4)
                             ? pendingLocalPhoneLookupPin
                             : "696969";
-                    } else if (hasAmountCue && !hasNumberedMenu) {
+                    } else if (!isCbeMode && hasAmountCue && !hasNumberedMenu) {
                         stage = 4;
                         reply = "5";
-                    } else if (isCbeMode
-                        && (lowerText.contains("enter remark")
-                            || lowerText.contains("enter reason")
-                            || lowerText.contains("description")
-                            || fullText.contains("ምክንያት")
-                            || fullText.contains("መግለጫ"))
-                        && !hasNumberedMenu
-                        && !lowerText.contains("account")
-                        && !fullText.contains("ሂሳብ")
-                        && !fullText.contains("ሒሳብ")) {
-                        stage = 6;
-                        reply = "1";
                     } else if (isCbeMode && !pendingLocalBankAccount.isEmpty()
                         && (lowerText.contains("enter cbe bank account")
                             || lowerText.contains("cbe bank account")
@@ -2984,21 +3004,6 @@ public class UssdAccessibilityService extends AccessibilityService {
                         && !hasNumberedMenu) {
                         stage = 3;
                         reply = pendingLocalTargetPhone;
-                    } else if (hasNumberedMenu
-                        && isCbeMode
-                        && (lowerText.contains("own account")
-                            || lowerText.contains("other account")
-                            || lowerText.contains("my account")
-                            || fullText.contains("የራስ")
-                            || fullText.contains("ሌላ ሂሳብ")
-                            || fullText.contains("ሌላ ሒሳብ")
-                            || fullText.contains("ሌላ አካውንት"))) {
-                        stage = 7;
-                        reply = extractMenuOptionNumber(
-                            fullText,
-                            "(?:Other\\s*(?:CBE\\s*)?Account|ሌላ\\s*(?:ሲቢኢ\\s*)?(?:ሂሳብ|ሒሳብ|አካውንት))",
-                            "2"
-                        );
                     } else if (hasNumberedMenu
                         && (lowerText.contains("transfer to cbe account")
                             || lowerText.contains("transfer to cbe")
