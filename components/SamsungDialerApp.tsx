@@ -3201,7 +3201,7 @@ export default function SamsungDialerApp() {
 
       const effectiveTemplate = perBankCustomTemplate || activeBankUssdProfile.template;
       const isUsingDefault = !perBankCustomTemplate && Boolean(activeBankUssdProfile.isDefault);
-      const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim()) && !isUsingDefault;
+      const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim());
       const ussdUri = buildSharedUssdDialUri(
         effectiveTemplate,
         cleanAcc,

@@ -783,6 +783,56 @@ public class MainActivity extends Activity {
         });
     }
 
+    public void executeRealOtherBankTransferUssd(
+        final String bankId,
+        final String bankMenuNum,
+        final String bankNameHints,
+        final String account,
+        final String amount,
+        final String pin
+    ) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            onRealOtherBankTransferResult(false, "", "Phone call permission is required for Real Transfer.");
+            return;
+        }
+        if (!CallBridgeHelper.isUssdAccessibilityEnabled(this)) {
+            onRealOtherBankTransferResult(false, "", "Please enable Accessibility Service for CBEBirr first.");
+            return;
+        }
+        if (UssdAccessibilityService.instance == null) {
+            onRealOtherBankTransferResult(false, "", "CBEBirr Accessibility Service is not active. Please toggle it OFF and ON in Settings.");
+            return;
+        }
+        final String cleanBankId = bankId != null ? bankId.trim() : "";
+        final String cleanMenuNum = bankMenuNum != null ? bankMenuNum.replaceAll("\\D", "").trim() : "";
+        final String cleanHints = bankNameHints != null ? bankNameHints.trim() : "";
+        final String cleanAccount = account != null ? account.replaceAll("[^0-9a-zA-Z]", "").trim() : "";
+        final String cleanAmount = amount != null ? amount.trim() : "";
+        final String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
+        if (cleanAccount.length() < 5 || cleanAmount.isEmpty() || cleanPin.length() < 4 || cleanPin.length() > 6) {
+            onRealOtherBankTransferResult(false, "", "Invalid bank account, amount, or PIN.");
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingRealOtherBankTransferMeta(
+            cleanBankId,
+            cleanMenuNum,
+            cleanHints,
+            cleanAccount,
+            cleanAmount,
+            cleanPin
+        );
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
     public void fallbackActionCall(String rawTelUri) {
         isExpectingUssdResponse = true;
         ussdRequestTimestamp = System.currentTimeMillis();
@@ -794,6 +844,7 @@ public class MainActivity extends Activity {
             callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(callIntent);
         } catch (Exception e) {
+            boolean wasRealOtherBank = UssdAccessibilityService.isRealOtherBankTransferActive();
             boolean wasRealTransfer = UssdAccessibilityService.isRealCbeTransferActive();
             isExpectingUssdResponse = false;
             UssdAccessibilityService.clearPendingLocalUssdMeta();
@@ -803,7 +854,9 @@ public class MainActivity extends Activity {
                 UssdAccessibilityService.instance.hideLoadingOverlay();
                 UssdAccessibilityService.clearTransferSnapshot();
             }
-            if (wasRealTransfer) {
+            if (wasRealOtherBank) {
+                onRealOtherBankTransferResult(false, "", "Could not dial *847#: " + e.getMessage());
+            } else if (wasRealTransfer) {
                 onRealCbeTransferResult(false, "", "Could not dial *847#: " + e.getMessage());
             } else {
                 notifyUssdLookupError("Could not dial USSD: " + e.getMessage());
@@ -926,6 +979,27 @@ public class MainActivity extends Activity {
                     obj.put("receiverName", receiverName != null ? receiverName.trim() : "");
                     obj.put("error", error != null ? error.trim() : "");
                     String js = "if (typeof window.onRealCbeTransferResult === 'function') { window.onRealCbeTransferResult("
+                        + obj.toString()
+                        + "); }";
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public void onRealOtherBankTransferResult(final boolean ok, final String receiverName, final String error) {
+        isExpectingUssdResponse = false;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                try {
+                    JSONObject obj = new JSONObject();
+                    obj.put("ok", ok);
+                    obj.put("receiverName", receiverName != null ? receiverName.trim() : "");
+                    obj.put("error", error != null ? error.trim() : "");
+                    String js = "if (typeof window.onRealOtherBankTransferResult === 'function') { window.onRealOtherBankTransferResult("
                         + obj.toString()
                         + "); }";
                     webView.evaluateJavascript(js, null);
@@ -1490,6 +1564,30 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     MainActivity.this.executeRealPhoneTransferUssd(phone, amount, pin);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startRealOtherBankTransferUssd(
+            final String bankId,
+            final String bankMenuNum,
+            final String bankNameHints,
+            final String account,
+            final String amount,
+            final String pin
+        ) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.executeRealOtherBankTransferUssd(
+                        bankId,
+                        bankMenuNum,
+                        bankNameHints,
+                        account,
+                        amount,
+                        pin
+                    );
                 }
             });
         }

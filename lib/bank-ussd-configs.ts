@@ -63,14 +63,14 @@ export const DEFAULT_BANK_USSD_PROFILE_CFG: UssdProfileItem = {
   id: 'ussd-default-bank',
   label: 'Safaricom M-PESA Per-Bank (*733#)',
   template: '*733*3*1*{bankMenu}*{account}*5#',
-  isDefault: true,
+  isDefault: false,
 };
 
 export const CBEBIRR_BANK_USSD_PROFILE_CFG: UssdProfileItem = {
   id: 'ussd-cbebirr-bank',
   label: 'CBEBirr Per-Bank (*847#)',
   template: '*847*1*4*{bankMenuPath}*{account}#',
-  isDefault: false,
+  isDefault: true,
 };
 
 export const BANK_USSD_CONFIGS: BankUssdConfig[] = [
@@ -584,6 +584,24 @@ export const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     defaultTemplate: '*847*1*4*8*7*7*7*3*{account}#',
   },
   {
+    bankId: 'shabelle',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ሸበሌ ባንክ',
+    nameHints: 'shabelle|shebelle|ሸበሌ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*4',
+    cbe847NameHints: 'shabelle|shebelle|ሸበሌ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*4*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*4*{account}#',
+  },
+  {
     bankId: 'omo',
     mpesaSupported: false,
     mpesaMenuNumber: 0,
@@ -684,10 +702,13 @@ export function buildSharedUssdDialUri(
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
-      const tpl = bankCfg?.defaultTemplate || '*733*3*1*2*{account}*5#';
+      const menuVal847 = String(bankCfg?.cbe847MenuNumber || 5);
+      const path847 = bankCfg?.cbe847MenuPath || menuVal847;
+      const tpl = bankCfg?.cbe847DefaultTemplate || '*847*1*4*{bankMenuPath}*{account}#';
       const resolved = tpl
-        .replace(/\{account\}/gi, cleanTarget)
-        .replace(/\{bankMenu\}/gi, String(bankCfg?.mpesaMenuNumber || 2));
+        .replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, path847)
+        .replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal847)
+        .replace(/\{account\}/gi, cleanTarget);
       return `tel:${resolved.replace(/#/g, '%23')}`;
     }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';
@@ -705,10 +726,13 @@ export function buildSharedUssdDialUri(
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
-      const tpl = bankCfg?.defaultTemplate || '*733*3*1*2*{account}*5#';
+      const menuVal847 = String(bankCfg?.cbe847MenuNumber || 5);
+      const path847 = bankCfg?.cbe847MenuPath || menuVal847;
+      const tpl = bankCfg?.cbe847DefaultTemplate || '*847*1*4*{bankMenuPath}*{account}#';
       const resolved = tpl
-        .replace(/\{account\}/gi, cleanTarget)
-        .replace(/\{bankMenu\}/gi, String(bankCfg?.mpesaMenuNumber || 2));
+        .replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, path847)
+        .replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal847)
+        .replace(/\{account\}/gi, cleanTarget);
       return `tel:${resolved.replace(/#/g, '%23')}`;
     }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';

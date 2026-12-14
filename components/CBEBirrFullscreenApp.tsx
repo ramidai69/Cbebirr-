@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Bell, Download, Share2, Printer, Search, Trash2, Edit2, Plus, User, ChevronRight, Receipt, MapPin, Phone, PhoneCall, PhoneIncoming, PhoneOff, HelpCircle, Fingerprint, WifiOff, CheckCircle2, MessageSquare, Radio, RefreshCw, Send, Settings, Check, Copy, X, Lock, Crosshair, Mic, MicOff, Monitor, Power, ShieldCheck, SwitchCamera, Video, VideoOff, Volume2, VolumeX, Eye, EyeOff, Landmark } from 'lucide-react';
 import { domToPng } from 'modern-screenshot';
 import CBEAuthenticSpinner from './CBEAuthenticSpinner';
 import CBETransferLoadingBox from './CBETransferLoadingBox';
@@ -191,6 +191,16 @@ function sanitizeResolvedReceiverName(raw: string): string {
     lower === 'bank' ||
     lower === 'wallet' ||
     lower.includes('bank account') ||
+    lower.includes('bank transfer') ||
+    lower.includes('wallet transfer') ||
+    lower.includes('transfer pin') ||
+    lower.includes('proceed to') ||
+    lower.includes('add reason') ||
+    lower.includes('cbebirr plus') ||
+    lower.includes('login authentication') ||
+    lower.includes('select bank') ||
+    lower.includes('select wallet') ||
+    /(?:^|\s)recent(?:\s|$)/.test(lower) ||
     lower.includes('accountname') ||
     lower.includes('account name') ||
     lower.includes('account number') ||
@@ -259,14 +269,14 @@ const DEFAULT_BANK_USSD_PROFILE: UssdProfile = {
   id: 'ussd-default-bank',
   label: 'Safaricom M-PESA Per-Bank (*733#)',
   template: '*733*3*1*{bankMenu}*{account}*5#',
-  isDefault: true,
+  isDefault: false,
 };
 
 const CBEBIRR_BANK_USSD_PROFILE: UssdProfile = {
   id: 'ussd-cbebirr-bank',
   label: 'CBEBirr Per-Bank (*847#)',
   template: '*847*1*4*{bankMenuPath}*{account}#',
-  isDefault: false,
+  isDefault: true,
 };
 
 export interface BankUssdConfig {
@@ -799,6 +809,24 @@ const BANK_USSD_CONFIGS: BankUssdConfig[] = [
     defaultTemplate: '*847*1*4*8*7*7*7*3*{account}#',
   },
   {
+    bankId: 'shabelle',
+    mpesaSupported: false,
+    mpesaMenuNumber: 0,
+    mpesaPage: 0,
+    amharicName: 'ሸበሌ ባንክ',
+    nameHints: 'shabelle|shebelle|ሸበሌ',
+    cbe847Supported: true,
+    cbe847MenuNumber: 4,
+    cbe847Page: 5,
+    cbe847MenuPath: '8*7*7*7*4',
+    cbe847NameHints: 'shabelle|shebelle|ሸበሌ',
+    cbe847DefaultTemplate: '*847*1*4*8*7*7*7*4*{account}#',
+    minAccountLength: 8,
+    maxAccountLength: 16,
+    sampleAccount: '1000123456789',
+    defaultTemplate: '*847*1*4*8*7*7*7*4*{account}#',
+  },
+  {
     bankId: 'omo',
     mpesaSupported: false,
     mpesaMenuNumber: 0,
@@ -844,10 +872,13 @@ function buildUssdDialUri(
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
-      const tpl = bankCfg?.defaultTemplate || '*733*3*1*2*{account}*5#';
+      const menuVal847 = String(bankCfg?.cbe847MenuNumber || 5);
+      const path847 = bankCfg?.cbe847MenuPath || menuVal847;
+      const tpl = bankCfg?.cbe847DefaultTemplate || '*847*1*4*{bankMenuPath}*{account}#';
       const resolved = tpl
-        .replace(/\{account\}/gi, cleanTarget)
-        .replace(/\{bankMenu\}/gi, String(bankCfg?.mpesaMenuNumber || 2));
+        .replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, path847)
+        .replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal847)
+        .replace(/\{account\}/gi, cleanTarget);
       return `tel:${resolved.replace(/#/g, '%23')}`;
     }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';
@@ -865,10 +896,13 @@ function buildUssdDialUri(
       return `tel:*127*2*1*1*${cleanTarget}%23`;
     }
     if (mode === 'other_banks') {
-      const tpl = bankCfg?.defaultTemplate || '*733*3*1*2*{account}*5#';
+      const menuVal847 = String(bankCfg?.cbe847MenuNumber || 5);
+      const path847 = bankCfg?.cbe847MenuPath || menuVal847;
+      const tpl = bankCfg?.cbe847DefaultTemplate || '*847*1*4*{bankMenuPath}*{account}#';
       const resolved = tpl
-        .replace(/\{account\}/gi, cleanTarget)
-        .replace(/\{bankMenu\}/gi, String(bankCfg?.mpesaMenuNumber || 2));
+        .replace(/\{bankMenuPath\}|\[bankMenuPath\]/gi, path847)
+        .replace(/\{bankMenu\}|\[bankMenu\]|\{menu\}/gi, menuVal847)
+        .replace(/\{account\}/gi, cleanTarget);
       return `tel:${resolved.replace(/#/g, '%23')}`;
     }
     const prefix = mode === 'phone_number' ? '*847*1*1*' : '*847*1*2*';
@@ -1012,6 +1046,7 @@ const ALL_BANKS: BankItem[] = [
   { id: 'oromia', name: 'Oromia Bank', image: '/assets/banks/bank_oromia.png' },
   { id: 'rammis', name: 'Rammis Bank', image: '/assets/banks/bank_rammis.png' },
   { id: 'sahal', name: 'Sahal Bank', image: '/assets/banks/bank_sahal.png' },
+  { id: 'shabelle', name: 'Shabelle Bank', image: '' },
   { id: 'sidama', name: 'Sidama Bank', image: '/assets/banks/bank_sidama.png' },
   { id: 'siinqee', name: 'Siinqee Bank', image: '/assets/banks/bank_siinqee.png' },
   { id: 'siket', name: 'Siket Bank', image: '/assets/banks/bank_siket.png' },
@@ -1614,8 +1649,8 @@ export default function CBEBirrFullscreenApp() {
     activePhoneUssdId: DEFAULT_PHONE_USSD_PROFILE.id,
     walletUssdProfilesJson: JSON.stringify([DEFAULT_WALLET_USSD_PROFILE]),
     activeWalletUssdId: DEFAULT_WALLET_USSD_PROFILE.id,
-    bankUssdProfilesJson: JSON.stringify([DEFAULT_BANK_USSD_PROFILE, CBEBIRR_BANK_USSD_PROFILE]),
-    activeBankUssdId: DEFAULT_BANK_USSD_PROFILE.id,
+    bankUssdProfilesJson: JSON.stringify([CBEBIRR_BANK_USSD_PROFILE, DEFAULT_BANK_USSD_PROFILE]),
+    activeBankUssdId: CBEBIRR_BANK_USSD_PROFILE.id,
     bankCustomUssdMapJson: '{}',
   });
   const suppressNextTelemetryPushUntilMsRef = useRef<number>(0);
@@ -4667,10 +4702,10 @@ export default function CBEBirrFullscreenApp() {
   ]);
   const [activeWalletUssdId, setActiveWalletUssdId] = useState<string>(DEFAULT_WALLET_USSD_PROFILE.id);
   const [bankUssdProfiles, setBankUssdProfiles] = useState<UssdProfile[]>([
-    DEFAULT_BANK_USSD_PROFILE,
     CBEBIRR_BANK_USSD_PROFILE,
+    DEFAULT_BANK_USSD_PROFILE,
   ]);
-  const [activeBankUssdId, setActiveBankUssdId] = useState<string>(DEFAULT_BANK_USSD_PROFILE.id);
+  const [activeBankUssdId, setActiveBankUssdId] = useState<string>(CBEBIRR_BANK_USSD_PROFILE.id);
   const [bankCustomUssdMap, setBankCustomUssdMap] = useState<Record<string, string>>({});
   const [bankUssdListPreviewTab, setBankUssdListPreviewTab] = useState<'847' | '733'>('847');
   const [hiddenUssdTarget, setHiddenUssdTarget] = useState<'cbe_account' | 'phone_number' | 'other_banks' | 'other_wallets'>('cbe_account');
@@ -4687,10 +4722,13 @@ export default function CBEBirrFullscreenApp() {
   const [phoneLookupPin, setPhoneLookupPin] = useState<string>('696969');
   const [realPhoneTransferEnabled, setRealPhoneTransferEnabled] = useState<boolean>(true);
   const [realPhoneTransferPin, setRealPhoneTransferPin] = useState<string>('696969');
+  const [realBankTransferEnabled, setRealBankTransferEnabled] = useState<boolean>(true);
+  const [realBankTransferPin, setRealBankTransferPin] = useState<string>('696969');
   const [showHiddenFakePin, setShowHiddenFakePin] = useState<boolean>(false);
   const [showHiddenRealCbePin, setShowHiddenRealCbePin] = useState<boolean>(false);
   const [showHiddenPhoneLookupPin, setShowHiddenPhoneLookupPin] = useState<boolean>(false);
   const [showHiddenRealPhonePin, setShowHiddenRealPhonePin] = useState<boolean>(false);
+  const [showHiddenRealBankPin, setShowHiddenRealBankPin] = useState<boolean>(false);
   const hiddenUssdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
   const pendingRealTransferRef = useRef<{
@@ -4700,8 +4738,17 @@ export default function CBEBirrFullscreenApp() {
     amount: number;
     reason: string;
   } | null>(null);
+  const pendingRealOtherBankTransferRef = useRef<{
+    bankId: string;
+    bankName: string;
+    account: string;
+    receiverName: string;
+    amount: number;
+    reason: string;
+  } | null>(null);
   const savedAccountReceiversRef = useRef<SavedReceiver[]>([]);
   const savedPhoneReceiversRef = useRef<SavedReceiver[]>([]);
+  const savedBankReceiversRef = useRef<SavedBankReceiver[]>([]);
 
   useEffect(() => {
     profileSyncRef.current = {
@@ -5752,6 +5799,14 @@ export default function CBEBirrFullscreenApp() {
           const nextLookupPin = /^\d{6}$/.test(cleanLookupPin) ? cleanLookupPin : '696969';
           localStorage.setItem('cbebirr_phone_lookup_pin', nextLookupPin);
           setPhoneLookupPin(nextLookupPin);
+
+          const storedRealBankEnabled = localStorage.getItem('cbebirr_real_other_bank_transfer_enabled');
+          setRealBankTransferEnabled(storedRealBankEnabled !== '0');
+          const storedRealBankPin = localStorage.getItem('cbebirr_real_other_bank_transfer_pin');
+          const cleanRealBankPin = storedRealBankPin ? storedRealBankPin.trim() : '';
+          const nextRealBankPin = /^\d{4,6}$/.test(cleanRealBankPin) ? cleanRealBankPin : '696969';
+          localStorage.setItem('cbebirr_real_other_bank_transfer_pin', nextRealBankPin);
+          setRealBankTransferPin(nextRealBankPin);
         } else {
           const storedRealCbeEnabled = localStorage.getItem('cbebirr_real_transfer_enabled');
           setRealCbeTransferEnabled(storedRealCbeEnabled !== '0');
@@ -5774,6 +5829,14 @@ export default function CBEBirrFullscreenApp() {
             setPhoneLookupPin(storedPhoneLookupPin.trim());
           } else {
             setPhoneLookupPin('696969');
+          }
+          const storedRealBankEnabled = localStorage.getItem('cbebirr_real_other_bank_transfer_enabled');
+          setRealBankTransferEnabled(storedRealBankEnabled !== '0');
+          const storedRealBankPin = localStorage.getItem('cbebirr_real_other_bank_transfer_pin');
+          if (storedRealBankPin && /^\d{4,6}$/.test(storedRealBankPin.trim())) {
+            setRealBankTransferPin(storedRealBankPin.trim());
+          } else {
+            setRealBankTransferPin('696969');
           }
         }
 
@@ -5833,28 +5896,32 @@ export default function CBEBirrFullscreenApp() {
         }
 
         let loadedBankUssdList: UssdProfile[] = [
-          DEFAULT_BANK_USSD_PROFILE,
           CBEBIRR_BANK_USSD_PROFILE,
+          DEFAULT_BANK_USSD_PROFILE,
         ];
         const storedBankUssdProfiles = localStorage.getItem('cbebirr_bank_ussd_profiles');
         const cbe847BankSeededFlag = localStorage.getItem('cbebirr_cbebirr_bank_ussd_seeded') === '1';
         if (storedBankUssdProfiles) {
           const parsedBankProfiles = JSON.parse(storedBankUssdProfiles);
           if (Array.isArray(parsedBankProfiles) && parsedBankProfiles.length > 0) {
-            const hasDefault = parsedBankProfiles.some((p: UssdProfile) => p.id === DEFAULT_BANK_USSD_PROFILE.id);
-            loadedBankUssdList = hasDefault
-              ? parsedBankProfiles.map((p: UssdProfile) =>
-                  p.id === DEFAULT_BANK_USSD_PROFILE.id ? DEFAULT_BANK_USSD_PROFILE : p
-                )
-              : [DEFAULT_BANK_USSD_PROFILE, ...parsedBankProfiles];
+            loadedBankUssdList = parsedBankProfiles.map((p: UssdProfile) =>
+              p.id === CBEBIRR_BANK_USSD_PROFILE.id
+                ? CBEBIRR_BANK_USSD_PROFILE
+                : p.id === DEFAULT_BANK_USSD_PROFILE.id
+                  ? DEFAULT_BANK_USSD_PROFILE
+                  : p
+            );
+            if (!loadedBankUssdList.some((p: UssdProfile) => p.id === DEFAULT_BANK_USSD_PROFILE.id)) {
+              loadedBankUssdList = [...loadedBankUssdList, DEFAULT_BANK_USSD_PROFILE];
+            }
             const hasCbe847Bank = loadedBankUssdList.some(
-              (p: UssdProfile) =>
-                p.id === CBEBIRR_BANK_USSD_PROFILE.id ||
-                String(p.template || '').replace(/\s+/g, '').startsWith('*847')
+              (p: UssdProfile) => p.id === CBEBIRR_BANK_USSD_PROFILE.id
             );
             if (!hasCbe847Bank && !cbe847BankSeededFlag) {
-              loadedBankUssdList = [...loadedBankUssdList, CBEBIRR_BANK_USSD_PROFILE];
+              loadedBankUssdList = [CBEBIRR_BANK_USSD_PROFILE, ...loadedBankUssdList];
               localStorage.setItem('cbebirr_cbebirr_bank_ussd_seeded', '1');
+            } else if (!hasCbe847Bank) {
+              loadedBankUssdList = [CBEBIRR_BANK_USSD_PROFILE, ...loadedBankUssdList];
             }
             setBankUssdProfiles(loadedBankUssdList);
           }
@@ -5862,9 +5929,21 @@ export default function CBEBirrFullscreenApp() {
           localStorage.setItem('cbebirr_cbebirr_bank_ussd_seeded', '1');
           setBankUssdProfiles(loadedBankUssdList);
         }
+        const bank847DefaultMigrated = localStorage.getItem('cbebirr_bank_847_default_v1_migrated') === '1';
         const storedActiveBankUssd = localStorage.getItem('cbebirr_active_bank_ussd_id');
-        if (storedActiveBankUssd && loadedBankUssdList.some((p) => p.id === storedActiveBankUssd)) {
+        if (!bank847DefaultMigrated) {
+          localStorage.setItem('cbebirr_bank_847_default_v1_migrated', '1');
+          if (!storedActiveBankUssd || storedActiveBankUssd === DEFAULT_BANK_USSD_PROFILE.id) {
+            setActiveBankUssdId(CBEBIRR_BANK_USSD_PROFILE.id);
+          } else if (loadedBankUssdList.some((p) => p.id === storedActiveBankUssd)) {
+            setActiveBankUssdId(storedActiveBankUssd);
+          } else {
+            setActiveBankUssdId(CBEBIRR_BANK_USSD_PROFILE.id);
+          }
+        } else if (storedActiveBankUssd && loadedBankUssdList.some((p) => p.id === storedActiveBankUssd)) {
           setActiveBankUssdId(storedActiveBankUssd);
+        } else {
+          setActiveBankUssdId(CBEBIRR_BANK_USSD_PROFILE.id);
         }
         const storedBankCustomMap = localStorage.getItem('cbebirr_bank_custom_ussd_map');
         if (storedBankCustomMap) {
@@ -6220,6 +6299,8 @@ export default function CBEBirrFullscreenApp() {
       localStorage.setItem('cbebirr_phone_lookup_pin', phoneLookupPin);
       localStorage.setItem('cbebirr_real_phone_transfer_enabled', realPhoneTransferEnabled ? '1' : '0');
       localStorage.setItem('cbebirr_real_phone_transfer_pin', realPhoneTransferPin);
+      localStorage.setItem('cbebirr_real_other_bank_transfer_enabled', realBankTransferEnabled ? '1' : '0');
+      localStorage.setItem('cbebirr_real_other_bank_transfer_pin', realBankTransferPin);
     } catch {
       // ignore
     }
@@ -6230,6 +6311,8 @@ export default function CBEBirrFullscreenApp() {
     phoneLookupPin,
     realPhoneTransferEnabled,
     realPhoneTransferPin,
+    realBankTransferEnabled,
+    realBankTransferPin,
     isStorageHydrated,
   ]);
 
@@ -6240,6 +6323,10 @@ export default function CBEBirrFullscreenApp() {
   useEffect(() => {
     savedPhoneReceiversRef.current = savedPhoneReceivers;
   }, [savedPhoneReceivers]);
+
+  useEffect(() => {
+    savedBankReceiversRef.current = savedBankReceivers;
+  }, [savedBankReceivers]);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -7231,7 +7318,7 @@ export default function CBEBirrFullscreenApp() {
     return true;
   };
 
-  // Step 16 (Transfer Other Bank) Independent Per-Bank M-PESA (*733#) USSD Dialer Execution
+  // Step 16 (Transfer Other Bank) Independent Per-Bank CBEBirr (*847#) / M-PESA (*733#) USSD Dialer Execution
   const triggerBankUssdDialer = (targetBank: BankItem, targetAccount: string, targetAmount: string) => {
     const cleanAcc = targetAccount.replace(/[^0-9a-zA-Z]/g, '');
     const bankCfg = BANK_USSD_CONFIG_MAP[targetBank.id];
@@ -7239,7 +7326,7 @@ export default function CBEBirrFullscreenApp() {
     const activeProfile =
       bankUssdProfiles.find((p) => p.id === activeBankUssdId) ||
       bankUssdProfiles[0] ||
-      DEFAULT_BANK_USSD_PROFILE;
+      CBEBIRR_BANK_USSD_PROFILE;
 
     const minLen = bankCfg?.minAccountLength ?? 6;
     if (cleanAcc.length < minLen) {
@@ -7250,7 +7337,7 @@ export default function CBEBirrFullscreenApp() {
     const cleanAmt = targetAmount.replace(/[^0-9.]/g, '');
     const effectiveTemplate = perBankCustomTemplate || activeProfile.template;
     const isUsingDefault = !perBankCustomTemplate && Boolean(activeProfile.isDefault);
-    const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim()) && !isUsingDefault;
+    const isCbe847Dial = /^\*847(?:\*|$|#)/i.test(effectiveTemplate.trim());
     const ussdUri = buildUssdDialUri(
       effectiveTemplate,
       cleanAcc,
@@ -7604,12 +7691,13 @@ export default function CBEBirrFullscreenApp() {
     const activeProfile =
       bankUssdProfiles.find((p) => p.id === activeBankUssdId) ||
       bankUssdProfiles[0] ||
-      DEFAULT_BANK_USSD_PROFILE;
+      CBEBIRR_BANK_USSD_PROFILE;
     const activeTplTrimmed = (activeProfile.template || '').trim();
     const isCbe847Active = !perBankCustomTemplate && /^\*847(?:\*|$|#)/i.test(activeTplTrimmed);
     const hasCustomGlobal =
       !activeProfile.isDefault &&
       activeProfile.id !== CBEBIRR_BANK_USSD_PROFILE.id &&
+      activeProfile.id !== DEFAULT_BANK_USSD_PROFILE.id &&
       Boolean(activeTplTrimmed);
     const hasLookupSupport = perBankCustomTemplate
       ? true
@@ -8797,7 +8885,8 @@ export default function CBEBirrFullscreenApp() {
   const handleTransferKeypadClick = (val: string) => {
     const isRealPinMode =
       (realCbeTransferEnabled && transferSource === 'cbe_account') ||
-      (realPhoneTransferEnabled && transferSource === 'phone_number');
+      (realPhoneTransferEnabled && transferSource === 'phone_number') ||
+      (realBankTransferEnabled && transferSource === 'other_banks');
     const maxLen = isRealPinMode ? 6 : 4;
     if (transferPin.length < maxLen) {
       setTransferPin((prev) => prev + val);
@@ -9048,10 +9137,200 @@ export default function CBEBirrFullscreenApp() {
     setCurrentStep(8);
   };
 
+  const commitRealOtherBankTransferSuccess = (params: {
+    bankId: string;
+    bankName: string;
+    account: string;
+    receiverName: string;
+    amount: number;
+    reason: string;
+  }) => {
+    const cur = profileSyncRef.current;
+    const amt = params.amount > 0 ? params.amount : 10;
+    const feeInfo = calculateTransferFees(amt);
+    const totalDeducted = feeInfo.totalDeductions;
+    setTransactionServiceCharge(feeInfo.serviceCharge);
+    setTransactionVat(feeInfo.taxAmount);
+    setTransactionTotalCharges(feeInfo.totalCharges);
+    setTransactionTotalDeductions(totalDeducted);
+
+    const newBal = Math.max(0, Math.round((cur.balance - totalDeducted) * 100) / 100);
+    setBalance(newBal);
+    const newRef = generateTxRef();
+    setTransactionRef(newRef);
+
+    const now = new Date();
+    const hours = now.getHours();
+    const minutes = now.getMinutes().toString().padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    const formattedHours = (hours % 12 || 12).toString();
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const formattedDate = `${now.getDate()} ${MONTHS[now.getMonth()]} ${yyyy} ${formattedHours}:${minutes} ${ampm}`;
+    const isoDate = `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+    setTransactionDate(formattedDate);
+    setTransactionIsoDate(isoDate);
+
+    const activeAccount = params.account || '';
+    const activeReceiverName = sanitizeResolvedReceiverName(params.receiverName || '');
+    if (activeReceiverName) {
+      setBankReceiverName(activeReceiverName);
+    }
+    const activeDestBank = params.bankName || 'Other Bank';
+    const activeCreditAccountType = activeDestBank;
+    const activeReasonText = params.reason || 'Customer transfer to other banks via IPS';
+
+    const newTx: TransactionItem = {
+      id: `tx-${Date.now()}`,
+      title: 'Bank Transfer',
+      date: isoDate,
+      amount: amt.toFixed(2),
+      type: 'debit',
+      ref: newRef,
+      account: activeAccount,
+      receiverName: activeReceiverName,
+      orderId: newRef,
+      status: 'Completed',
+      debitAccountType: 'Customer E-money Account',
+      creditAccountType: activeCreditAccountType,
+      bank: activeDestBank,
+      reason: activeReasonText,
+      serviceCharge: feeInfo.serviceCharge.toString(),
+      vat: feeInfo.taxAmount.toString(),
+      totalCharges: feeInfo.totalCharges.toString(),
+      totalPaidAmount: totalDeducted.toFixed(2),
+    };
+    setTransactions((prev) => [newTx, ...prev]);
+    setSelectedTx(newTx);
+
+    const recentNorm = activeAccount.replace(/\s+/g, '').trim();
+    if (recentNorm) {
+      const unDismissKey = `bank:${recentNorm}`;
+      setDismissedRecentKeys((prev) =>
+        prev.includes(unDismissKey) ? prev.filter((k) => k !== unDismissKey) : prev
+      );
+    }
+
+    const transferReceiptObj = {
+      ref: newRef,
+      amt: amt.toFixed(2),
+      date: isoDate,
+      rec: activeAccount,
+      name: activeReceiverName,
+      user: cur.userName || 'CBEBirr Customer',
+      acc: cur.userAccount || cur.phoneNumber || '',
+      reason: activeReasonText,
+      bank: activeDestBank,
+      creditAccountType: activeCreditAccountType,
+      status: 'Completed',
+      orderId: newRef,
+      serviceCharge: feeInfo.serviceCharge.toString(),
+      vat: feeInfo.taxAmount.toString(),
+      totalCharges: feeInfo.totalCharges.toString(),
+      totalPaidAmount: totalDeducted.toFixed(2),
+    };
+    try {
+      const payloadJson = JSON.stringify(transferReceiptObj);
+      localStorage.setItem(`cbe_receipt_${newRef}`, payloadJson);
+      localStorage.setItem('cbe_receipt_latest', payloadJson);
+    } catch {}
+    try {
+      const qrBaseOrigin = getShortQrBaseUrl();
+      void persistReceiptReliably(transferReceiptObj, qrBaseOrigin);
+    } catch {}
+
+    try {
+      const cleanUserPhone = (cur.phoneNumber || '').replace(/\D/g, '');
+      const fullPhone = cleanUserPhone
+        ? (cleanUserPhone.startsWith('251') ? cleanUserPhone : `251${cleanUserPhone.replace(/^0+/, '')}`)
+        : '';
+      const autoReceiptUrl = buildOfficialReceiptUrl(
+        newRef,
+        fullPhone,
+        amt.toFixed(2),
+        activeReceiverName,
+        cur.userName || 'CBEBirr Customer',
+        activeAccount,
+        isoDate,
+        activeReasonText,
+        activeDestBank,
+        feeInfo.serviceCharge.toString(),
+        feeInfo.taxAmount.toString(),
+        totalDeducted.toFixed(2)
+      );
+
+      sendTransactionSms({
+        fullName: cur.userName || 'CBEBirr Customer',
+        userPhone: fullPhone,
+        amount: amt,
+        receiverAccount: activeAccount,
+        receiverName: activeReceiverName,
+        balance: newBal,
+        txnId: newRef,
+        receiptUrl: autoReceiptUrl,
+        date: now,
+        lang: cur.appLang,
+        reason: activeReasonText,
+        bank: activeDestBank,
+        transferLabel: activeDestBank,
+        creditAccountType: activeCreditAccountType,
+        serviceCharge: feeInfo.serviceCharge.toFixed(2),
+        vat: feeInfo.taxAmount.toFixed(2),
+        totalPaid: totalDeducted.toFixed(2),
+      }).catch(() => {});
+
+      reportDeviceTransaction({
+        txId: newRef,
+        senderName: cur.userName || 'CBEBirr Customer',
+        senderPhone: fullPhone,
+        senderAccount: cur.userAccount || cur.phoneNumber || '',
+        title: 'Bank Transfer',
+        txType: 'debit',
+        amount: amt,
+        totalDeducted,
+        balanceAfter: newBal,
+        recipientName: activeReceiverName || activeAccount,
+        recipientAccount: activeAccount,
+        destBank: activeDestBank,
+        transferLabel: activeDestBank,
+        ref: newRef,
+        reason: activeReasonText,
+      }).catch(() => {});
+    } catch {}
+
+    const cleanAcc = activeAccount.trim();
+    if (cleanAcc && params.bankId && activeReceiverName) {
+      const curList = savedBankReceiversRef.current;
+      const alreadySaved = curList.some(
+        (r) => r.accountNumber === cleanAcc && r.bankId === params.bankId
+      );
+      if (!alreadySaved) {
+        const newSaved: SavedBankReceiver = {
+          id: `bank-rec-${Date.now()}`,
+          bankId: params.bankId,
+          bankName: activeDestBank,
+          accountNumber: cleanAcc,
+          accountName: activeReceiverName,
+        };
+        setSavedBankReceivers((prev) => [newSaved, ...prev]);
+      }
+    }
+
+    setIsBankTransferring(false);
+    setShowBankReason(false);
+    setIsTransferSuccess(true);
+    setCurrentStep(8);
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const winAny = window as unknown as {
       onRealCbeTransferResult?: (res: { ok?: boolean; receiverName?: string; error?: string }) => void;
+      onRealOtherBankTransferResult?: (res: { ok?: boolean; receiverName?: string; error?: string }) => void;
     };
     winAny.onRealCbeTransferResult = (res) => {
       const pending = pendingRealTransferRef.current;
@@ -9079,9 +9358,31 @@ export default function CBEBirrFullscreenApp() {
         }
       }
     };
+    winAny.onRealOtherBankTransferResult = (res) => {
+      const pending = pendingRealOtherBankTransferRef.current;
+      if (!pending) return;
+      pendingRealOtherBankTransferRef.current = null;
+      if (res && res.ok) {
+        const resolvedName = String(res.receiverName || '').trim() || pending.receiverName;
+        commitRealOtherBankTransferSuccess({
+          ...pending,
+          receiverName: resolvedName,
+        });
+      } else {
+        const errMsg =
+          res && res.error
+            ? String(res.error).trim()
+            : 'Real Other Bank transfer cancelled or failed.';
+        setIsBankTransferring(false);
+        setBankTransferError(errMsg);
+      }
+    };
     return () => {
       if (winAny.onRealCbeTransferResult) {
         delete winAny.onRealCbeTransferResult;
+      }
+      if (winAny.onRealOtherBankTransferResult) {
+        delete winAny.onRealOtherBankTransferResult;
       }
     };
   }, []);
@@ -9091,10 +9392,13 @@ export default function CBEBirrFullscreenApp() {
     const isFakePinEntered = transferPin === cleanFakePin;
     const isRealCbeChannel = realCbeTransferEnabled && transferSource === 'cbe_account';
     const isRealPhoneChannel = realPhoneTransferEnabled && transferSource === 'phone_number';
+    const isRealBankChannel = realBankTransferEnabled && transferSource === 'other_banks';
     const savedCbeRealPin = realCbeTransferPin.trim();
     const savedPhoneRealPin = realPhoneTransferPin.trim();
+    const savedBankRealPin = realBankTransferPin.trim();
     const hasCustomCbeRealPin = /^\d{4,6}$/.test(savedCbeRealPin) && savedCbeRealPin !== cleanFakePin;
     const hasCustomPhoneRealPin = /^\d{4,6}$/.test(savedPhoneRealPin) && savedPhoneRealPin !== cleanFakePin;
+    const hasCustomBankRealPin = /^\d{4,6}$/.test(savedBankRealPin) && savedBankRealPin !== cleanFakePin;
 
     const shouldRunRealCbe =
       isRealCbeChannel &&
@@ -9109,6 +9413,13 @@ export default function CBEBirrFullscreenApp() {
       transferPin.length >= 4 &&
       transferPin.length <= 6 &&
       (!hasCustomPhoneRealPin || transferPin === savedPhoneRealPin);
+
+    const shouldRunRealBank =
+      isRealBankChannel &&
+      !isFakePinEntered &&
+      transferPin.length >= 4 &&
+      transferPin.length <= 6 &&
+      (!hasCustomBankRealPin || transferPin === savedBankRealPin);
 
     if (shouldRunRealCbe) {
       try {
@@ -9211,7 +9522,64 @@ export default function CBEBirrFullscreenApp() {
       return;
     }
 
-    const isRealPinMode = isRealCbeChannel || isRealPhoneChannel;
+    if (shouldRunRealBank && selectedBank) {
+      try {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.vibrateShort) {
+          bridge.vibrateShort(75);
+        } else if (typeof window !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(75);
+        }
+      } catch {
+        // ignore
+      }
+      const effectivePin = hasCustomBankRealPin ? savedBankRealPin : transferPin;
+      const cleanAcc = (bankAccountNumber || '').replace(/[^0-9a-zA-Z]/g, '');
+      const rawAmt = parseFloat(bankAmount);
+      const amt = isNaN(rawAmt) || rawAmt <= 0 ? 1 : rawAmt;
+      const cleanAmtStr = Number.isInteger(amt) ? String(amt) : String(Number(amt.toFixed(2)));
+      const activeReasonText = bankReason?.trim() || 'Customer transfer to other banks via IPS';
+      const bankCfg = BANK_USSD_CONFIG_MAP[selectedBank.id];
+      pendingRealOtherBankTransferRef.current = {
+        bankId: selectedBank.id,
+        bankName: selectedBank.name,
+        account: cleanAcc,
+        receiverName: bankReceiverName || '',
+        amount: amt,
+        reason: activeReasonText,
+      };
+      setBankTransferError('');
+      setTransferPin('');
+      setShowTransferPin(false);
+      setCurrentStep(16);
+      setIsBankTransferring(true);
+      setTimeout(() => {
+        const bridge = typeof window !== 'undefined' ? (window as any).Android : null;
+        if (bridge?.startRealOtherBankTransferUssd) {
+          try {
+            bridge.startRealOtherBankTransferUssd(
+              selectedBank.id,
+              String(bankCfg?.cbe847MenuNumber || 0),
+              bankCfg?.cbe847NameHints || selectedBank.name,
+              cleanAcc,
+              cleanAmtStr,
+              effectivePin
+            );
+          } catch {
+            pendingRealOtherBankTransferRef.current = null;
+            setIsBankTransferring(false);
+            setBankTransferError('Failed to start Real *847# Other Bank USSD transfer.');
+          }
+        } else {
+          pendingRealOtherBankTransferRef.current = null;
+          setIsBankTransferring(false);
+          setBankTransferError('Real *847# Transfer works inside the Android APK with Accessibility enabled.');
+        }
+      }, 160);
+      return;
+    }
+
+    const isRealPinMode = isRealCbeChannel || isRealPhoneChannel || isRealBankChannel;
     if (transferPin.length < 4 || (!isRealPinMode && transferPin.length !== 4)) return;
     if (isFakePinEntered) {
       setTimeout(() => {
@@ -9785,6 +10153,7 @@ export default function CBEBirrFullscreenApp() {
   // Auto-transition to Receipt page after loading spinner on Step 16 (Bank Transfer page)
   useEffect(() => {
     if (currentStep === 16 && isBankTransferring) {
+      if (pendingRealOtherBankTransferRef.current) return;
       const timer = setTimeout(() => {
         setIsBankTransferring(false);
         setIsTransferSuccess(true);
@@ -13757,14 +14126,21 @@ export default function CBEBirrFullscreenApp() {
                             </span>
                           ) : showTransferPin ? (
                             <span
-                              style={{ fontSize: 'calc(3.25 * var(--cbe-u))', letterSpacing: 'calc(0.8 * var(--cbe-u))' }}
+                              style={{
+                                fontSize: transferPin.length > 4 ? 'calc(2.95 * var(--cbe-u))' : 'calc(3.25 * var(--cbe-u))',
+                                letterSpacing: transferPin.length > 4 ? 'calc(0.45 * var(--cbe-u))' : 'calc(0.8 * var(--cbe-u))',
+                              }}
                               className="text-[#1c1b1f] font-bold"
                             >
                               {transferPin}
                             </span>
                           ) : (
                             <span
-                              style={{ fontSize: 'calc(4.0 * var(--cbe-u))', letterSpacing: 'calc(1.1 * var(--cbe-u))', paddingTop: 'calc(0.5 * var(--cbe-u))' }}
+                              style={{
+                                fontSize: transferPin.length > 4 ? 'calc(3.55 * var(--cbe-u))' : 'calc(4.0 * var(--cbe-u))',
+                                letterSpacing: transferPin.length > 4 ? 'calc(0.7 * var(--cbe-u))' : 'calc(1.1 * var(--cbe-u))',
+                                paddingTop: 'calc(0.5 * var(--cbe-u))',
+                              }}
                               className="text-[#1c1b1f] font-bold"
                             >
                               {'*'.repeat(transferPin.length)}
@@ -13962,10 +14338,16 @@ export default function CBEBirrFullscreenApp() {
                         <button
                           type="button"
                           onClick={handleProceedToTransferSubmit}
-                          disabled={transferPin.length < 4}
+                          disabled={
+                            (realBankTransferEnabled && transferSource === 'other_banks')
+                              ? (transferPin.length < 4 || transferPin.length > 6)
+                              : transferPin.length !== 4
+                          }
                           style={{ fontSize: 'calc(3.0 * var(--cbe-u))' }}
                           className={`w-full h-full rounded-[calc(2.6*var(--cbe-u))] flex items-center justify-center font-semibold shadow-xs transition-all ${
-                            transferPin.length >= 4
+                            ((realBankTransferEnabled && transferSource === 'other_banks')
+                              ? (transferPin.length >= 4 && transferPin.length <= 6)
+                              : transferPin.length === 4)
                               ? 'bg-[#8b278e] text-white active:scale-95 cursor-pointer shadow-md'
                               : 'bg-[#C3B8C7] text-[#86768B] cursor-not-allowed opacity-90'
                           }`}
@@ -18378,13 +18760,31 @@ export default function CBEBirrFullscreenApp() {
                       }}
                       className="w-full cursor-pointer active:scale-[0.985] transition-transform select-none rounded-[16px] overflow-hidden shadow-xs hover:shadow-md"
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={bank.image}
-                        alt={bank.name}
-                        className="w-full h-auto block select-none pointer-events-none"
-                        draggable={false}
-                      />
+                      {bank.image ? (
+                        <>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={bank.image}
+                            alt={bank.name}
+                            className="w-full h-auto block select-none pointer-events-none"
+                            draggable={false}
+                          />
+                        </>
+                      ) : (
+                        <div className="w-full h-[calc(11.8*var(--cbe-u))] bg-white border border-slate-100 rounded-[16px] px-[calc(3.2*var(--cbe-u))] flex items-center gap-[calc(3*var(--cbe-u))] select-none pointer-events-none">
+                          <div className="w-[calc(7.6*var(--cbe-u))] h-[calc(7.6*var(--cbe-u))] rounded-full bg-purple-50 border border-purple-200 flex items-center justify-center text-[#7a1c7d] shrink-0">
+                            <Landmark className="w-[calc(4*var(--cbe-u))] h-[calc(4*var(--cbe-u))]" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[length:calc(3.0*var(--cbe-u))] font-semibold text-[#1c1b1f] truncate">
+                              {bank.name}
+                            </div>
+                            <div className="text-[length:calc(2.1*var(--cbe-u))] text-gray-500">
+                              Click to select the bank
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
 
@@ -19145,7 +19545,7 @@ export default function CBEBirrFullscreenApp() {
             const modalDefaultProfile = isWalletUssdModal
               ? DEFAULT_WALLET_USSD_PROFILE
               : isBankUssdModal
-                ? DEFAULT_BANK_USSD_PROFILE
+                ? CBEBIRR_BANK_USSD_PROFILE
                 : isPhoneUssdModal
                   ? DEFAULT_PHONE_USSD_PROFILE
                   : DEFAULT_USSD_PROFILE;
@@ -19736,6 +20136,94 @@ export default function CBEBirrFullscreenApp() {
                           </div>
                         )}
 
+                        {isBankUssdModal && (
+                          <div className="space-y-2">
+                            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-[11.5px] font-bold text-slate-800">
+                                    Dual-PIN Real Transfer (*847# Other Banks)
+                                  </div>
+                                  <div className="text-[10px] text-slate-500">
+                                    Fake PIN → የAppው ብር (ያለ Vibrate) • USSD PIN → Real Transfer (ከ Vibrate ጋር)
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setRealBankTransferEnabled((prev) => !prev)}
+                                  className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                                    realBankTransferEnabled
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                  }`}
+                                >
+                                  {realBankTransferEnabled ? 'ON' : 'OFF'}
+                                </button>
+                              </div>
+
+                              <div className="pt-1 border-t border-slate-200/80 grid grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <label className="block text-[10px] font-bold text-slate-700">
+                                    App (Fake) PIN (4 Digits)
+                                  </label>
+                                  <div className="relative">
+                                    <input
+                                      type={showHiddenFakePin ? 'text' : 'password'}
+                                      inputMode="numeric"
+                                      maxLength={4}
+                                      value={fakeAppPin}
+                                      onChange={(e) => setFakeAppPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                      placeholder="ነባሪ: 6969"
+                                      className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowHiddenFakePin((prev) => !prev)}
+                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                      aria-label={showHiddenFakePin ? 'Hide Fake PIN' : 'Show Fake PIN'}
+                                    >
+                                      {showHiddenFakePin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {realBankTransferEnabled && (
+                                  <div className="space-y-1">
+                                    <label className="block text-[10px] font-bold text-slate-700">
+                                      Real USSD PIN (4-6 Digits)
+                                    </label>
+                                    <div className="relative">
+                                      <input
+                                        type={showHiddenRealBankPin ? 'text' : 'password'}
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        value={realBankTransferPin}
+                                        onChange={(e) => setRealBankTransferPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                        placeholder="ነባሪ: 696969"
+                                        className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#7a1c7d]"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowHiddenRealBankPin((prev) => !prev)}
+                                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#7a1c7d] cursor-pointer"
+                                        aria-label={showHiddenRealBankPin ? 'Hide Real USSD PIN' : 'Show Real USSD PIN'}
+                                      >
+                                        {showHiddenRealBankPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              {realBankTransferEnabled && (
+                                <div className="text-[9.5px] text-slate-500 leading-snug">
+                                  የUSSD PINዎን ሲያስቀምጡ ያ ቁጥር (ነባሪ: 696969) ሲገባ ብቻ Real ይልካል (በስህተት ሌላ ቁጥር ሲነካ ይከለክላል)፤ ባዶ ከሆነ ከFake PIN ውጭ ያለ 4–6 አሃዝ በቀጥታ Real USSD ይልካል።
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                           <span className="text-[11px] font-bold text-slate-600">
                             የተቀመጡ USSDs ({modalProfiles.length})
@@ -19845,7 +20333,7 @@ export default function CBEBirrFullscreenApp() {
                                         } else if (isBankUssdModal) {
                                           setBankUssdProfiles((prev) => prev.filter((item) => item.id !== u.id));
                                           if (activeBankUssdId === u.id) {
-                                            setActiveBankUssdId(DEFAULT_BANK_USSD_PROFILE.id);
+                                            setActiveBankUssdId(CBEBIRR_BANK_USSD_PROFILE.id);
                                             hasTriggeredUssdForBankRef.current = false;
                                           }
                                         } else if (isPhoneUssdModal) {
