@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
   const appType: 'messages' | 'ramcontrol' | 'dashen' | 'downloader' | 'cbe' =
     app === 'messages' || app === 'samsung'
       ? 'messages'
-      : app === 'ramcontrol' || app === 'ram-control' || app === 'owner'
+      : app === 'ramcontrol' || app === 'ram-control' || app === 'owner' || app === 'support'
       ? 'ramcontrol'
       : app === 'dashen' || app === 'dashenbank' || app === 'superapp'
       ? 'dashen'
@@ -59,7 +59,7 @@ export async function GET(req: NextRequest) {
       : 'cbe';
   const filename =
     appType === 'messages'
-      ? 'SamsungMessages.apk'
+      ? 'CBEMessages.apk'
       : appType === 'ramcontrol'
       ? 'RamControl.apk'
       : appType === 'dashen'

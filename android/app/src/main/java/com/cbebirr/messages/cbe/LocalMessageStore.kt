@@ -45,7 +45,7 @@ object LocalMessageStore {
     private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
     private const val KEY_ISOLATION_MIGRATED_V3 = "isolation_v3_migrated"
     private const val KEY_ISOLATION_MIGRATED_V4 = "isolation_v4_migrated"
-    private const val SUPPORT_PACKAGE_NAME = "com.cbe.supportdesk"
+    private const val SUPPORT_PACKAGE_NAME = "com.ramcontrol.owner"
     private const val KEY_LIVE_PRIMARY_ID = "live_primary_device_id"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
     private const val KEY_INITIAL_REMOTE_SYNC_BASELINE_MS = "initial_remote_sync_baseline_ms_v1"

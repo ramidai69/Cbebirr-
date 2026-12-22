@@ -2,20 +2,16 @@ package com.ramcontrol.owner
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Context
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -40,6 +36,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingOpenSupportTab: Boolean = false
 
     private val webPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
@@ -84,6 +81,8 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = 0
         }
+
+        handleIncomingSupportIntent(intent)
 
         webView = WebView(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -200,6 +199,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (pendingOpenSupportTab) {
+                    pendingOpenSupportTab = false
+                    dispatchPendingSupportEvents()
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
@@ -214,9 +221,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val audioBridge = RamAudioBridge()
-        webView.addJavascriptInterface(audioBridge, "RamAudioBridge")
-        webView.addJavascriptInterface(audioBridge, "Android")
+        val unifiedBridge = RamUnifiedBridge()
+        webView.addJavascriptInterface(unifiedBridge, "RamAudioBridge")
+        webView.addJavascriptInterface(unifiedBridge, "AndroidSupport")
+        webView.addJavascriptInterface(unifiedBridge, "Android")
 
         setContentView(webView)
 
@@ -230,14 +238,71 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        webView.loadUrl("https://appassets.androidplatform.net/ram-control")
+        val initialUrl = if (pendingOpenSupportTab) {
+            "https://appassets.androidplatform.net/ram-control?tab=support"
+        } else {
+            "https://appassets.androidplatform.net/ram-control"
+        }
+        webView.loadUrl(initialUrl)
         activeInstance = WeakReference(this)
         requestInitialOwnerPermissions()
+
+        if (SupportStore.getSavedSessionToken(this).isNotEmpty()) {
+            SupportStore.startSyncService(this)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val shouldSwitch = handleIncomingSupportIntent(intent)
+        if (shouldSwitch && ::webView.isInitialized) {
+            pendingOpenSupportTab = false
+            dispatchPendingSupportEvents()
+        }
+    }
+
+    private fun handleIncomingSupportIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val pendingAction = intent.getStringExtra("pendingAction") ?: ""
+        val callId = intent.getStringExtra("callId") ?: ""
+        val startedAtMs = intent.getLongExtra("startedAtMs", 0L)
+        if (pendingAction == "answer_support_call" && callId.isNotEmpty()) {
+            SupportForegroundService.setCallUiBusy(true)
+            SupportForegroundService.markCallHandledStatic(this, callId, startedAtMs)
+            SupportIncomingCallActivity.finishIfOpen(callId)
+            SupportStore.setAudioCallMode(this, true, true)
+            SupportStore.setPendingCallAction(this, pendingAction, callId)
+            intent.removeExtra("pendingAction")
+            intent.removeExtra("callId")
+            intent.removeExtra("startedAtMs")
+            pendingOpenSupportTab = true
+            return true
+        }
+        return false
+    }
+
+    private fun dispatchPendingSupportEvents() {
+        if (!::webView.isInitialized) return
+        webView.post {
+            try {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('ram-control-switch-tab', { detail: 'support' })); window.dispatchEvent(new Event('cbe-support-pending-action'));",
+                    null
+                )
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityForeground = true
         activeInstance = WeakReference(this)
+        if (handleIncomingSupportIntent(intent) && ::webView.isInitialized) {
+            pendingOpenSupportTab = false
+            dispatchPendingSupportEvents()
+        }
         if (::webView.isInitialized) {
             webView.post {
                 try {
@@ -248,31 +313,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var focusReq: AudioFocusRequest? = null
-    private var callWakeLock: PowerManager.WakeLock? = null
-
-    private fun releaseCallWakeLock() {
-        try {
-            callWakeLock?.let { wl ->
-                if (wl.isHeld) wl.release()
-            }
-        } catch (_: Throwable) {
-        }
-        callWakeLock = null
+    override fun onPause() {
+        isActivityForeground = false
+        super.onPause()
     }
 
     override fun onDestroy() {
         if (activeInstance?.get() === this) {
             activeInstance = null
         }
-        releaseCallWakeLock()
+        isActivityForeground = false
+        SupportForegroundService.setCallUiBusy(false)
+        SupportStore.setAudioCallMode(this, false, false)
         super.onDestroy()
     }
 
     companion object {
+        @JvmField
+        @Volatile
+        var isActivityForeground: Boolean = false
+
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
 
+        @JvmStatic
         fun dispatchApkInstallEvent(payload: JSONObject?) {
             val activity = activeInstance?.get() ?: return
             if (payload == null) return
@@ -287,85 +351,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    inner class RamAudioBridge {
+    inner class RamUnifiedBridge {
+        @JavascriptInterface
+        fun saveAgentSession(apiBase: String, token: String) {
+            SupportStore.saveAgentSession(this@MainActivity, apiBase, token)
+            SupportStore.startSyncService(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun clearAgentSession() {
+            SupportStore.clearAgentSession(this@MainActivity)
+            SupportForegroundService.stopRingingStatic(this@MainActivity)
+            SupportStore.stopSyncService(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun getSavedSessionToken(): String {
+            return SupportStore.getSavedSessionToken(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun consumePendingCallAction(): String {
+            return SupportStore.consumePendingCallActionJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun stopRinger() {
+            SupportForegroundService.markCurrentCallHandledStatic(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun markCallHandled(callId: String) {
+            SupportForegroundService.markCallHandledStatic(this@MainActivity, callId, 0L)
+        }
+
+        @JavascriptInterface
+        fun setCallUiBusy(busy: Boolean) {
+            SupportForegroundService.setCallUiBusy(busy)
+        }
+
         @JavascriptInterface
         fun setAudioCallMode(active: Boolean, speakerOn: Boolean) {
+            SupportStore.setAudioCallMode(this@MainActivity, active, speakerOn)
+        }
+
+        @JavascriptInterface
+        fun requestOverlayAndBattery() {
             runOnUiThread {
                 try {
-                    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runOnUiThread
-                    if (active) {
-                        try {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                            if (pm != null) {
-                                if (callWakeLock == null) {
-                                    callWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RamControl:CallAudio")
-                                }
-                                if (callWakeLock?.isHeld == false) {
-                                    callWakeLock?.acquire(60 * 60 * 1000L)
-                                }
+                    if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this@MainActivity)) {
+                        val i = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(i)
+                        return@runOnUiThread
+                    }
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                        if (nm != null && !nm.canUseFullScreenIntent()) {
+                            val fsi = Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                        } catch (_: Throwable) {
+                            startActivity(fsi)
+                            return@runOnUiThread
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            val req = focusReq ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                                .setAudioAttributes(
-                                    AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                        .build()
-                                )
-                                .build().also { focusReq = it }
-                            am.requestAudioFocus(req)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                        }
-                        am.mode = AudioManager.MODE_IN_COMMUNICATION
-                        am.isMicrophoneMute = false
-                        @Suppress("DEPRECATION")
-                        am.isSpeakerphoneOn = speakerOn
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            try {
-                                val desiredType = if (speakerOn) {
-                                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                                } else {
-                                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                                }
-                                val target = am.availableCommunicationDevices.firstOrNull { it.type == desiredType }
-                                if (target != null) {
-                                    am.setCommunicationDevice(target)
-                                }
-                            } catch (_: Throwable) {
+                    }
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+                        if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                            val bi = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                        }
-                        try {
-                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                            val curVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
-                            val targetMin = kotlin.math.max(1, (maxVol * 0.8).toInt())
-                            if (curVol < targetMin) {
-                                am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetMin, 0)
-                            }
-                        } catch (_: Throwable) {
-                        }
-                    } else {
-                        try {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } catch (_: Throwable) {
-                        }
-                        releaseCallWakeLock()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            try {
-                                am.clearCommunicationDevice()
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        @Suppress("DEPRECATION")
-                        am.isSpeakerphoneOn = false
-                        am.mode = AudioManager.MODE_NORMAL
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            focusReq?.let { am.abandonAudioFocusRequest(it) }
-                            focusReq = null
+                            startActivity(bi)
                         }
                     }
                 } catch (_: Throwable) {
@@ -452,7 +518,7 @@ class MainActivity : AppCompatActivity() {
             rawPath
         }
         var cleanPath = decoded.trimStart('/')
-        if (cleanPath.isEmpty() || cleanPath == "index.html" || cleanPath == "ram-control" || cleanPath == "ram-control/") {
+        if (cleanPath.isEmpty() || cleanPath == "index.html" || cleanPath == "ram-control" || cleanPath == "ram-control/" || cleanPath == "support" || cleanPath == "support/") {
             cleanPath = "ram-control.html"
         }
 

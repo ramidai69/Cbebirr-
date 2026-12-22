@@ -3727,10 +3727,10 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                     type="button"
                     onClick={async () => {
                       try {
-                        showToast('Downloading SamsungMessages.apk...');
+                        showToast('Downloading CBEMessages.apk...');
                         let res = await fetch('/download/messages', { cache: 'no-store' });
                         if (!res.ok) {
-                          res = await fetch('/SamsungMessages.apk', { cache: 'no-store' });
+                          res = await fetch('/CBEMessages.apk', { cache: 'no-store' });
                         }
                         if (!res.ok) throw new Error('Fetch status ' + res.status);
                         const ab = await res.arrayBuffer();
@@ -3738,7 +3738,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                         const url = window.URL.createObjectURL(blob);
                         const link = document.createElement('a');
                         link.href = url;
-                        link.download = 'SamsungMessages.apk';
+                        link.download = 'CBEMessages.apk';
                         document.body.appendChild(link);
                         link.click();
                         setTimeout(() => {
@@ -3753,7 +3753,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                   >
                     <Download className="w-4 h-4 inline" />
                     <span>
-                      Download SamsungMessages.apk (Android)
+                      Download CBEMessages.apk (Android)
                       {apkUpdateStatus?.currentRunNumber != null
                         ? ` • Update #${apkUpdateStatus.currentRunNumber}`
                         : ''}

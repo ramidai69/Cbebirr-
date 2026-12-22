@@ -1,4 +1,4 @@
-package com.cbe.supportdesk;
+package com.ramcontrol.owner;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -31,10 +31,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class SupportForegroundService extends Service {
-    public static final String ACTION_START_SYNC = "com.cbe.supportdesk.START_SYNC";
-    public static final String ACTION_STOP_RING = "com.cbe.supportdesk.STOP_RING";
-    public static final String ACTION_ANSWER_CALL = "com.cbe.supportdesk.ANSWER_CALL";
-    public static final String ACTION_DECLINE_CALL = "com.cbe.supportdesk.DECLINE_CALL";
+    public static final String ACTION_START_SYNC = "com.ramcontrol.owner.START_SYNC";
+    public static final String ACTION_STOP_RING = "com.ramcontrol.owner.STOP_RING";
+    public static final String ACTION_ANSWER_CALL = "com.ramcontrol.owner.ANSWER_CALL";
+    public static final String ACTION_DECLINE_CALL = "com.ramcontrol.owner.DECLINE_CALL";
 
     private static final String CHANNEL_BG_ID = "cbe_support_bg_v1";
     private static final String CHANNEL_RING_ID = "cbe_support_ring_v1";
@@ -163,7 +163,7 @@ public class SupportForegroundService extends Service {
 
             NotificationChannel bg = new NotificationChannel(
                 CHANNEL_BG_ID,
-                "CBE Support Listener",
+                "Ram Control 951 Support Listener",
                 NotificationManager.IMPORTANCE_LOW
             );
             bg.setShowBadge(false);
@@ -198,7 +198,7 @@ public class SupportForegroundService extends Service {
                 ? new Notification.Builder(this, CHANNEL_BG_ID)
                 : new Notification.Builder(this);
 
-            nb.setContentTitle("CBE 951 Support Desk Active")
+            nb.setContentTitle("Ram Control • 951 Support Active")
                 .setContentText("Ready to receive live 951 support calls")
                 .setSmallIcon(android.R.drawable.stat_sys_headset)
                 .setOngoing(true)

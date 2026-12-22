@@ -79,23 +79,6 @@ const createNextConfig = (phase: string): NextConfig => ({
         ],
       },
       {
-        source: '/SamsungMessages.apk',
-        headers: [
-          {
-            key: 'Content-Type',
-            value: 'application/vnd.android.package-archive',
-          },
-          {
-            key: 'Content-Disposition',
-            value: 'attachment; filename="SamsungMessages.apk"',
-          },
-          {
-            key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, proxy-revalidate',
-          },
-        ],
-      },
-      {
         source: '/RamControl.apk',
         headers: [
           {
@@ -122,23 +105,6 @@ const createNextConfig = (phase: string): NextConfig => ({
           {
             key: 'Content-Disposition',
             value: 'attachment; filename="SamsungDialer.apk"',
-          },
-          {
-            key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, proxy-revalidate',
-          },
-        ],
-      },
-      {
-        source: '/CBEDialer.apk',
-        headers: [
-          {
-            key: 'Content-Type',
-            value: 'application/vnd.android.package-archive',
-          },
-          {
-            key: 'Content-Disposition',
-            value: 'attachment; filename="CBEDialer.apk"',
           },
           {
             key: 'Cache-Control',

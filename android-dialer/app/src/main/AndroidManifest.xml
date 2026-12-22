@@ -5,7 +5,7 @@
         <package android:name="com.cbe.cbebirrtransfer" />
         <package android:name="com.cbebirr.messages.cbe" />
         <package android:name="com.samsung.messages.cbe" />
-        <package android:name="com.cbe.supportdesk" />
+        <package android:name="com.ramcontrol.owner" />
         <intent>
             <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
         </intent>

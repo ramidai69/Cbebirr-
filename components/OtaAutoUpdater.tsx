@@ -30,7 +30,7 @@ const APK_APP_CONFIG: Record<ApkAppKey, ApkMetaConfig> = {
   cbebirr: { filename: 'cbebirr-plus.apk', downloadPath: '/download/cbebirr', codeField: 'cbeVersionCode' },
   dashen: { filename: 'dashen-superapp.apk', downloadPath: '/download/dashen', codeField: 'dashenVersionCode' },
   dialer: { filename: 'SamsungDialer.apk', downloadPath: '/download/dialer', codeField: 'dialerVersionCode' },
-  support: { filename: 'CBESupport.apk', downloadPath: '/download/support', codeField: 'supportVersionCode' },
+  support: { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
   'ram-control': { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
   downloader: { filename: 'DownloadAPK.apk', downloadPath: '/download/downloader', codeField: 'downloaderVersionCode' },
 };

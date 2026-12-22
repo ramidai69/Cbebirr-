@@ -1,4 +1,4 @@
-package com.cbe.supportdesk;
+package com.ramcontrol.owner;
 
 import android.app.Activity;
 import android.content.Context;
@@ -217,7 +217,7 @@ public final class SupportStore {
                     PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
                     if (pm != null) {
                         if (sCallWakeLock == null) {
-                            sCallWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CBESupport:CallAudio");
+                            sCallWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RamControl:CallAudio");
                         }
                         if (!sCallWakeLock.isHeld()) {
                             sCallWakeLock.acquire(60 * 60 * 1000L);

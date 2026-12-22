@@ -1,4 +1,4 @@
-package com.cbe.supportdesk;
+package com.ramcontrol.owner;
 
 import android.app.Activity;
 import android.app.KeyguardManager;

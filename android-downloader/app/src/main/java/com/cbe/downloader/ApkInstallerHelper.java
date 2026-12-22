@@ -32,7 +32,6 @@ public final class ApkInstallerHelper {
         { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
         { "messages", "com.cbebirr.messages.cbe", "CBEMessages.apk" },
         { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
-        { "support", "com.cbe.supportdesk", "CBESupport.apk" },
         { "ram-control", "com.ramcontrol.owner", "RamControl.apk" },
         { "downloader", "com.cbe.downloader", "DownloadAPK.apk" }
     };
