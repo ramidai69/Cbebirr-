@@ -945,11 +945,12 @@ export async function flushPendingReceipts(): Promise<void> {
         continue;
       }
       const nextAttempts = (entry.attempts || 0) + (primaryOk ? 1 : 0);
-      if (primaryOk && nextAttempts >= 4) {
-        // Server accepted HTTP 200 repeatedly but reported local-cache mode (no remote DB); stop retrying endlessly
+      if (primaryOk && nextAttempts >= 120) {
+        // Generous safety cap after prolonged non-durable responses (14-day TTL also applies above)
         continue;
       }
-      if (!primaryOk) {
+      if (!primaryOk || !anyDurable) {
+        // Pause current flush cycle when server is unreachable or DBs are temporarily unavailable
         stopNow = true;
       }
       remaining.push({ ...entry, attempts: nextAttempts });

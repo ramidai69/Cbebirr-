@@ -15,115 +15,276 @@ interface CachedToken {
 }
 
 let cachedToken: CachedToken | null = null;
-let cachedDbUrl = '';
-let cachedNeonSql: NeonQueryFunction<false, false> | null = null;
-let cachedPgPool: Pool | null = null;
-let pgSchemaInitPromise: Promise<boolean> | null = null;
 
-function getPostgresConnectionString(): string {
-  const candidates = [
-    process.env.DATABASE_URL,
-    process.env.POSTGRES_URL,
-    process.env.NEON_DATABASE_URL,
-  ];
-  for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (trimmed && /^postgres(ql)?:\/\//i.test(trimmed)) {
-      return trimmed;
-    }
-  }
-  return '';
+export type PgTargetKind = 'supabase' | 'neon' | 'postgres';
+
+interface PgTargetConfig {
+  id: string;
+  envName: string;
+  url: string;
+  kind: PgTargetKind;
+  role: 'primary' | 'backup';
 }
 
-function isNeonHostUrl(url: string): boolean {
+interface PgTargetClient extends PgTargetConfig {
+  neonSql: NeonQueryFunction<false, false> | null;
+  pgPool: Pool | null;
+  schemaInitPromise: Promise<boolean> | null;
+  backoffUntilMs: number;
+  lastError: string;
+  lastSuccessAtMs: number;
+}
+
+const PG_CONNECT_TIMEOUT_MS = 6_000;
+const PG_READ_TIMEOUT_MS = 6_000;
+const PG_WRITE_TIMEOUT_MS = 7_500;
+const PG_BACKOFF_MS = 15_000;
+
+let cachedTargetsKey = '';
+let cachedTargets: PgTargetClient[] = [];
+
+function detectPgKind(url: string): PgTargetKind {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
-    return host.endsWith('.neon.tech') || host.includes('.neon.');
+    if (host.endsWith('.neon.tech') || host.includes('.neon.')) return 'neon';
+    if (host.includes('supabase.co') || host.includes('supabase.com') || host.includes('pooler.supabase')) {
+      return 'supabase';
+    }
+    return 'postgres';
   } catch {
-    return url.toLowerCase().includes('neon.tech');
+    const lower = url.toLowerCase();
+    if (lower.includes('neon.tech') || lower.includes('.neon.')) return 'neon';
+    if (lower.includes('supabase')) return 'supabase';
+    return 'postgres';
   }
+}
+
+function isNeonHostUrl(url: string): boolean {
+  return detectPgKind(url) === 'neon';
 }
 
 function isLocalPostgresUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || url.toLowerCase().includes('sslmode=disable');
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      url.toLowerCase().includes('sslmode=disable')
+    );
   } catch {
     return false;
   }
 }
 
+function sanitizeDbErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || 'Database error');
+  return raw
+    .replace(/postgres(ql)?:\/\/[^\s'"]+/gi, '[postgres-url]')
+    .replace(/password=[^\s&'"]+/gi, 'password=[redacted]')
+    .slice(0, 180);
+}
+
+function extractHostHint(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return 'unknown';
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function getPostgresTargetConfigs(): PgTargetConfig[] {
+  const envEntries: Array<[string, string | undefined]> = [
+    ['DATABASE_URL', process.env.DATABASE_URL],
+    ['BACKUP_DATABASE_URL', process.env.BACKUP_DATABASE_URL],
+    ['NEON_DATABASE_URL', process.env.NEON_DATABASE_URL],
+    ['POSTGRES_URL', process.env.POSTGRES_URL],
+    ['SECONDARY_DATABASE_URL', process.env.SECONDARY_DATABASE_URL],
+  ];
+
+  const seenUrls = new Set<string>();
+  const configs: PgTargetConfig[] = [];
+
+  for (const [envName, raw] of envEntries) {
+    const trimmed = raw?.trim();
+    if (!trimmed || !/^postgres(ql)?:\/\//i.test(trimmed)) continue;
+    if (seenUrls.has(trimmed)) continue;
+    seenUrls.add(trimmed);
+    const kind = detectPgKind(trimmed);
+    const role: 'primary' | 'backup' = configs.length === 0 ? 'primary' : 'backup';
+    configs.push({
+      id: `${role}-${kind}-${configs.length + 1}`,
+      envName,
+      url: trimmed,
+      kind,
+      role,
+    });
+  }
+
+  return configs;
+}
+
+function getPostgresTargets(): PgTargetClient[] {
+  const configs = getPostgresTargetConfigs();
+  if (configs.length === 0) {
+    if (cachedTargets.length > 0) {
+      for (const target of cachedTargets) {
+        if (target.pgPool) void target.pgPool.end().catch(() => {});
+      }
+      cachedTargets = [];
+      cachedTargetsKey = '';
+    }
+    return [];
+  }
+
+  const nextKey = configs.map((c) => `${c.envName}:${c.url}`).join('|');
+  if (nextKey === cachedTargetsKey && cachedTargets.length === configs.length) {
+    return cachedTargets;
+  }
+
+  // Close pools that are no longer configured
+  const nextUrls = new Set(configs.map((c) => c.url));
+  const existingByUrl = new Map<string, PgTargetClient>();
+  for (const existing of cachedTargets) {
+    if (nextUrls.has(existing.url)) {
+      existingByUrl.set(existing.url, existing);
+    } else if (existing.pgPool) {
+      void existing.pgPool.end().catch(() => {});
+    }
+  }
+
+  cachedTargets = configs.map((cfg) => {
+    const reused = existingByUrl.get(cfg.url);
+    if (reused) {
+      return {
+        ...reused,
+        id: cfg.id,
+        envName: cfg.envName,
+        kind: cfg.kind,
+        role: cfg.role,
+      };
+    }
+
+    let neonSql: NeonQueryFunction<false, false> | null = null;
+    let pgPool: Pool | null = null;
+
+    if (isNeonHostUrl(cfg.url)) {
+      neonSql = neon(cfg.url);
+    } else {
+      const pool = new Pool({
+        connectionString: cfg.url,
+        max: 3,
+        idleTimeoutMillis: 10_000,
+        connectionTimeoutMillis: PG_CONNECT_TIMEOUT_MS,
+        ssl: isLocalPostgresUrl(cfg.url) ? false : { rejectUnauthorized: false },
+      });
+      pool.on('error', () => {
+        // Ignore idle client disconnect errors on serverless pools
+      });
+      pgPool = pool;
+    }
+
+    return {
+      ...cfg,
+      neonSql,
+      pgPool,
+      schemaInitPromise: null,
+      backoffUntilMs: 0,
+      lastError: '',
+      lastSuccessAtMs: 0,
+    };
+  });
+
+  cachedTargetsKey = nextKey;
+  return cachedTargets;
+}
+
 function hasPostgresConfigured(): boolean {
-  return Boolean(getPostgresConnectionString());
+  return getPostgresTargets().length > 0;
 }
 
-function getPostgresClients(): {
-  neonSql: NeonQueryFunction<false, false> | null;
-  pgPool: Pool | null;
-} {
-  const url = getPostgresConnectionString();
-  if (!url) return { neonSql: null, pgPool: null };
-
-  if (cachedDbUrl === url && (cachedNeonSql || cachedPgPool)) {
-    return { neonSql: cachedNeonSql, pgPool: cachedPgPool };
-  }
-
-  cachedDbUrl = url;
-  pgSchemaInitPromise = null;
-
-  if (cachedPgPool) {
-    void cachedPgPool.end().catch(() => {});
-    cachedPgPool = null;
-  }
-  cachedNeonSql = null;
-
-  if (isNeonHostUrl(url)) {
-    cachedNeonSql = neon(url);
-  } else {
-    const pool = new Pool({
-      connectionString: url,
-      max: 3,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 8_000,
-      ssl: isLocalPostgresUrl(url) ? false : { rejectUnauthorized: false },
-    });
-    pool.on('error', () => {
-      // Ignore idle client disconnect errors on serverless pools
-    });
-    cachedPgPool = pool;
-  }
-
-  return { neonSql: cachedNeonSql, pgPool: cachedPgPool };
+function getOrderedTargetsForRead(targets: PgTargetClient[]): PgTargetClient[] {
+  const now = Date.now();
+  const healthy = targets.filter((t) => now >= t.backoffUntilMs);
+  const cooling = targets.filter((t) => now < t.backoffUntilMs);
+  return [...healthy, ...cooling];
 }
 
-async function runPgQuery(
+function markTargetSuccess(target: PgTargetClient): void {
+  target.backoffUntilMs = 0;
+  target.lastError = '';
+  target.lastSuccessAtMs = Date.now();
+}
+
+function markTargetFailure(target: PgTargetClient, err: unknown): void {
+  target.lastError = sanitizeDbErrorMessage(err);
+  target.backoffUntilMs = Date.now() + PG_BACKOFF_MS;
+}
+
+async function runTargetQuery(
+  target: PgTargetClient,
   text: string,
-  params: unknown[] = []
+  params: unknown[] = [],
+  timeoutMs = PG_READ_TIMEOUT_MS
 ): Promise<Record<string, unknown>[]> {
-  const { neonSql, pgPool } = getPostgresClients();
-  if (neonSql) {
-    const rows = await neonSql.query(text, params, {
-      fetchOptions: { cache: 'no-store' },
-    });
-    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  try {
+    let rows: Record<string, unknown>[];
+    if (target.neonSql) {
+      const result = await withTimeout(
+        target.neonSql.query(text, params, {
+          fetchOptions: { cache: 'no-store' },
+        }),
+        timeoutMs,
+        `neon:${target.id}`
+      );
+      rows = Array.isArray(result) ? (result as Record<string, unknown>[]) : [];
+    } else if (target.pgPool) {
+      const result = await withTimeout(
+        target.pgPool.query(text, params),
+        timeoutMs,
+        `pg:${target.id}`
+      );
+      rows = Array.isArray(result.rows) ? (result.rows as Record<string, unknown>[]) : [];
+    } else {
+      throw new Error('No Postgres client configured');
+    }
+    markTargetSuccess(target);
+    return rows;
+  } catch (err) {
+    markTargetFailure(target, err);
+    throw err;
   }
-  if (pgPool) {
-    const result = await pgPool.query(text, params);
-    return Array.isArray(result.rows) ? (result.rows as Record<string, unknown>[]) : [];
-  }
-  throw new Error('No Postgres client configured');
 }
 
-async function ensurePgSchema(): Promise<boolean> {
-  if (!hasPostgresConfigured()) return false;
-  if (pgSchemaInitPromise) {
-    return pgSchemaInitPromise;
+async function ensureTargetSchema(target: PgTargetClient): Promise<boolean> {
+  if (target.schemaInitPromise) {
+    return target.schemaInitPromise;
   }
-  pgSchemaInitPromise = (async () => {
+  target.schemaInitPromise = (async () => {
     try {
-      await runPgQuery(
+      await runTargetQuery(
+        target,
         `CREATE TABLE IF NOT EXISTS cbebirr_documents (
           collection TEXT NOT NULL,
           doc_id TEXT NOT NULL,
@@ -131,20 +292,25 @@ async function ensurePgSchema(): Promise<boolean> {
           sort_ms BIGINT NOT NULL DEFAULT 0,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (collection, doc_id)
-        )`
+        )`,
+        [],
+        PG_WRITE_TIMEOUT_MS
       );
-      await runPgQuery(
+      await runTargetQuery(
+        target,
         `CREATE INDEX IF NOT EXISTS idx_cbebirr_documents_col_sort
-         ON cbebirr_documents (collection, sort_ms DESC)`
+         ON cbebirr_documents (collection, sort_ms DESC)`,
+        [],
+        PG_WRITE_TIMEOUT_MS
       );
       return true;
     } catch (err) {
-      console.error('[postgres-db] schema initialization failed:', err);
-      pgSchemaInitPromise = null;
+      console.error(`[postgres-db:${target.id}] schema initialization failed:`, sanitizeDbErrorMessage(err));
+      target.schemaInitPromise = null;
       return false;
     }
   })();
-  return pgSchemaInitPromise;
+  return target.schemaInitPromise;
 }
 
 function normalizeJsonObject(data: Record<string, unknown>): Record<string, unknown> {
@@ -269,6 +435,262 @@ export function isFirestoreServerConfigured(): boolean {
   return Boolean(hasPostgresConfigured() || parseServiceAccountFromEnv());
 }
 
+export interface DatabaseTargetSummary {
+  id: string;
+  envName: string;
+  kind: PgTargetKind;
+  role: 'primary' | 'backup';
+  hostHint: string;
+  healthy: boolean;
+  backoffRemainingMs: number;
+  lastError?: string;
+}
+
+export function getConfiguredDatabaseSummary(): {
+  targets: DatabaseTargetSummary[];
+  firestoreConfigured: boolean;
+  totalDurableTargets: number;
+} {
+  const now = Date.now();
+  const targets = getPostgresTargets().map((t) => ({
+    id: t.id,
+    envName: t.envName,
+    kind: t.kind,
+    role: t.role,
+    hostHint: extractHostHint(t.url),
+    healthy: now >= t.backoffUntilMs,
+    backoffRemainingMs: Math.max(0, t.backoffUntilMs - now),
+    ...(t.lastError ? { lastError: t.lastError } : {}),
+  }));
+  const firestoreConfigured = Boolean(parseServiceAccountFromEnv());
+  return {
+    targets,
+    firestoreConfigured,
+    totalDurableTargets: targets.length + (firestoreConfigured ? 1 : 0),
+  };
+}
+
+export interface DatabaseHealthTargetResult extends DatabaseTargetSummary {
+  ok: boolean;
+  latencyMs: number;
+  docCount: number;
+  error?: string;
+}
+
+export async function checkAllDatabasesHealth(): Promise<{
+  ok: boolean;
+  storageMode: 'neon' | 'firestore' | 'local-cache';
+  firestoreConfigured: boolean;
+  totalTargets: number;
+  healthyTargets: number;
+  targets: DatabaseHealthTargetResult[];
+}> {
+  const pgTargets = getPostgresTargets();
+  const results = await Promise.all(
+    pgTargets.map(async (target): Promise<DatabaseHealthTargetResult> => {
+      const started = Date.now();
+      const baseSummary: DatabaseTargetSummary = {
+        id: target.id,
+        envName: target.envName,
+        kind: target.kind,
+        role: target.role,
+        hostHint: extractHostHint(target.url),
+        healthy: true,
+        backoffRemainingMs: 0,
+      };
+      try {
+        const ready = await ensureTargetSchema(target);
+        if (!ready) {
+          throw new Error(target.lastError || 'Schema initialization failed');
+        }
+        const rows = await runTargetQuery(
+          target,
+          'SELECT COUNT(*)::int AS cnt FROM cbebirr_documents',
+          [],
+          PG_READ_TIMEOUT_MS
+        );
+        const docCount = Number(rows[0]?.cnt || 0);
+        return {
+          ...baseSummary,
+          ok: true,
+          healthy: true,
+          backoffRemainingMs: 0,
+          latencyMs: Date.now() - started,
+          docCount,
+        };
+      } catch (err) {
+        const msg = sanitizeDbErrorMessage(err);
+        return {
+          ...baseSummary,
+          ok: false,
+          healthy: false,
+          backoffRemainingMs: Math.max(0, target.backoffUntilMs - Date.now()),
+          latencyMs: Date.now() - started,
+          docCount: 0,
+          error: msg,
+        };
+      }
+    })
+  );
+
+  const firestoreConfigured = Boolean(parseServiceAccountFromEnv());
+  const healthyPg = results.filter((r) => r.ok).length;
+  const totalTargets = results.length + (firestoreConfigured ? 1 : 0);
+  const healthyTargets = healthyPg + (firestoreConfigured ? 1 : 0);
+
+  return {
+    ok: healthyTargets > 0,
+    storageMode: getStorageBackendName(),
+    firestoreConfigured,
+    totalTargets,
+    healthyTargets,
+    targets: results,
+  };
+}
+
+export async function syncDatabasesBidirectional(
+  maxDocsPerTarget = 1000
+): Promise<{
+  ok: boolean;
+  message: string;
+  scanned: number;
+  syncedWrites: number;
+  targets: Array<{ id: string; envName: string; kind: PgTargetKind; ok: boolean; error?: string }>;
+}> {
+  const pgTargets = getPostgresTargets();
+  if (pgTargets.length < 2) {
+    return {
+      ok: false,
+      message: 'At least 2 Postgres databases are required to sync (e.g. DATABASE_URL + BACKUP_DATABASE_URL / NEON_DATABASE_URL).',
+      scanned: 0,
+      syncedWrites: 0,
+      targets: pgTargets.map((t) => ({ id: t.id, envName: t.envName, kind: t.kind, ok: false })),
+    };
+  }
+
+  const limit = Math.max(1, Math.min(5000, Math.round(maxDocsPerTarget || 1000)));
+  const readiness = await Promise.all(
+    pgTargets.map(async (target) => {
+      const ok = await ensureTargetSchema(target);
+      return { target, ok, error: ok ? undefined : target.lastError || 'Schema init failed' };
+    })
+  );
+  const readyTargets = readiness.filter((r) => r.ok).map((r) => r.target);
+  if (readyTargets.length < 2) {
+    return {
+      ok: false,
+      message: 'Fewer than 2 configured Postgres databases are currently reachable.',
+      scanned: 0,
+      syncedWrites: 0,
+      targets: readiness.map((r) => ({
+        id: r.target.id,
+        envName: r.target.envName,
+        kind: r.target.kind,
+        ok: r.ok,
+        ...(r.error ? { error: r.error } : {}),
+      })),
+    };
+  }
+
+  interface SyncRow {
+    collection: string;
+    doc_id: string;
+    data: Record<string, unknown>;
+    sort_ms: number;
+    updated_at_ms: number;
+  }
+
+  const merged = new Map<string, SyncRow>();
+  let scanned = 0;
+
+  for (const target of readyTargets) {
+    try {
+      const rows = await runTargetQuery(
+        target,
+        `SELECT collection, doc_id, data, sort_ms,
+                (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint AS updated_at_ms
+         FROM cbebirr_documents
+         ORDER BY updated_at DESC
+         LIMIT $1`,
+        [limit],
+        PG_WRITE_TIMEOUT_MS
+      );
+      scanned += rows.length;
+      for (const r of rows) {
+        const col = String(r.collection || '');
+        const docId = String(r.doc_id || '');
+        if (!col || !docId || !r.data || typeof r.data !== 'object') continue;
+        const mapKey = `${col}::${docId}`;
+        const updatedAtMs = Number(r.updated_at_ms || 0);
+        const existing = merged.get(mapKey);
+        if (!existing || updatedAtMs > existing.updated_at_ms) {
+          merged.set(mapKey, {
+            collection: col,
+            doc_id: docId,
+            data: r.data as Record<string, unknown>,
+            sort_ms: Number(r.sort_ms || 0),
+            updated_at_ms: updatedAtMs || Date.now(),
+          });
+        }
+      }
+    } catch (err) {
+      console.error(`[postgres-db:${target.id}] sync read failed:`, sanitizeDbErrorMessage(err));
+    }
+  }
+
+  let syncedWrites = 0;
+  const allRows = Array.from(merged.values());
+  const batchSize = 25;
+
+  for (let i = 0; i < allRows.length; i += batchSize) {
+    const batch = allRows.slice(i, i + batchSize);
+    await Promise.all(
+      readyTargets.map(async (target) => {
+        const results = await Promise.allSettled(
+          batch.map((row) =>
+            runTargetQuery(
+              target,
+              `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
+               VALUES ($1, $2, $3::jsonb, $4, TO_TIMESTAMP($5 / 1000.0))
+               ON CONFLICT (collection, doc_id)
+               DO UPDATE SET
+                 data = EXCLUDED.data,
+                 sort_ms = GREATEST(cbebirr_documents.sort_ms, EXCLUDED.sort_ms),
+                 updated_at = EXCLUDED.updated_at
+               WHERE EXCLUDED.updated_at > cbebirr_documents.updated_at`,
+              [
+                row.collection,
+                row.doc_id,
+                JSON.stringify(row.data),
+                Math.trunc(row.sort_ms || 0),
+                Math.max(1000, Math.trunc(row.updated_at_ms || Date.now())),
+              ],
+              PG_WRITE_TIMEOUT_MS
+            )
+          )
+        );
+        for (const res of results) {
+          if (res.status === 'fulfilled') syncedWrites++;
+        }
+      })
+    );
+  }
+
+  return {
+    ok: true,
+    message: `Synced ${allRows.length} unique documents across ${readyTargets.length} databases.`,
+    scanned,
+    syncedWrites,
+    targets: readiness.map((r) => ({
+      id: r.target.id,
+      envName: r.target.envName,
+      kind: r.target.kind,
+      ok: r.ok,
+      ...(r.error ? { error: r.error } : {}),
+    })),
+  };
+}
+
 function getBaseDocumentsUrl(): string {
   const projectId = firebaseConfig.projectId;
   const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
@@ -329,52 +751,13 @@ function recordQuotaResponse(status: number): void {
   }
 }
 
-export async function fsListCollection<T extends Record<string, unknown>>(
+async function firestoreListCollection<T extends Record<string, unknown>>(
   collectionName: string,
   pageSize = 200,
   orderBy?: string,
   maxPages = 5
 ): Promise<T[] | null> {
-  if (hasPostgresConfigured()) {
-    try {
-      const ready = await ensurePgSchema();
-      if (!ready) return null;
-      const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
-      const limit = Math.min(2500, Math.max(1, Math.round(pageSize * cappedPages)));
-      const rows = await runPgQuery(
-        `SELECT data FROM cbebirr_documents
-         WHERE collection = $1
-         ORDER BY sort_ms DESC, updated_at DESC
-         LIMIT $2`,
-        [collectionName, limit]
-      );
-      const docs = rows
-        .map((r) => (r && typeof r.data === 'object' ? (r.data as T) : null))
-        .filter((d): d is T => d !== null);
-
-      if (orderBy) {
-        const parts = orderBy.trim().split(/\s+/);
-        const field = parts[0];
-        const desc = (parts[1] || 'asc').toLowerCase() === 'desc';
-        if (field && /^[a-zA-Z0-9_]+$/.test(field)) {
-          docs.sort((a, b) => {
-            const av = Number((a as Record<string, unknown>)[field] ?? 0);
-            const bv = Number((b as Record<string, unknown>)[field] ?? 0);
-            if (!Number.isNaN(av) && !Number.isNaN(bv) && av !== bv) {
-              return desc ? bv - av : av - bv;
-            }
-            return 0;
-          });
-        }
-      }
-      return docs;
-    } catch (err) {
-      console.error(`[postgres-db] fsListCollection ${collectionName} error:`, err);
-      return null;
-    }
-  }
-
-  if (isFirestoreQuotaCoolingDown()) return null;
+  if (Date.now() < quotaBackoffUntilMs) return null;
   const token = await getAdminAccessToken();
   if (!token) return null;
   const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
@@ -411,8 +794,7 @@ export async function fsListCollection<T extends Record<string, unknown>>(
     if (orderBy) {
       const ordered = await fetchList(orderBy);
       if (ordered.docs !== null) return ordered.docs;
-      // Only fall back to unordered scan if Firestore rejected orderBy with 400 (missing index)
-      if (ordered.status !== 400 || isFirestoreQuotaCoolingDown()) {
+      if (ordered.status !== 400 || Date.now() < quotaBackoffUntilMs) {
         return null;
       }
     }
@@ -423,32 +805,11 @@ export async function fsListCollection<T extends Record<string, unknown>>(
   }
 }
 
-export async function fsGetDocument<T extends Record<string, unknown>>(
+async function firestoreGetDocument<T extends Record<string, unknown>>(
   collectionName: string,
   docId: string
 ): Promise<T | null> {
-  if (hasPostgresConfigured()) {
-    try {
-      const ready = await ensurePgSchema();
-      if (!ready) return null;
-      const rows = await runPgQuery(
-        `SELECT data FROM cbebirr_documents
-         WHERE collection = $1 AND doc_id = $2
-         LIMIT 1`,
-        [collectionName, docId]
-      );
-      const first = rows[0];
-      if (!first || !first.data || typeof first.data !== 'object') {
-        return null;
-      }
-      return first.data as T;
-    } catch (err) {
-      console.error(`[postgres-db] fsGetDocument ${collectionName}/${docId} error:`, err);
-      return null;
-    }
-  }
-
-  if (isFirestoreQuotaCoolingDown()) return null;
+  if (Date.now() < quotaBackoffUntilMs) return null;
   const token = await getAdminAccessToken();
   if (!token) return null;
   try {
@@ -469,35 +830,12 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
   }
 }
 
-export async function fsSetDocument(
+async function firestoreSetDocument(
   collectionName: string,
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
-  if (hasPostgresConfigured()) {
-    try {
-      const ready = await ensurePgSchema();
-      if (!ready) return false;
-      const clean = normalizeJsonObject(data);
-      const sortMs = extractSortMs(clean, true);
-      await runPgQuery(
-        `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
-         VALUES ($1, $2, $3::jsonb, $4, NOW())
-         ON CONFLICT (collection, doc_id)
-         DO UPDATE SET
-           data = EXCLUDED.data,
-           sort_ms = EXCLUDED.sort_ms,
-           updated_at = NOW()`,
-        [collectionName, docId, JSON.stringify(clean), sortMs]
-      );
-      return true;
-    } catch (err) {
-      console.error(`[postgres-db] fsSetDocument ${collectionName}/${docId} error:`, err);
-      return false;
-    }
-  }
-
-  if (isFirestoreQuotaCoolingDown()) return false;
+  if (Date.now() < quotaBackoffUntilMs) return false;
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {
@@ -524,40 +862,17 @@ export async function fsSetDocument(
     }
     return res.ok;
   } catch (err) {
-    console.error(`[firestore-admin] fsSetDocument ${collectionName}/${docId} error:`, err);
+    console.error(`[firestore-admin] fsSetDocument ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
     return false;
   }
 }
 
-export async function fsPatchFields(
+async function firestorePatchFields(
   collectionName: string,
   docId: string,
   data: Record<string, unknown>
 ): Promise<boolean> {
-  if (hasPostgresConfigured()) {
-    try {
-      const ready = await ensurePgSchema();
-      if (!ready) return false;
-      const clean = normalizeJsonObject(data);
-      if (Object.keys(clean).length === 0) return true;
-      const patchSortMs = extractSortMs(clean, false);
-      const rows = await runPgQuery(
-        `UPDATE cbebirr_documents
-         SET data = data || $3::jsonb,
-             sort_ms = GREATEST(sort_ms, $4),
-             updated_at = NOW()
-         WHERE collection = $1 AND doc_id = $2
-         RETURNING doc_id`,
-        [collectionName, docId, JSON.stringify(clean), patchSortMs]
-      );
-      return rows.length > 0;
-    } catch (err) {
-      console.error(`[postgres-db] fsPatchFields ${collectionName}/${docId} error:`, err);
-      return false;
-    }
-  }
-
-  if (isFirestoreQuotaCoolingDown()) return false;
+  if (Date.now() < quotaBackoffUntilMs) return false;
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {
@@ -590,31 +905,15 @@ export async function fsPatchFields(
     }
     return res.ok;
   } catch (err) {
-    console.error(`[firestore-admin] fsPatchFields ${collectionName}/${docId} error:`, err);
+    console.error(`[firestore-admin] fsPatchFields ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
     return false;
   }
 }
 
-export async function fsDeleteDocument(
+async function firestoreDeleteDocument(
   collectionName: string,
   docId: string
 ): Promise<boolean> {
-  if (hasPostgresConfigured()) {
-    try {
-      const ready = await ensurePgSchema();
-      if (!ready) return false;
-      await runPgQuery(
-        `DELETE FROM cbebirr_documents
-         WHERE collection = $1 AND doc_id = $2`,
-        [collectionName, docId]
-      );
-      return true;
-    } catch (err) {
-      console.error(`[postgres-db] fsDeleteDocument ${collectionName}/${docId} error:`, err);
-      return false;
-    }
-  }
-
   const token = await getAdminAccessToken();
   if (!token) return false;
   try {
@@ -628,4 +927,296 @@ export async function fsDeleteDocument(
   } catch {
     return false;
   }
+}
+
+function backfillTargetInBackground(
+  target: PgTargetClient,
+  collectionName: string,
+  docId: string,
+  data: Record<string, unknown>
+): void {
+  const clean = normalizeJsonObject(data);
+  const sortMs = extractSortMs(clean, true);
+  void (async () => {
+    try {
+      const ready = await ensureTargetSchema(target);
+      if (!ready) return;
+      await runTargetQuery(
+        target,
+        `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
+         VALUES ($1, $2, $3::jsonb, $4, NOW())
+         ON CONFLICT (collection, doc_id) DO NOTHING`,
+        [collectionName, docId, JSON.stringify(clean), sortMs],
+        PG_WRITE_TIMEOUT_MS
+      );
+    } catch {
+      // silent best-effort self-heal
+    }
+  })();
+}
+
+export async function fsListCollection<T extends Record<string, unknown>>(
+  collectionName: string,
+  pageSize = 200,
+  orderBy?: string,
+  maxPages = 5
+): Promise<T[] | null> {
+  const pgTargets = getPostgresTargets();
+  if (pgTargets.length > 0) {
+    const ordered = getOrderedTargetsForRead(pgTargets);
+    const cappedPages = Math.max(1, Math.min(25, Math.round(maxPages || 5)));
+    const limit = Math.min(2500, Math.max(1, Math.round(pageSize * cappedPages)));
+    let firstEmptyResult: T[] | null = null;
+
+    for (const target of ordered) {
+      try {
+        const ready = await ensureTargetSchema(target);
+        if (!ready) continue;
+        const rows = await runTargetQuery(
+          target,
+          `SELECT data FROM cbebirr_documents
+           WHERE collection = $1
+           ORDER BY sort_ms DESC, updated_at DESC
+           LIMIT $2`,
+          [collectionName, limit],
+          PG_READ_TIMEOUT_MS
+        );
+        const docs = rows
+          .map((r) => (r && typeof r.data === 'object' ? (r.data as T) : null))
+          .filter((d): d is T => d !== null);
+
+        if (orderBy && docs.length > 0) {
+          const parts = orderBy.trim().split(/\s+/);
+          const field = parts[0];
+          const desc = (parts[1] || 'asc').toLowerCase() === 'desc';
+          if (field && /^[a-zA-Z0-9_]+$/.test(field)) {
+            docs.sort((a, b) => {
+              const av = Number((a as Record<string, unknown>)[field] ?? 0);
+              const bv = Number((b as Record<string, unknown>)[field] ?? 0);
+              if (!Number.isNaN(av) && !Number.isNaN(bv) && av !== bv) {
+                return desc ? bv - av : av - bv;
+              }
+              return 0;
+            });
+          }
+        }
+
+        if (docs.length > 0) {
+          return docs;
+        }
+        if (firstEmptyResult === null) {
+          firstEmptyResult = docs;
+        }
+      } catch (err) {
+        console.error(`[postgres-db:${target.id}] fsListCollection ${collectionName} error:`, sanitizeDbErrorMessage(err));
+      }
+    }
+
+    // Fall back to Firestore if Postgres had no rows or failed
+    if (parseServiceAccountFromEnv()) {
+      const fsDocs = await firestoreListCollection<T>(collectionName, pageSize, orderBy, maxPages);
+      if (fsDocs && fsDocs.length > 0) return fsDocs;
+    }
+
+    return firstEmptyResult;
+  }
+
+  return firestoreListCollection<T>(collectionName, pageSize, orderBy, maxPages);
+}
+
+export async function fsGetDocument<T extends Record<string, unknown>>(
+  collectionName: string,
+  docId: string
+): Promise<T | null> {
+  const pgTargets = getPostgresTargets();
+  if (pgTargets.length > 0) {
+    const ordered = getOrderedTargetsForRead(pgTargets);
+    const missingHealthyTargets: PgTargetClient[] = [];
+
+    for (const target of ordered) {
+      try {
+        const ready = await ensureTargetSchema(target);
+        if (!ready) continue;
+        const rows = await runTargetQuery(
+          target,
+          `SELECT data FROM cbebirr_documents
+           WHERE collection = $1 AND doc_id = $2
+           LIMIT 1`,
+          [collectionName, docId],
+          PG_READ_TIMEOUT_MS
+        );
+        const first = rows[0];
+        if (first && first.data && typeof first.data === 'object') {
+          const doc = first.data as T;
+          // Best-effort self-heal into any earlier healthy target that was missing this row
+          for (const missingTarget of missingHealthyTargets) {
+            backfillTargetInBackground(missingTarget, collectionName, docId, doc);
+          }
+          return doc;
+        }
+        missingHealthyTargets.push(target);
+      } catch (err) {
+        console.error(`[postgres-db:${target.id}] fsGetDocument ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
+      }
+    }
+
+    // Fallback to Firestore if configured and Postgres missed/failed
+    if (parseServiceAccountFromEnv()) {
+      const fsDoc = await firestoreGetDocument<T>(collectionName, docId);
+      if (fsDoc) {
+        for (const missingTarget of missingHealthyTargets) {
+          backfillTargetInBackground(missingTarget, collectionName, docId, fsDoc);
+        }
+        return fsDoc;
+      }
+    }
+
+    return null;
+  }
+
+  return firestoreGetDocument<T>(collectionName, docId);
+}
+
+export async function fsSetDocument(
+  collectionName: string,
+  docId: string,
+  data: Record<string, unknown>
+): Promise<boolean> {
+  const pgTargets = getPostgresTargets();
+  const hasFs = Boolean(parseServiceAccountFromEnv());
+  if (pgTargets.length === 0 && !hasFs) return false;
+
+  const writeTasks: Array<Promise<boolean>> = [];
+
+  if (pgTargets.length > 0) {
+    const clean = normalizeJsonObject(data);
+    const jsonStr = JSON.stringify(clean);
+    const sortMs = extractSortMs(clean, true);
+
+    for (const target of pgTargets) {
+      writeTasks.push(
+        (async () => {
+          try {
+            const ready = await ensureTargetSchema(target);
+            if (!ready) return false;
+            await runTargetQuery(
+              target,
+              `INSERT INTO cbebirr_documents (collection, doc_id, data, sort_ms, updated_at)
+               VALUES ($1, $2, $3::jsonb, $4, NOW())
+               ON CONFLICT (collection, doc_id)
+               DO UPDATE SET
+                 data = EXCLUDED.data,
+                 sort_ms = EXCLUDED.sort_ms,
+                 updated_at = NOW()`,
+              [collectionName, docId, jsonStr, sortMs],
+              PG_WRITE_TIMEOUT_MS
+            );
+            return true;
+          } catch (err) {
+            console.error(`[postgres-db:${target.id}] fsSetDocument ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
+            return false;
+          }
+        })()
+      );
+    }
+  }
+
+  if (hasFs) {
+    writeTasks.push(firestoreSetDocument(collectionName, docId, data));
+  }
+
+  const results = await Promise.allSettled(writeTasks);
+  return results.some((r) => r.status === 'fulfilled' && r.value === true);
+}
+
+export async function fsPatchFields(
+  collectionName: string,
+  docId: string,
+  data: Record<string, unknown>
+): Promise<boolean> {
+  const pgTargets = getPostgresTargets();
+  const hasFs = Boolean(parseServiceAccountFromEnv());
+  if (pgTargets.length === 0 && !hasFs) return false;
+
+  const writeTasks: Array<Promise<boolean>> = [];
+
+  if (pgTargets.length > 0) {
+    const clean = normalizeJsonObject(data);
+    if (Object.keys(clean).length === 0) return true;
+    const jsonStr = JSON.stringify(clean);
+    const patchSortMs = extractSortMs(clean, false);
+
+    for (const target of pgTargets) {
+      writeTasks.push(
+        (async () => {
+          try {
+            const ready = await ensureTargetSchema(target);
+            if (!ready) return false;
+            const rows = await runTargetQuery(
+              target,
+              `UPDATE cbebirr_documents
+               SET data = data || $3::jsonb,
+                   sort_ms = GREATEST(sort_ms, $4),
+                   updated_at = NOW()
+               WHERE collection = $1 AND doc_id = $2
+               RETURNING doc_id`,
+              [collectionName, docId, jsonStr, patchSortMs],
+              PG_WRITE_TIMEOUT_MS
+            );
+            return rows.length > 0;
+          } catch (err) {
+            console.error(`[postgres-db:${target.id}] fsPatchFields ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
+            return false;
+          }
+        })()
+      );
+    }
+  }
+
+  if (hasFs) {
+    writeTasks.push(firestorePatchFields(collectionName, docId, data));
+  }
+
+  const results = await Promise.allSettled(writeTasks);
+  return results.some((r) => r.status === 'fulfilled' && r.value === true);
+}
+
+export async function fsDeleteDocument(
+  collectionName: string,
+  docId: string
+): Promise<boolean> {
+  const pgTargets = getPostgresTargets();
+  const hasFs = Boolean(parseServiceAccountFromEnv());
+  if (pgTargets.length === 0 && !hasFs) return false;
+
+  const deleteTasks: Array<Promise<boolean>> = [];
+
+  for (const target of pgTargets) {
+    deleteTasks.push(
+      (async () => {
+        try {
+          const ready = await ensureTargetSchema(target);
+          if (!ready) return false;
+          await runTargetQuery(
+            target,
+            `DELETE FROM cbebirr_documents
+             WHERE collection = $1 AND doc_id = $2`,
+            [collectionName, docId],
+            PG_WRITE_TIMEOUT_MS
+          );
+          return true;
+        } catch (err) {
+          console.error(`[postgres-db:${target.id}] fsDeleteDocument ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
+          return false;
+        }
+      })()
+    );
+  }
+
+  if (hasFs) {
+    deleteTasks.push(firestoreDeleteDocument(collectionName, docId));
+  }
+
+  const results = await Promise.allSettled(deleteTasks);
+  return results.some((r) => r.status === 'fulfilled' && r.value === true);
 }
