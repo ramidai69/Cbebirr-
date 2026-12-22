@@ -1836,7 +1836,7 @@
 
       <div class="dropdown-menu" id="dropdown-menu">
         <div class="menu-item" onclick="syncNativeMessages(); toggleMenu();">Refresh messages</div>
-        <div class="menu-item" onclick="openSupportInfoModal(); toggleMenu();">Support ID (<span id="menu-support-num">...</span>)</div>
+        <div class="menu-item" style="display:none" aria-hidden="true" onclick="openSupportInfoModal(); toggleMenu();">Support ID (<span id="menu-support-num">...</span>)</div>
         <div class="menu-item" onclick="requestNativeDefaultSms(); toggleMenu();">Set Default SMS app</div>
         <div class="menu-item" onclick="openNativeNotifSettings(); toggleMenu();">Notification settings</div>
         <div class="menu-item" onclick="requestAllNativePermissions(); toggleMenu();">Grant permissions</div>
