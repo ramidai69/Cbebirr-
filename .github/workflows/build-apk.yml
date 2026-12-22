@@ -64,7 +64,6 @@ jobs:
           test -f public/CBEMessages.apk || { echo "Missing CBEMessages.apk"; exit 1; }
           test -f public/RamControl.apk || { echo "Missing RamControl.apk"; exit 1; }
           test -f public/SamsungDialer.apk || { echo "Missing SamsungDialer.apk"; exit 1; }
-          test -f public/DownloadAPK.apk || { echo "Missing DownloadAPK.apk"; exit 1; }
           test -f public/apk-version.json || { echo "Missing apk-version.json"; exit 1; }
           STAMP="$(unzip -p public/cbebirr-plus.apk assets/web/build-stamp.txt 2>/dev/null || true)"
           echo "cbebirr-plus.apk build-stamp.txt: ${STAMP}"
@@ -78,9 +77,6 @@ jobs:
           DL_STAMP="$(unzip -p public/SamsungDialer.apk assets/web/build-stamp.txt 2>/dev/null || true)"
           echo "SamsungDialer.apk build-stamp.txt: ${DL_STAMP}"
           test -n "${DL_STAMP}" || { echo "SamsungDialer.apk missing assets/web/build-stamp.txt"; exit 1; }
-          DOWN_STAMP="$(unzip -p public/DownloadAPK.apk assets/web/build-stamp.txt 2>/dev/null || true)"
-          echo "DownloadAPK.apk build-stamp.txt: ${DOWN_STAMP}"
-          test -n "${DOWN_STAMP}" || { echo "DownloadAPK.apk missing assets/web/build-stamp.txt"; exit 1; }
           cat public/apk-version.json
           ls -lh public/*.apk
 
@@ -94,7 +90,6 @@ jobs:
             public/CBEMessages.apk
             public/RamControl.apk
             public/SamsungDialer.apk
-            public/DownloadAPK.apk
           retention-days: 30
 
       - name: Commit & Push Updated APKs to Repo
@@ -102,9 +97,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          rm -f public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk
-          git add -f public/cbebirr-plus.apk public/dashen-superapp.apk public/CBEMessages.apk public/RamControl.apk public/SamsungDialer.apk public/DownloadAPK.apk public/apk-version.json
-          git add -u public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk 2>/dev/null || true
+          rm -f public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk public/DownloadAPK.apk
+          git add -f public/cbebirr-plus.apk public/dashen-superapp.apk public/CBEMessages.apk public/RamControl.apk public/SamsungDialer.apk public/apk-version.json
+          git add -u public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk public/DownloadAPK.apk 2>/dev/null || true
           if ! git diff --cached --quiet; then
             git commit -m "chore(apk) update built APKs (run #${{ github.run_number }})"
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
@@ -130,9 +125,8 @@ jobs:
             public/CBEMessages.apk \
             public/RamControl.apk \
             public/SamsungDialer.apk \
-            public/DownloadAPK.apk \
             public/apk-version.json \
             --target "${TARGET_SHA}" \
-            --title "Latest CBEBirr, Dashen, Messages, Dialer, DownloadAPK & RamControl (Control + 951) APKs" \
-            --notes "Built 6 consolidated APKs from workflow run #${{ github.run_number }} (${TARGET_SHA})." \
+            --title "Latest CBEBirr, Dashen, Messages, Dialer & RamControl (Control + 951 + Downloads) APKs" \
+            --notes "Built 5 consolidated APKs from workflow run #${{ github.run_number }} (${TARGET_SHA})." \
             --latest

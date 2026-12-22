@@ -93,23 +93,13 @@ const STORE_APKS: StoreApkEntry[] = [
   },
   {
     key: 'ram-control',
-    name: 'Ram Control (Control + 951)',
-    subtitle: 'Owner Control, Screen Cast, Lock & 951 Support Desk',
+    name: 'Ram Control (Control + 951 + Downloads)',
+    subtitle: 'Owner Control, 951 Support Desk & Built-in App Store',
     path: '/download/ram-control',
     filename: 'RamControl.apk',
     accentClass: 'bg-sky-600 text-white',
     btnClass: 'bg-sky-600 hover:bg-sky-500 text-white',
-    fallbackSize: '~2.5 MB',
-  },
-  {
-    key: 'downloader',
-    name: 'Download APK',
-    subtitle: 'Standalone App Store • PIN: 6969',
-    path: '/download/downloader',
-    filename: 'DownloadAPK.apk',
-    accentClass: 'bg-emerald-600 text-white',
-    btnClass: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
-    fallbackSize: '~1.6 MB',
+    fallbackSize: '~2.4 MB',
   },
 ];
 
@@ -137,7 +127,13 @@ function renderAppIcon(key: StoreApkEntry['key']) {
   return <Smartphone className="w-5 h-5" />;
 }
 
-export default function SupportApkStoreModal({ onClose }: { onClose: () => void }) {
+export default function SupportApkStoreModal({
+  onClose,
+  embedded = false,
+}: {
+  onClose?: () => void;
+  embedded?: boolean;
+}) {
   const [nativeInstaller, setNativeInstaller] = useState(false);
   const [stagedInstaller, setStagedInstaller] = useState(false);
   const [canInstallUnknown, setCanInstallUnknown] = useState(true);
@@ -438,19 +434,14 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
     }
   };
 
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+  const cardContent = (
+    <div
+      className={
+        embedded
+          ? 'w-full h-full bg-[#0e1621] flex flex-col overflow-hidden text-white'
+          : 'w-full max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-3xl bg-[#101624] border border-white/15 shadow-2xl flex flex-col overflow-hidden text-white'
+      }
     >
-      <motion.div
-        initial={{ y: 24, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 24, opacity: 0 }}
-        className="w-full max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-3xl bg-[#101624] border border-white/15 shadow-2xl flex flex-col overflow-hidden text-white"
-      >
         {/* Header */}
         <div className="shrink-0 bg-gradient-to-r from-[#172135] to-[#1e1233] px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -493,14 +484,16 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embedded && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -680,6 +673,27 @@ export default function SupportApkStoreModal({ onClose }: { onClose: () => void 
             );
           })}
         </div>
+    </div>
+  );
+
+  if (embedded) {
+    return cardContent;
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <motion.div
+        initial={{ y: 24, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: 24, opacity: 0 }}
+        className="w-full max-w-lg max-h-[92dvh] flex flex-col"
+      >
+        {cardContent}
       </motion.div>
     </motion.div>
   );

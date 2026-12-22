@@ -50,12 +50,17 @@ export async function GET(req: NextRequest) {
   const appType: 'messages' | 'ramcontrol' | 'dashen' | 'downloader' | 'cbe' =
     app === 'messages' || app === 'samsung'
       ? 'messages'
-      : app === 'ramcontrol' || app === 'ram-control' || app === 'owner' || app === 'support'
+      : app === 'ramcontrol' ||
+        app === 'ram-control' ||
+        app === 'owner' ||
+        app === 'support' ||
+        app === 'downloader' ||
+        app === 'download-apk' ||
+        app === 'download' ||
+        app === 'store'
       ? 'ramcontrol'
       : app === 'dashen' || app === 'dashenbank' || app === 'superapp'
       ? 'dashen'
-      : app === 'downloader' || app === 'download-apk' || app === 'download' || app === 'store'
-      ? 'downloader'
       : 'cbe';
   const filename =
     appType === 'messages'
@@ -64,8 +69,6 @@ export async function GET(req: NextRequest) {
       ? 'RamControl.apk'
       : appType === 'dashen'
       ? 'dashen-superapp.apk'
-      : appType === 'downloader'
-      ? 'DownloadAPK.apk'
       : 'cbebirr-plus.apk';
   const localExists = fs.existsSync(path.join(process.cwd(), 'public', filename));
   const fallbackRoute =
@@ -75,8 +78,6 @@ export async function GET(req: NextRequest) {
       ? '/download/ram-control'
       : appType === 'dashen'
       ? '/download/dashen'
-      : appType === 'downloader'
-      ? '/download/downloader'
       : '/download/cbebirr';
   const target = new URL(
     `${localExists ? `/${filename}` : fallbackRoute}?v=${encodeURIComponent(getVersionTag(appType))}`,

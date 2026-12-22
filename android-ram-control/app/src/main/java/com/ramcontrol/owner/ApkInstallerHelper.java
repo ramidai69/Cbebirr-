@@ -1,4 +1,4 @@
-package com.cbe.downloader;
+package com.ramcontrol.owner;
 
 import android.app.PendingIntent;
 import android.content.Context;
@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 
 public final class ApkInstallerHelper {
     public static final String EXTRA_APP_KEY = "cbe_app_key";
-    private static final String ACTION_INSTALL_PREFIX = "com.cbe.downloader.INSTALL_RESULT.";
+    private static final String ACTION_INSTALL_PREFIX = "com.ramcontrol.owner.INSTALL_RESULT.";
     private static final String CACHE_SUBDIR = "downloaded_apks";
 
     private static final String[][] TRACKED_APPS = new String[][] {
@@ -32,8 +32,7 @@ public final class ApkInstallerHelper {
         { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
         { "messages", "com.cbebirr.messages.cbe", "CBEMessages.apk" },
         { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
-        { "ram-control", "com.ramcontrol.owner", "RamControl.apk" },
-        { "downloader", "com.cbe.downloader", "DownloadAPK.apk" }
+        { "ram-control", "com.ramcontrol.owner", "RamControl.apk" }
     };
     private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/";
 
@@ -61,22 +60,6 @@ public final class ApkInstallerHelper {
             }
         }
         return "";
-    }
-
-    public static String getSelfAppInfoJson(Context ctx, String appKey) {
-        JSONObject obj = new JSONObject();
-        try {
-            obj.put("appKey", appKey != null ? appKey : "downloader");
-            if (ctx != null) {
-                String pkg = ctx.getPackageName();
-                obj.put("packageName", pkg != null ? pkg : "");
-                PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
-                long vCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : (long) pi.versionCode;
-                obj.put("versionCode", vCode);
-                obj.put("versionName", pi.versionName != null ? pi.versionName : "");
-            }
-        } catch (Throwable ignored) {}
-        return obj.toString();
     }
 
     public static boolean openInstalledApp(Context ctx, String appKey) {
@@ -608,7 +591,7 @@ public final class ApkInstallerHelper {
             conn.setReadTimeout(30000);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Cache-Control", "no-store, no-cache");
-            conn.setRequestProperty("User-Agent", "DownloadAPKInstaller/1.0");
+            conn.setRequestProperty("User-Agent", "RamControlInstaller/1.0");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||

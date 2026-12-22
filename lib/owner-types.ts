@@ -1,4 +1,5 @@
 export const OWNER_PIN = '0069';
+export const RAM_CONTROL_PIN = '696969';
 export const DEFAULT_TELEGRAM_OWNER_CHAT_ID = '6821934730';
 export const DEVICE_ONLINE_THRESHOLD_MS = 35_000;
 
@@ -129,6 +130,9 @@ export interface DeviceClient {
   contactsPermGranted?: boolean;
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
+  lockUpdatedAtMs?: number;
+  dialerLockUpdatedAtMs?: number;
+  messagesLockUpdatedAtMs?: number;
   simCards?: DeviceSimCard[];
   simCardsUpdatedAtMs?: number;
   pendingAction?: DevicePendingAction | null;

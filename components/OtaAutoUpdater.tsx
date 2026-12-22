@@ -32,7 +32,7 @@ const APK_APP_CONFIG: Record<ApkAppKey, ApkMetaConfig> = {
   dialer: { filename: 'SamsungDialer.apk', downloadPath: '/download/dialer', codeField: 'dialerVersionCode' },
   support: { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
   'ram-control': { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
-  downloader: { filename: 'DownloadAPK.apk', downloadPath: '/download/downloader', codeField: 'downloaderVersionCode' },
+  downloader: { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
 };
 
 interface NativeUpdaterBridge {

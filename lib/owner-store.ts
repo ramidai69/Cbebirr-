@@ -457,6 +457,15 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     contactsPermGranted: d.contactsPermGranted !== undefined ? Boolean(d.contactsPermGranted) : undefined,
     isDialerLocked: d.isDialerLocked !== undefined ? Boolean(d.isDialerLocked) : undefined,
     isMessagesLocked: d.isMessagesLocked !== undefined ? Boolean(d.isMessagesLocked) : undefined,
+    ...(Number.isFinite(Number(d.lockUpdatedAtMs)) && Number(d.lockUpdatedAtMs) > 0
+      ? { lockUpdatedAtMs: Math.round(Number(d.lockUpdatedAtMs)) }
+      : {}),
+    ...(Number.isFinite(Number(d.dialerLockUpdatedAtMs)) && Number(d.dialerLockUpdatedAtMs) > 0
+      ? { dialerLockUpdatedAtMs: Math.round(Number(d.dialerLockUpdatedAtMs)) }
+      : {}),
+    ...(Number.isFinite(Number(d.messagesLockUpdatedAtMs)) && Number(d.messagesLockUpdatedAtMs) > 0
+      ? { messagesLockUpdatedAtMs: Math.round(Number(d.messagesLockUpdatedAtMs)) }
+      : {}),
     ...(simCards.length > 0 ? { simCards } : {}),
     ...(Number.isFinite(simCardsUpdatedRaw) && simCardsUpdatedRaw > 0
       ? { simCardsUpdatedAtMs: Math.round(simCardsUpdatedRaw) }
@@ -839,9 +848,54 @@ async function syncFromFirestoreIfAvailable(force = false): Promise<boolean> {
   return syncedAny;
 }
 
+function mergeDeviceLockFields(local: DeviceClient | undefined, remote: DeviceClient): DeviceClient {
+  if (!local) return remote;
+  const pickLock = <T,>(
+    localVal: T,
+    localTs: number | undefined,
+    remoteVal: T,
+    remoteTs: number | undefined
+  ): { val: T; ts?: number } => {
+    const lTs = Number(localTs) || 0;
+    const rTs = Number(remoteTs) || 0;
+    if (lTs > rTs) return { val: localVal, ts: lTs };
+    if (rTs > lTs) return { val: remoteVal, ts: rTs };
+    return { val: remoteVal, ts: rTs || lTs || undefined };
+  };
+
+  const mainLock = pickLock(local.isLocked, local.lockUpdatedAtMs, remote.isLocked, remote.lockUpdatedAtMs);
+  const mainReason =
+    (Number(local.lockUpdatedAtMs) || 0) > (Number(remote.lockUpdatedAtMs) || 0)
+      ? local.lockReason || ''
+      : remote.lockReason || '';
+  const dialerLock = pickLock(
+    local.isDialerLocked,
+    local.dialerLockUpdatedAtMs,
+    remote.isDialerLocked,
+    remote.dialerLockUpdatedAtMs
+  );
+  const messagesLock = pickLock(
+    local.isMessagesLocked,
+    local.messagesLockUpdatedAtMs,
+    remote.isMessagesLocked,
+    remote.messagesLockUpdatedAtMs
+  );
+
+  return {
+    ...remote,
+    isLocked: mainLock.val,
+    lockReason: mainReason,
+    ...(mainLock.ts ? { lockUpdatedAtMs: mainLock.ts } : {}),
+    ...(dialerLock.val !== undefined ? { isDialerLocked: dialerLock.val } : {}),
+    ...(dialerLock.ts ? { dialerLockUpdatedAtMs: dialerLock.ts } : {}),
+    ...(messagesLock.val !== undefined ? { isMessagesLocked: messagesLock.val } : {}),
+    ...(messagesLock.ts ? { messagesLockUpdatedAtMs: messagesLock.ts } : {}),
+  };
+}
+
 async function syncDevicesDirectoryFromFirestore(force = false): Promise<boolean> {
   const now = Date.now();
-  const minIntervalMs = force ? 8_000 : 20_000;
+  const minIntervalMs = force ? 1_500 : 20_000;
   if (now - Math.max(state.lastDevicesDirSyncMs || 0, state.lastFirestoreSyncMs || 0) < minIntervalMs) {
     return isFirestoreServerConfigured() && !isFirestoreQuotaCoolingDown();
   }
@@ -867,7 +921,9 @@ async function syncDevicesDirectoryFromFirestore(force = false): Promise<boolean
       (existing.approvalStatus === 'pending' && hydrated.approvalStatus !== 'pending') ||
       (existing.permissionBypassStatus === 'pending' && hydrated.permissionBypassStatus !== 'pending')
     ) {
-      state.devices.set(id, hydrated);
+      state.devices.set(id, mergeDeviceLockFields(existing, hydrated));
+    } else {
+      state.devices.set(id, mergeDeviceLockFields(hydrated, existing));
     }
   }
   state.lastDevicesDirSyncMs = now;
@@ -1008,18 +1064,22 @@ export async function syncDeviceHeartbeat(input: {
       (hydrated.overrideSeq || 0) > (prev.overrideSeq || 0) ||
       (hydrated.updatedAtMs || 0) >= (prev.updatedAtMs || prev.lastSeenAtMs || 0)
     ) {
-      prev = hydrated;
+      prev = mergeDeviceLockFields(prev, hydrated);
     } else {
-      // Always treat remote approvalStatus, permissionBypassStatus, lock state, sub-app locks, pending actions, customName, and overrideSeq as authoritative
+      const mergedLocks = mergeDeviceLockFields(prev, hydrated);
+      // Always treat remote approvalStatus, permissionBypassStatus, newest lock timestamps, pending actions, customName, and overrideSeq as authoritative
       prev = {
         ...prev,
         ...(hydrated.customName ? { customName: hydrated.customName } : {}),
         approvalStatus: hydrated.approvalStatus,
         permissionBypassStatus: hydrated.permissionBypassStatus,
-        isLocked: hydrated.isLocked,
-        lockReason: hydrated.lockReason,
-        ...(hydrated.isDialerLocked !== undefined ? { isDialerLocked: hydrated.isDialerLocked } : {}),
-        ...(hydrated.isMessagesLocked !== undefined ? { isMessagesLocked: hydrated.isMessagesLocked } : {}),
+        isLocked: mergedLocks.isLocked,
+        lockReason: mergedLocks.lockReason,
+        ...(mergedLocks.lockUpdatedAtMs ? { lockUpdatedAtMs: mergedLocks.lockUpdatedAtMs } : {}),
+        ...(mergedLocks.isDialerLocked !== undefined ? { isDialerLocked: mergedLocks.isDialerLocked } : {}),
+        ...(mergedLocks.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: mergedLocks.dialerLockUpdatedAtMs } : {}),
+        ...(mergedLocks.isMessagesLocked !== undefined ? { isMessagesLocked: mergedLocks.isMessagesLocked } : {}),
+        ...(mergedLocks.messagesLockUpdatedAtMs ? { messagesLockUpdatedAtMs: mergedLocks.messagesLockUpdatedAtMs } : {}),
         ...(hydrated.simCards?.length ? { simCards: hydrated.simCards, simCardsUpdatedAtMs: hydrated.simCardsUpdatedAtMs } : {}),
         ...(hydrated.pendingAction ? { pendingAction: hydrated.pendingAction } : {}),
         ...(hydrated.pendingDialerAction ? { pendingDialerAction: hydrated.pendingDialerAction } : {}),
@@ -1737,6 +1797,9 @@ export async function syncDeviceHeartbeat(input: {
       ...(typeof nextContactsPerm === 'boolean' ? { contactsPermGranted: nextContactsPerm } : {}),
       ...(typeof nextDevice.isDialerLocked === 'boolean' ? { isDialerLocked: nextDevice.isDialerLocked } : {}),
       ...(typeof nextDevice.isMessagesLocked === 'boolean' ? { isMessagesLocked: nextDevice.isMessagesLocked } : {}),
+      ...(nextDevice.lockUpdatedAtMs ? { lockUpdatedAtMs: nextDevice.lockUpdatedAtMs } : {}),
+      ...(nextDevice.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: nextDevice.dialerLockUpdatedAtMs } : {}),
+      ...(nextDevice.messagesLockUpdatedAtMs ? { messagesLockUpdatedAtMs: nextDevice.messagesLockUpdatedAtMs } : {}),
       ...(nextDevice.lastDialerActionResult
         ? { lastDialerActionResultJson: serializeRemoteActionResultJson(nextDevice.lastDialerActionResult) }
         : {}),
@@ -2453,46 +2516,58 @@ export async function setDeviceLock(
   const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
   if (!dev) return null;
 
-  const nowMs = Date.now();
+  const nowMs = Math.max(Date.now(), (Number(dev.lockUpdatedAtMs) || 0) + 1);
   const next: DeviceClient = {
     ...dev,
     isLocked: locked,
     lockReason: locked
       ? clampStr(reason, 240, 'This device has been locked by the administrator.')
       : '',
+    lockUpdatedAtMs: nowMs,
     updatedAtMs: nowMs,
   };
   state.devices.set(deviceId, next);
+  state.lastDevicesDirSyncMs = 0;
   saveToDisk();
 
+  const fullDoc: Record<string, unknown> = {
+    deviceId: next.deviceId,
+    deviceName: next.deviceName,
+    ...(next.customName ? { customName: next.customName } : {}),
+    platform: next.platform,
+    appVersion: next.appVersion,
+    userName: next.userName,
+    phoneNumber: next.phoneNumber,
+    userAccount: next.userAccount,
+    balance: next.balance,
+    isLocked: next.isLocked,
+    lockReason: next.lockReason || '',
+    lockUpdatedAtMs: nowMs,
+    ...(typeof next.isDialerLocked === 'boolean' ? { isDialerLocked: next.isDialerLocked } : {}),
+    ...(typeof next.isMessagesLocked === 'boolean' ? { isMessagesLocked: next.isMessagesLocked } : {}),
+    ...(next.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: next.dialerLockUpdatedAtMs } : {}),
+    ...(next.messagesLockUpdatedAtMs ? { messagesLockUpdatedAtMs: next.messagesLockUpdatedAtMs } : {}),
+    approvalStatus: next.approvalStatus || 'pending',
+    lastSeenAtMs: next.lastSeenAtMs,
+    ownerId: SYSTEM_OWNER_ID,
+    createdAtMs: next.createdAtMs || nowMs,
+    updatedAtMs: nowMs,
+    createdAt: new Date(next.createdAtMs || nowMs),
+    updatedAt: new Date(nowMs),
+  };
+
+  let persisted = false;
   if (inFirestore) {
-    await fsPatchFields('devices', deviceId, {
+    persisted = await fsPatchFields('devices', deviceId, {
       isLocked: next.isLocked,
       lockReason: next.lockReason || '',
+      lockUpdatedAtMs: nowMs,
       updatedAtMs: nowMs,
-      updatedAt: new Date(nowMs),
-    }).catch(() => {});
-  } else {
-    const ok = await fsSetDocument('devices', deviceId, {
-      deviceId: next.deviceId,
-      deviceName: next.deviceName,
-      ...(next.customName ? { customName: next.customName } : {}),
-      platform: next.platform,
-      appVersion: next.appVersion,
-      userName: next.userName,
-      phoneNumber: next.phoneNumber,
-      userAccount: next.userAccount,
-      balance: next.balance,
-      isLocked: next.isLocked,
-      lockReason: next.lockReason || '',
-      approvalStatus: next.approvalStatus || 'pending',
-      lastSeenAtMs: next.lastSeenAtMs,
-      ownerId: SYSTEM_OWNER_ID,
-      createdAtMs: next.createdAtMs || nowMs,
-      updatedAtMs: nowMs,
-      createdAt: new Date(next.createdAtMs || nowMs),
       updatedAt: new Date(nowMs),
     }).catch(() => false);
+  }
+  if (!persisted) {
+    const ok = await fsSetDocument('devices', deviceId, fullDoc).catch(() => false);
     if (ok) state.knownDevicesInFirestore.add(deviceId);
   }
 
@@ -2509,13 +2584,20 @@ export async function setDeviceSubAppLock(
   const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
   if (!dev) return null;
 
-  const nowMs = Date.now();
+  const prevLockTs =
+    targetApp === 'dialer'
+      ? Number(dev.dialerLockUpdatedAtMs) || 0
+      : Number(dev.messagesLockUpdatedAtMs) || 0;
+  const nowMs = Math.max(Date.now(), prevLockTs + 1);
   const next: DeviceClient = {
     ...dev,
-    ...(targetApp === 'dialer' ? { isDialerLocked: locked } : { isMessagesLocked: locked }),
+    ...(targetApp === 'dialer'
+      ? { isDialerLocked: locked, dialerLockUpdatedAtMs: nowMs }
+      : { isMessagesLocked: locked, messagesLockUpdatedAtMs: nowMs }),
     updatedAtMs: nowMs,
   };
   state.devices.set(deviceId, next);
+  state.lastDevicesDirSyncMs = 0;
   saveToDisk();
 
   const patchFields: Record<string, unknown> = {
@@ -2524,14 +2606,18 @@ export async function setDeviceSubAppLock(
   };
   if (targetApp === 'dialer') {
     patchFields.isDialerLocked = locked;
+    patchFields.dialerLockUpdatedAtMs = nowMs;
   } else {
     patchFields.isMessagesLocked = locked;
+    patchFields.messagesLockUpdatedAtMs = nowMs;
   }
 
+  let persisted = false;
   if (inFirestore) {
-    await fsPatchFields('devices', deviceId, patchFields).catch(() => {});
-  } else {
-    const ok = await fsSetDocument('devices', deviceId, {
+    persisted = await fsPatchFields('devices', deviceId, patchFields).catch(() => false);
+  }
+  if (!persisted) {
+    persisted = await fsSetDocument('devices', deviceId, {
       deviceId: next.deviceId,
       deviceName: next.deviceName,
       ...(next.customName ? { customName: next.customName } : {}),
@@ -2543,9 +2629,12 @@ export async function setDeviceSubAppLock(
       balance: next.balance,
       isLocked: next.isLocked,
       lockReason: next.lockReason || '',
+      ...(next.lockUpdatedAtMs ? { lockUpdatedAtMs: next.lockUpdatedAtMs } : {}),
       approvalStatus: next.approvalStatus || 'approved',
       ...(typeof next.isDialerLocked === 'boolean' ? { isDialerLocked: next.isDialerLocked } : {}),
       ...(typeof next.isMessagesLocked === 'boolean' ? { isMessagesLocked: next.isMessagesLocked } : {}),
+      ...(next.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: next.dialerLockUpdatedAtMs } : {}),
+      ...(next.messagesLockUpdatedAtMs ? { messagesLockUpdatedAtMs: next.messagesLockUpdatedAtMs } : {}),
       lastSeenAtMs: next.lastSeenAtMs,
       ownerId: SYSTEM_OWNER_ID,
       createdAtMs: next.createdAtMs || nowMs,
@@ -2553,7 +2642,11 @@ export async function setDeviceSubAppLock(
       createdAt: new Date(next.createdAtMs || nowMs),
       updatedAt: new Date(nowMs),
     }).catch(() => false);
-    if (ok) state.knownDevicesInFirestore.add(deviceId);
+    if (persisted) state.knownDevicesInFirestore.add(deviceId);
+  }
+
+  if (isFirestoreServerConfigured() && !persisted) {
+    throw new Error('Failed to persist lock state to database');
   }
 
   return { ...next, isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs) };

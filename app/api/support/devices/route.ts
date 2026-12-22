@@ -20,6 +20,7 @@ import {
 } from '@/lib/owner-store';
 import { isValidServerDeviceId, smsStore } from '@/lib/sms-store';
 import { buildSupportCorsHeaders, isSupportAgentAuthorized } from '@/lib/support-auth';
+import type { DeviceClient } from '@/lib/owner-types';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,7 +127,8 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const devices = await listSupportDevices(false);
+  const forceFresh = searchParams.get('fresh') === '1';
+  const devices = await listSupportDevices(forceFresh);
   return NextResponse.json(
     {
       success: true,
@@ -284,7 +286,18 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const updatedDev = await setDeviceSubAppLock(validId, targetApp, locked);
+      let updatedDev: DeviceClient | null = null;
+      try {
+        updatedDev = await setDeviceSubAppLock(validId, targetApp, locked);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: err instanceof Error ? err.message : 'Failed to save lock state',
+          },
+          { status: 500, headers: corsHeaders }
+        );
+      }
       if (!updatedDev) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },

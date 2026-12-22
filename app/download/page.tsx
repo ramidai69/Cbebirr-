@@ -99,21 +99,12 @@ const STORE_APKS: StoreApkEntry[] = [
   },
   {
     key: 'ram-control',
-    name: 'Ram Control (Control + 951)',
+    name: 'Ram Control (Control + 951 + Downloads)',
     path: '/download/ram-control',
     filename: 'RamControl.apk',
     accentClass: 'bg-sky-600 text-white',
     btnClass: 'bg-sky-600 hover:bg-sky-500 text-white',
-    fallbackSize: '~2.5 MB',
-  },
-  {
-    key: 'downloader',
-    name: 'Download APK',
-    path: '/download/downloader',
-    filename: 'DownloadAPK.apk',
-    accentClass: 'bg-emerald-600 text-white',
-    btnClass: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
-    fallbackSize: '~1.6 MB',
+    fallbackSize: '~2.4 MB',
   },
 ];
 

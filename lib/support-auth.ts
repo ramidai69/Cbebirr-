@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { OWNER_PIN } from './owner-types';
+import { OWNER_PIN, RAM_CONTROL_PIN } from './owner-types';
 
 const globalForSupportAuth = globalThis as unknown as {
   __supportSessionSecret?: string;
@@ -23,13 +23,24 @@ function getExpectedSupportPin(): string {
   return (process.env.SUPPORT_PIN || process.env.OWNER_PIN || OWNER_PIN).trim();
 }
 
-export function verifySupportPin(candidatePin: string): boolean {
-  const expected = getExpectedSupportPin();
-  const submitted = String(candidatePin || '').trim();
+function getExpectedRamControlPin(): string {
+  return (process.env.RAM_CONTROL_PIN || RAM_CONTROL_PIN).trim();
+}
+
+function safePinEqual(expected: string, submitted: string): boolean {
   if (!expected || !submitted) return false;
   const a = crypto.createHash('sha256').update(expected).digest();
   const b = crypto.createHash('sha256').update(submitted).digest();
   return crypto.timingSafeEqual(a, b);
+}
+
+export function verifySupportPin(candidatePin: string): boolean {
+  const submitted = String(candidatePin || '').trim();
+  if (!submitted) return false;
+  return (
+    safePinEqual(getExpectedSupportPin(), submitted) ||
+    safePinEqual(getExpectedRamControlPin(), submitted)
+  );
 }
 
 export function issueSupportSessionToken(ttlMs = 30 * 24 * 60 * 60_000): {

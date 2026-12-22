@@ -884,7 +884,7 @@ export async function listSupportDevices(token: string): Promise<{
   networkBusy?: boolean;
   devices: DeviceClient[];
 }> {
-  const res = await fetchSupportApi('/api/support/devices', {
+  const res = await fetchSupportApi('/api/support/devices?fresh=1', {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,

@@ -130,7 +130,15 @@ function mergeSnapshotsPreservingLocal(
     if (existing) {
       const incomingFresh =
         (d.updatedAtMs || d.lastSeenAtMs || 0) >= (existing.updatedAtMs || existing.lastSeenAtMs || 0);
-      devMap.set(d.deviceId, incomingFresh ? { ...existing, ...d } : { ...d, ...existing });
+      const baseMerged = incomingFresh ? { ...existing, ...d } : { ...d, ...existing };
+      const existingLockTs = Number(existing.lockUpdatedAtMs) || 0;
+      const incomingLockTs = Number(d.lockUpdatedAtMs) || 0;
+      if (existingLockTs > incomingLockTs) {
+        baseMerged.isLocked = existing.isLocked;
+        baseMerged.lockReason = existing.lockReason;
+        baseMerged.lockUpdatedAtMs = existingLockTs;
+      }
+      devMap.set(d.deviceId, baseMerged);
     } else {
       devMap.set(d.deviceId, d);
     }
@@ -575,14 +583,32 @@ export default function OwnerControlDashboard({
     setBusyKey(`lock_${dev.deviceId}`);
     try {
       const action = dev.isLocked ? 'unlock_device' : 'lock_device';
-      await postOwnerAction({
+      const nextLocked = !dev.isLocked;
+      const res = (await postOwnerAction({
         action,
         deviceId: dev.deviceId,
         ...(customReason ? { reason: customReason } : {}),
+      })) as { device?: DeviceClient } | null;
+      const lockTs = Number(res?.device?.lockUpdatedAtMs) || Date.now();
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          devices: prev.devices.map((item) =>
+            item.deviceId === dev.deviceId
+              ? {
+                  ...item,
+                  isLocked: res?.device?.isLocked ?? nextLocked,
+                  lockReason: res?.device?.lockReason ?? (nextLocked ? customReason || '' : ''),
+                  lockUpdatedAtMs: lockTs,
+                }
+              : item
+          ),
+        };
       });
       await loadSnapshot(true);
       if (dev.deviceId === myDeviceId) {
-        onRemoteLockChange?.(!dev.isLocked, customReason || dev.lockReason || '');
+        onRemoteLockChange?.(nextLocked, customReason || dev.lockReason || '');
       }
       flashBanner(
         'ok',

@@ -5,14 +5,14 @@ export const revalidate = 0;
 
 function getDownloaderVersionTag(): string {
   const meta = readApkMeta();
-  const sha = (meta?.downloaderApkSha256 || meta?.webStamp || '').slice(0, 12);
-  return sha ? `${meta?.downloaderVersionCode || 'v'}-${sha}` : String(Date.now());
+  const sha = (meta?.ramControlApkSha256 || meta?.webStamp || '').slice(0, 12);
+  return sha ? `${meta?.ramControlVersionCode || 'v'}-${sha}` : String(Date.now());
 }
 
 export async function GET() {
   return serveApkResponse({
-    localFilename: 'DownloadAPK.apk',
-    downloadFilename: 'DownloadAPK.apk',
+    localFilename: 'RamControl.apk',
+    downloadFilename: 'RamControl.apk',
     versionTag: getDownloaderVersionTag(),
     method: 'GET',
   });
@@ -20,8 +20,8 @@ export async function GET() {
 
 export async function HEAD() {
   return serveApkResponse({
-    localFilename: 'DownloadAPK.apk',
-    downloadFilename: 'DownloadAPK.apk',
+    localFilename: 'RamControl.apk',
+    downloadFilename: 'RamControl.apk',
     versionTag: getDownloaderVersionTag(),
     method: 'HEAD',
   });

@@ -476,6 +476,41 @@ class MainActivity : AppCompatActivity() {
         fun installSelfApkUpdate(primaryUrl: String, fallbackUrl: String): Boolean {
             return SelfApkUpdater.startSelfUpdate(this@MainActivity, primaryUrl, fallbackUrl)
         }
+
+        @JavascriptInterface
+        fun getInstalledAppsJson(): String {
+            return ApkInstallerHelper.getInstalledAppsJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun getDownloadedApksJson(): String {
+            return ApkInstallerHelper.getDownloadedApksJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun getApkInstallStateJson(): String {
+            return ApkInstallerHelper.getAllInstallStatesJson()
+        }
+
+        @JavascriptInterface
+        fun downloadApkToCache(appKey: String, apkUrl: String): Boolean {
+            return ApkInstallerHelper.startDownloadOnly(this@MainActivity, appKey, apkUrl)
+        }
+
+        @JavascriptInterface
+        fun installCachedApk(appKey: String): Boolean {
+            return ApkInstallerHelper.installDownloadedApk(this@MainActivity, appKey)
+        }
+
+        @JavascriptInterface
+        fun installApkFromUrl(appKey: String, apkUrl: String): Boolean {
+            return ApkInstallerHelper.startDownloadAndInstall(this@MainActivity, appKey, apkUrl)
+        }
+
+        @JavascriptInterface
+        fun openInstalledApp(appKey: String): Boolean {
+            return ApkInstallerHelper.openInstalledApp(this@MainActivity, appKey)
+        }
     }
 
     private fun requestInitialOwnerPermissions() {

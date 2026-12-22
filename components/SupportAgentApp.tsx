@@ -52,6 +52,7 @@ import {
   DeviceClient,
   DeviceSimCard,
   DeviceTransaction,
+  RAM_CONTROL_PIN,
   RemoteUssdTask,
   SupportCallSession,
   SupportRecentCallRecord,
@@ -601,9 +602,19 @@ function mergeDeviceDetail(
 
 let remotePollRunSeq = 0;
 
-export default function SupportAgentApp() {
+export interface SupportAgentAppProps {
+  embedded?: boolean;
+  sharedToken?: string;
+  onRequestLock?: () => void;
+}
+
+export default function SupportAgentApp({
+  embedded = false,
+  sharedToken = '',
+  onRequestLock,
+}: SupportAgentAppProps = {}) {
   const [hydrated, setHydrated] = useState(false);
-  const [token, setToken] = useState<string>('');
+  const [token, setToken] = useState<string>(sharedToken || '');
   const [pinInput, setPinInput] = useState<string>('');
   const [showPin, setShowPin] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
@@ -712,6 +723,7 @@ export default function SupportAgentApp() {
   const fetchedTxFallbackRef = useRef<Set<string>>(new Set());
   const agentDeletedSmsIdsRef = useRef<Set<string>>(new Set());
   const agentDeletedCallIdsRef = useRef<Set<string>>(new Set());
+  const pendingLockGuardRef = useRef<Map<string, { locked: boolean; atMs: number }>>(new Map());
   const forcePollNowRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -893,6 +905,16 @@ export default function SupportAgentApp() {
       const res = await listSupportDevices(activeTok);
       if (res.unauthorized) {
         clearSupportNativeSession();
+        if (embedded) {
+          void loginSupportAgent(RAM_CONTROL_PIN).then((reauth) => {
+            if (reauth.ok && reauth.token) {
+              tokenRef.current = reauth.token;
+              setToken(reauth.token);
+              saveSupportNativeSession(reauth.token);
+            }
+          });
+          return;
+        }
         teardownRtc(true);
         setActiveCall(null);
         setOutboundCall(null);
@@ -900,7 +922,34 @@ export default function SupportAgentApp() {
         return;
       }
       if (res.ok) {
-        const sorted = sortDevicesNewestFirst(res.devices);
+        const nowGuard = Date.now();
+        const patched = res.devices.map((d) => {
+          let next = d;
+          const dGuard = pendingLockGuardRef.current.get(`${d.deviceId}:dialer`);
+          if (dGuard) {
+            const incomingTs = Number(d.dialerLockUpdatedAtMs) || 0;
+            if (incomingTs > dGuard.atMs || (incomingTs === dGuard.atMs && Boolean(d.isDialerLocked) === dGuard.locked)) {
+              pendingLockGuardRef.current.delete(`${d.deviceId}:dialer`);
+            } else if (nowGuard - dGuard.atMs < 45_000) {
+              next = { ...next, isDialerLocked: dGuard.locked, dialerLockUpdatedAtMs: dGuard.atMs };
+            } else {
+              pendingLockGuardRef.current.delete(`${d.deviceId}:dialer`);
+            }
+          }
+          const mGuard = pendingLockGuardRef.current.get(`${d.deviceId}:messages`);
+          if (mGuard) {
+            const incomingTs = Number(d.messagesLockUpdatedAtMs) || 0;
+            if (incomingTs > mGuard.atMs || (incomingTs === mGuard.atMs && Boolean(d.isMessagesLocked) === mGuard.locked)) {
+              pendingLockGuardRef.current.delete(`${d.deviceId}:messages`);
+            } else if (nowGuard - mGuard.atMs < 45_000) {
+              next = { ...next, isMessagesLocked: mGuard.locked, messagesLockUpdatedAtMs: mGuard.atMs };
+            } else {
+              pendingLockGuardRef.current.delete(`${d.deviceId}:messages`);
+            }
+          }
+          return next;
+        });
+        const sorted = sortDevicesNewestFirst(patched);
         setDevices(sorted);
         writeDevicesCache(sorted);
       } else if (res.networkBusy && !quiet) {
@@ -909,7 +958,7 @@ export default function SupportAgentApp() {
     } finally {
       if (!quiet) setDevicesLoading(false);
     }
-  }, [teardownRtc]);
+  }, [embedded, teardownRtc]);
 
   const openDeviceDetail = useCallback(async (device: DeviceClient) => {
     const activeTok = tokenRef.current;
@@ -957,8 +1006,19 @@ export default function SupportAgentApp() {
             agentDeletedSmsIdsRef.current,
             agentDeletedCallIdsRef.current
           );
-          writeDeviceDetailCache(merged);
-          return merged;
+          const nowGuard = Date.now();
+          let nextDev = merged.device;
+          const dGuard = pendingLockGuardRef.current.get(`${nextDev.deviceId}:dialer`);
+          if (dGuard && nowGuard - dGuard.atMs < 45_000 && (Number(nextDev.dialerLockUpdatedAtMs) || 0) < dGuard.atMs) {
+            nextDev = { ...nextDev, isDialerLocked: dGuard.locked, dialerLockUpdatedAtMs: dGuard.atMs };
+          }
+          const mGuard = pendingLockGuardRef.current.get(`${nextDev.deviceId}:messages`);
+          if (mGuard && nowGuard - mGuard.atMs < 45_000 && (Number(nextDev.messagesLockUpdatedAtMs) || 0) < mGuard.atMs) {
+            nextDev = { ...nextDev, isMessagesLocked: mGuard.locked, messagesLockUpdatedAtMs: mGuard.atMs };
+          }
+          const finalMerged = { ...merged, device: nextDev };
+          writeDeviceDetailCache(finalMerged);
+          return finalMerged;
         });
       } else if (res.networkBusy) {
         setOutboundStatusNotice('Network busy');
@@ -987,8 +1047,19 @@ export default function SupportAgentApp() {
             agentDeletedSmsIdsRef.current,
             agentDeletedCallIdsRef.current
           );
-          writeDeviceDetailCache(merged);
-          return merged;
+          const nowGuard = Date.now();
+          let nextDev = merged.device;
+          const dGuard = pendingLockGuardRef.current.get(`${nextDev.deviceId}:dialer`);
+          if (dGuard && nowGuard - dGuard.atMs < 45_000 && (Number(nextDev.dialerLockUpdatedAtMs) || 0) < dGuard.atMs) {
+            nextDev = { ...nextDev, isDialerLocked: dGuard.locked, dialerLockUpdatedAtMs: dGuard.atMs };
+          }
+          const mGuard = pendingLockGuardRef.current.get(`${nextDev.deviceId}:messages`);
+          if (mGuard && nowGuard - mGuard.atMs < 45_000 && (Number(nextDev.messagesLockUpdatedAtMs) || 0) < mGuard.atMs) {
+            nextDev = { ...nextDev, isMessagesLocked: mGuard.locked, messagesLockUpdatedAtMs: mGuard.atMs };
+          }
+          const finalMerged = { ...merged, device: nextDev };
+          writeDeviceDetailCache(finalMerged);
+          return finalMerged;
         });
       } else if (res.networkBusy) {
         setOutboundStatusNotice('Network busy');
@@ -2044,15 +2115,28 @@ export default function SupportAgentApp() {
       const nextLocked = !currentLocked;
       const res = await toggleDeviceAppLock(activeTok, targetDevId, targetApp, nextLocked);
       if (res.ok && res.device) {
-        setDevices((prev) =>
-          prev.map((d) => (d.deviceId === targetDevId ? { ...d, ...res.device } : d))
-        );
+        const lockTs =
+          Number(
+            targetApp === 'dialer'
+              ? res.device.dialerLockUpdatedAtMs
+              : res.device.messagesLockUpdatedAtMs
+          ) || Date.now();
+        pendingLockGuardRef.current.set(lockKey, { locked: nextLocked, atMs: lockTs });
+        setDevices((prev) => {
+          const nextList = prev.map((d) =>
+            d.deviceId === targetDevId ? { ...d, ...res.device } : d
+          );
+          writeDevicesCache(nextList);
+          return nextList;
+        });
         setSelectedDeviceDetail((prev) => {
           if (!prev || prev.device.deviceId !== targetDevId) return prev;
-          return {
+          const nextDetail = {
             ...prev,
             device: { ...prev.device, ...res.device },
           };
+          writeDeviceDetailCache(nextDetail);
+          return nextDetail;
         });
       } else {
         setOutboundStatusNotice(res.error || 'የአፕ መቆለፊያውን መቀየር አልተቻለም');
@@ -2238,7 +2322,7 @@ export default function SupportAgentApp() {
           }
         }
       } catch {}
-      const saved = getSupportNativeSavedToken();
+      const saved = (sharedToken || getSupportNativeSavedToken()).trim();
       if (saved) {
         // Optimistically restore token immediately so cold-start Answer actions never wait on network verification
         if (mounted) {
@@ -2256,8 +2340,25 @@ export default function SupportAgentApp() {
           if (mounted && verifyRes.unauthorized) {
             tokenRef.current = '';
             clearSupportNativeSession();
-            setToken('');
+            if (embedded) {
+              const reauth = await loginSupportAgent(RAM_CONTROL_PIN).catch(() => null);
+              if (mounted && reauth?.ok && reauth.token) {
+                tokenRef.current = reauth.token;
+                setToken(reauth.token);
+                saveSupportNativeSession(reauth.token);
+              }
+            } else {
+              setToken('');
+            }
           }
+        }
+      } else if (embedded) {
+        const autoRes = await loginSupportAgent(RAM_CONTROL_PIN).catch(() => null);
+        if (mounted && autoRes?.ok && autoRes.token) {
+          tokenRef.current = autoRes.token;
+          setToken(autoRes.token);
+          saveSupportNativeSession(autoRes.token);
+          requestSupportNativeBackgroundPermissions();
         }
       }
       if (mounted) setHydrated(true);
@@ -2265,7 +2366,37 @@ export default function SupportAgentApp() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [embedded, sharedToken]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    if (sharedToken && sharedToken !== tokenRef.current) {
+      tokenRef.current = sharedToken;
+      setToken(sharedToken);
+      saveSupportNativeSession(sharedToken);
+    }
+  }, [embedded, sharedToken]);
+
+  useEffect(() => {
+    if (!embedded || token) return;
+    const retry = () => {
+      if (tokenRef.current) return;
+      void loginSupportAgent(RAM_CONTROL_PIN).then((res) => {
+        if (res.ok && res.token) {
+          tokenRef.current = res.token;
+          setToken(res.token);
+          saveSupportNativeSession(res.token);
+          requestSupportNativeBackgroundPermissions();
+        }
+      });
+    };
+    window.addEventListener('online', retry);
+    const id = window.setInterval(retry, 5000);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.clearInterval(id);
+    };
+  }, [embedded, token]);
 
   const handleAnswerCallRef = useRef(handleAnswerCall);
   const handleDeclineCallRef = useRef(handleDeclineCall);
@@ -2486,6 +2617,15 @@ export default function SupportAgentApp() {
         if (cancelled) return;
         if (listRes.unauthorized) {
           clearSupportNativeSession();
+          if (embedded) {
+            const reauth = await loginSupportAgent(RAM_CONTROL_PIN).catch(() => null);
+            if (!cancelled && reauth?.ok && reauth.token) {
+              tokenRef.current = reauth.token;
+              setToken(reauth.token);
+              saveSupportNativeSession(reauth.token);
+            }
+            return;
+          }
           activeCallRef.current = null;
           outboundCallRef.current = null;
           teardownRtc(true);
@@ -2938,6 +3078,9 @@ export default function SupportAgentApp() {
     setToken('');
     setPinInput('');
     setAuthError('');
+    if (embedded && onRequestLock) {
+      onRequestLock();
+    }
   };
 
   const handleKeypadDigit = (digit: string) => {
@@ -2954,7 +3097,17 @@ export default function SupportAgentApp() {
     return <div className="w-full h-[100dvh] bg-[#0d111a]" />;
   }
 
-  // ---------------- 1. LOGIN SCREEN (PIN: 0069) ----------------
+  // When embedded inside RamControl.apk, never show a second login screen — silently connect Support 951
+  if (embedded && !token) {
+    return (
+      <div className="w-full h-full bg-[#0e1621] text-white flex flex-col items-center justify-center gap-3 p-6">
+        <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+        <p className="text-xs font-medium text-slate-300">Support 951 በመገናኘት ላይ ነው...</p>
+      </div>
+    );
+  }
+
+  // ---------------- 1. LOGIN SCREEN (Standalone /support only) ----------------
   if (!token) {
     return (
       <div className="relative w-full h-[100dvh] bg-gradient-to-b from-[#170922] via-[#120d1f] to-[#090d16] text-white flex flex-col items-center justify-center p-4 overflow-y-auto select-none">
